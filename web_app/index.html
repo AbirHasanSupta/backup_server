@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101110"><title>Phone Backup · Your library</title>
+  <link rel="stylesheet" href="/app/styles.css?v=16">
+</head>
+<body>
+  <div id="login" class="login-screen">
+    <form id="login-form" class="login-card">
+      <div class="brand-mark">pb</div><p class="eyebrow">YOUR PRIVATE CLOUD</p><h1>Welcome back.</h1>
+      <p class="muted">Connect to your Phone Backup server to browse, share and protect your memories.</p>
+      <label for="key">Server API key</label><input id="key" type="password" required autocomplete="current-password" placeholder="Enter API key">
+      <button class="button primary wide">Connect to library <span>↗</span></button><p id="login-error" class="error"></p>
+    </form>
+  </div>
+  <div id="shell" class="shell hidden">
+    <aside class="sidebar">
+      <a class="brand" href="#feed"><span class="brand-mark">pb</span><span><b>Phone Backup</b><small>YOUR PRIVATE CLOUD</small></span></a>
+      <div class="device-select-wrap"><label for="device-select">YOUR DEVICE</label><select id="device-select"></select><span id="device-info"></span></div>
+      <nav id="nav">
+        <p class="nav-label">YOUR SPACE</p>
+        <a href="#feed" data-page="feed"><i>◉</i>Feed</a><a href="#reels" data-page="reels"><i>▷</i>Reels</a><a href="#library" data-page="library"><i>▦</i>Library</a>
+        <p class="nav-label">YOUR MEMORIES</p><a href="#memories" data-page="memories"><i>✳</i>Memories</a><a href="#trips" data-page="trips"><i>⌖</i>Places & trips</a>
+        <p class="nav-label">ACCOUNT</p><a href="#activity" data-page="activity"><i>◷</i>Backup activity</a><a href="#settings" data-page="settings"><i>⚙</i>Settings</a>
+      </nav>
+      <div class="sidebar-bottom"><a class="admin-link" href="/admin">Open server admin ↗</a><button id="signout" class="text-button">Sign out</button></div>
+    </aside>
+    <button id="mobile-nav-toggle" class="mobile-nav-toggle" type="button" aria-label="Open navigation">☰</button>
+    <button id="nav-backdrop" class="nav-backdrop" type="button" aria-label="Close navigation"></button>
+    <main class="main">
+      <section id="content" class="content"><div class="loading">Opening your library…</div></section>
+    </main>
+    <div id="toast" class="toast"></div>
+    <dialog id="viewer" class="viewer"><button class="viewer-close" data-close aria-label="Close preview">×</button><button class="viewer-fullscreen hidden" data-viewer-fullscreen aria-label="View photo fullscreen" title="Fullscreen">⛶</button><button class="viewer-nav viewer-prev" data-viewer-move="-1" aria-label="Previous item">‹</button><div id="viewer-body"></div><button class="viewer-nav viewer-next" data-viewer-move="1" aria-label="Next item">›</button><div id="viewer-caption"></div></dialog>
+    <dialog id="reel-comments-dialog" class="social-dialog"><section class="social-dialog-panel"><header><div><h2>Comments</h2><p id="reel-comments-subtitle">Join the conversation</p></div><button class="social-dialog-close" data-social-close="reel-comments-dialog" aria-label="Close comments">×</button></header><div id="reel-comments-body"></div></section></dialog>
+    <dialog id="repost-dialog" class="social-dialog"><section class="social-dialog-panel"><header><div><h2>Share this reel</h2><p>Choose who can see it in their feed.</p></div><button class="social-dialog-close" data-social-close="repost-dialog" aria-label="Close repost dialog">×</button></header><div id="repost-body"></div></section></dialog>
+  </div>
+  <script src="/app/app.js?v=16"></script>
+</body>
+</html>

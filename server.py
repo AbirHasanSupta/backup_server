@@ -220,14 +220,18 @@ def create_app(service_role: str | None = None) -> FastAPI:
         # nginx routes those to sync_api so they are not exercised on app workers.
         application.include_router(legacy_router, include_in_schema=False)
 
-        # Web Admin Panel — zero-build SPA served at /admin
+        # User-facing web app and Web Admin Panel — separate zero-build SPAs.
         web_admin_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web_admin")
         if os.path.isdir(web_admin_dir):
             application.mount("/admin", StaticFiles(directory=web_admin_dir, html=True), name="web_admin")
 
+        web_app_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web_app")
+        if os.path.isdir(web_app_dir):
+            application.mount("/app", StaticFiles(directory=web_app_dir, html=True), name="web_app")
+
             @application.get("/", include_in_schema=False)
             async def root_redirect():
-                return RedirectResponse(url="/admin", status_code=302)
+                return RedirectResponse(url="/app", status_code=302)
 
     return application
 
