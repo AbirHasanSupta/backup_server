@@ -127,6 +127,8 @@ def main() -> None:
         "PIL",
         "PIL.Image",
         "pillow_heif",
+        "qrcode",
+        "qrcode.image.svg",
         "config",
         "database",
         "state",
@@ -151,6 +153,7 @@ def main() -> None:
         "api.v1.memories",
         "api.v1.trips",
         "api.v1.cleanup",
+        "api.v1.web_login",
         "api.v1.websockets",
         "core",
         "core.config",
@@ -165,6 +168,7 @@ def main() -> None:
         "repositories.social_repo",
         "repositories.reels_repo",
         "repositories.trips_repo",
+        "repositories.web_login_repo",
         "routers",
         "routers.websocket_hub",
         "services",
@@ -204,6 +208,8 @@ def main() -> None:
         "network_info.py",
     ]
 
+    add_data_directories = ["web_admin", "web_app"]
+
 
     cmd = [
         python, "-m", "PyInstaller",
@@ -231,6 +237,11 @@ def main() -> None:
 
     for src in add_data_files:
         cmd += ["--add-data", f"{ROOT / src}{sep}."]
+
+    # The static admin and account web applications are mounted relative to
+    # server.py at runtime, so include them in the one-file executable.
+    for src in add_data_directories:
+        cmd += ["--add-data", f"{ROOT / src}{sep}{src}"]
 
     # Large-video previews need ffmpeg.  ffprobe lets the server detect directly
     # playable H.264/AAC sources and skip cache creation altogether; only

@@ -31,7 +31,7 @@ async def cleanup_candidates(
     authorization: str = Header(None),
     token: str = Query(None),
 ):
-    verify_api_key_or_device_token(authorization, token, source_id, device_repo.verify_device_token)
+    verify_api_key_or_device_token(authorization, token, source_id, device_repo.verify_registered_device_token)
     candidates = await asyncio.to_thread(file_repo.get_cleanup_candidates, source_id)
     total_size = sum(c.get("size", 0) for c in candidates)
     return {
@@ -48,7 +48,7 @@ async def cleanup_delete(
     authorization: str = Header(None),
     token: str = Query(None),
 ):
-    verify_api_key_or_device_token(authorization, token, body.source_id, device_repo.verify_device_token)
+    verify_api_key_or_device_token(authorization, token, body.source_id, device_repo.verify_registered_device_token)
     items = [
         {"path": f.path, "size": f.size, "file_id": f.file_id}
         for f in body.files

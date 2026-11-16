@@ -867,6 +867,34 @@ def init_db():
     conn.execute("CREATE INDEX IF NOT EXISTS idx_saved_reels_device ON saved_reels(device_id, created_at DESC)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_saved_reels_share ON saved_reels(share_id)")
 
+    # Temporary browser-link challenges and scoped browser sessions.
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS web_login_requests (
+            request_id TEXT PRIMARY KEY,
+            code_hash TEXT NOT NULL UNIQUE,
+            poll_hash TEXT NOT NULL,
+            client_ip TEXT NOT NULL DEFAULT '',
+            created_at REAL NOT NULL,
+            expires_at REAL NOT NULL,
+            status TEXT NOT NULL DEFAULT 'pending',
+            device_id TEXT
+        )
+    """)
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_web_login_ip_created ON web_login_requests(client_ip, created_at)")
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS web_login_sessions (
+            token_hash TEXT PRIMARY KEY,
+            device_id TEXT NOT NULL,
+            created_at REAL NOT NULL,
+            expires_at REAL NOT NULL,
+            request_id TEXT
+        )
+    """)
+    session_cols = {row["name"] for row in conn.execute("PRAGMA table_info(web_login_sessions)").fetchall()}
+    if "request_id" not in session_cols:
+        conn.execute("ALTER TABLE web_login_sessions ADD COLUMN request_id TEXT")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_web_login_sessions_device ON web_login_sessions(device_id, expires_at)")
+
     # 18. reel_telemetry table for local analytics & view count estimation
     conn.execute(
         """

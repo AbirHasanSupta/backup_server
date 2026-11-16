@@ -5,6 +5,13 @@
     "scheme": "phonebackup",
     "icon": "./assets/images/icon.png",
     "plugins": [
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Allow Phone Backup to scan browser login QR codes",
+          "barcodeScannerEnabled": true
+        }
+      ],
       "expo-media-library",
       "expo-task-manager",
       "expo-background-fetch",

@@ -11,7 +11,7 @@ from pydantic import BaseModel
 from fastapi import APIRouter, Header, HTTPException, Query, Request, status
 
 from core.config import load_config
-from core.security import verify_api_key_or_device_token
+from core.security import extract_bearer_token, verify_api_key_or_device_token
 from repositories import device_repo
 from state import (
     add_log,
@@ -138,7 +138,13 @@ async def list_devices(
     token: str = Query(None),
 ):
     verify_api_key_or_device_token(authorization, token, device_id, device_repo.verify_device_token)
+    bearer = extract_bearer_token(authorization) or token
+    is_browser_session = bool(device_id and bearer and device_repo.is_web_session_token(device_id, bearer))
     devices = device_repo.get_devices()
+    if is_browser_session:
+        devices = [d for d in devices if d.get("device_id") == device_id]
+        for device in devices:
+            device.pop("token", None)
     for d in devices:
         d["display_name"] = device_repo.format_device_display_name(d.get("username"), d.get("device_name"))
         # Normalize column names: PostgreSQL uses files_backed_up/total_bytes,

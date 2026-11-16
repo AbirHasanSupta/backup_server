@@ -6,6 +6,7 @@ from fastapi import APIRouter
 
 from api.v1.health import router as health_router
 from api.v1.auth import router as auth_router
+from api.v1.web_login import router as web_login_router
 from api.v1.status import router as status_router
 from api.v1.sync import router as sync_router
 from api.v1.files import router as files_router
@@ -45,6 +46,7 @@ def build_v1_router(role: str = "all") -> APIRouter:
         return router
 
     router.include_router(auth_router)
+    router.include_router(web_login_router)
     if role == "all":
         router.include_router(sync_router)
     router.include_router(files_router)

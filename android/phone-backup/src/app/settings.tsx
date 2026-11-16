@@ -914,6 +914,22 @@ export default function SettingsScreen() {
           <SettingsCard styles={styles}>
             <AnimatedPressable
               style={styles.navRow}
+              onPress={() => router.push('/link-browser')}
+              scaleDown={0.98}
+              accessibilityLabel="Link a browser"
+            >
+              <View style={styles.toggleIcon}>
+                <AppIcon androidName="qr_code_scanner" iosName="qrcode.viewfinder" color={colors.primary} size={20} fallback="QR" />
+              </View>
+              <View style={styles.toggleInfo}>
+                <Text style={styles.toggleLabel}>Link a browser</Text>
+                <Text style={styles.toggleSub}>Scan a web login QR code or enter its code</Text>
+              </View>
+              <AppIcon androidName="chevron_right" iosName="chevron.right" color={colors.textMuted} size={18} fallback=">" />
+            </AnimatedPressable>
+            <View style={styles.divider} />
+            <AnimatedPressable
+              style={styles.navRow}
               onPress={() => router.push('/folders')}
               scaleDown={0.98}
               accessibilityLabel="Backup Folders"

@@ -4,6 +4,17 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Phone Backup Server — Web Console & Admin</title>
+  <script>
+    const isScopedWebSession = () => {
+      try { return !!localStorage.getItem('pb_web_session_device_id') || localStorage.getItem('pb_web_signed_out') === '1'; }
+      catch { return false; }
+    };
+    if (isScopedWebSession()) location.replace('/app');
+    window.addEventListener('storage', event => {
+      if ((event.key === 'pb_web_session_device_id' && event.newValue) ||
+          (event.key === 'pb_web_signed_out' && event.newValue === '1')) location.replace('/app');
+    });
+  </script>
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="stylesheet" href="/admin/css/custom.css?v=20261029.7">
   <script>

@@ -365,6 +365,27 @@ def init_pg_db():
             );
             CREATE INDEX IF NOT EXISTS idx_saved_reels_device ON saved_reels(device_id, created_at DESC);
 
+            CREATE TABLE IF NOT EXISTS web_login_requests (
+                request_id VARCHAR(64) PRIMARY KEY,
+                code_hash VARCHAR(64) NOT NULL UNIQUE,
+                poll_hash VARCHAR(64) NOT NULL,
+                client_ip VARCHAR(128) NOT NULL DEFAULT '',
+                created_at DOUBLE PRECISION NOT NULL,
+                expires_at DOUBLE PRECISION NOT NULL,
+                status VARCHAR(16) NOT NULL DEFAULT 'pending',
+                device_id VARCHAR(64)
+            );
+            CREATE INDEX IF NOT EXISTS idx_web_login_ip_created ON web_login_requests(client_ip, created_at);
+            CREATE TABLE IF NOT EXISTS web_login_sessions (
+                token_hash VARCHAR(64) PRIMARY KEY,
+                device_id VARCHAR(64) NOT NULL,
+                created_at DOUBLE PRECISION NOT NULL,
+                expires_at DOUBLE PRECISION NOT NULL,
+                request_id VARCHAR(64)
+            );
+            ALTER TABLE web_login_sessions ADD COLUMN IF NOT EXISTS request_id VARCHAR(64);
+            CREATE INDEX IF NOT EXISTS idx_web_login_sessions_device ON web_login_sessions(device_id, expires_at);
+
             CREATE TABLE IF NOT EXISTS reel_telemetry (
                 id BIGSERIAL PRIMARY KEY,
                 device_id VARCHAR(64) NOT NULL,

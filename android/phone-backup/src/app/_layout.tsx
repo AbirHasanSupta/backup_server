@@ -421,6 +421,10 @@ function RootLayoutContent() {
           name="saved-reels"
           options={{ href: null, tabBarStyle: { display: 'none' } }}
         />
+        <Tabs.Screen
+          name="link-browser"
+          options={{ href: null, tabBarStyle: { display: 'none' } }}
+        />
       </Tabs>
     </SafeAreaProvider>
   );

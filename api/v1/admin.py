@@ -70,7 +70,7 @@ from pydantic import BaseModel
 
 from config import APP_DATA_DIR, SHARED_DIRECT_POST_DIR, load_config, save_config
 from core.path_utils import normalize_fs_path
-from core.security import verify_api_key_or_device_token
+from core.security import extract_bearer_token, verify_api_key_or_device_token
 from repositories import device_repo, file_repo, media_repo, social_repo
 import memories
 import network_info
@@ -236,7 +236,12 @@ async def get_all_sync_history(
     authorization: str = Header(None),
     token: str = Query(None),
 ):
-    _auth(authorization, token)
+    bearer = extract_bearer_token(authorization) or token
+    is_scoped_web_session = bool(
+        device_id and bearer and device_repo.is_web_session_token(device_id, bearer)
+    )
+    if not is_scoped_web_session:
+        _auth(authorization, token)
     total_count = await asyncio.to_thread(file_repo.get_sync_sessions_count, device_id or None)
     sessions = await asyncio.to_thread(file_repo.get_sync_sessions, device_id or None, limit, offset)
     has_more = (offset + len(sessions)) < total_count

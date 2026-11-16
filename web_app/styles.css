@@ -141,3 +141,38 @@
 #content.reels-mode{padding-top:58px}
 #content.reels-mode .reel-tabs{flex-basis:36px}
 }
+.login-screen.pairing .login-card,.login-screen.pairing .web-login-choice{display:none}
+.login-screen.pairing{align-content:center;grid-template-columns:minmax(0,1fr);gap:0}
+.login-screen.pairing .web-pair-panel{grid-column:1;justify-self:center}
+.web-login-choice{width:min(430px,calc(100vw - 32px));display:flex;align-items:center;gap:12px;color:#768070;font-size:10px;letter-spacing:.16em;font-weight:700}
+.web-login-choice::before,.web-login-choice::after{content:"";height:1px;flex:1;background:#30342f}
+.web-login-choice>span{display:none}
+#web-pair-start{width:100%;padding:12px 16px;border-radius:12px;background:#1a1d19;border-color:#41463d;color:#edf0e9}
+#web-pair-start:hover{border-color:#71804f;color:var(--lime)}
+.web-pair-panel{position:relative;width:min(430px,calc(100vw - 32px));padding:32px;background:#181b17ef;border:1px solid #343a30;border-radius:26px;box-shadow:0 20px 70px #0008;text-align:center}
+.web-pair-panel h2{font:700 22px Manrope;margin:0 0 16px}
+.web-pair-panel .eyebrow{color:var(--lime);margin:0 0 8px;font-size:9px}
+.web-pair-close{position:absolute;right:12px;top:10px;border:0;background:transparent;color:#aab0a4;font-size:26px}
+.web-pair-qr{width:196px;height:196px;margin:0 auto 14px;display:grid;place-items:center;background:#fff;border-radius:14px;padding:9px;color:#111}
+.web-pair-qr svg{width:100%;height:100%;display:block}
+.web-pair-instructions{font-size:12px;line-height:1.5;color:#aeb5a9;margin:0 auto 12px;max-width:330px}
+#web-pair-code{display:inline-block;padding:9px 14px;border:1px solid #41493a;border-radius:10px;background:#11130f;color:var(--lime);font:700 20px ui-monospace,monospace;letter-spacing:.2em}
+#web-pair-status{font-size:11px;margin:12px 0 0;min-height:1.4em}
+#web-pair-start:disabled{opacity:.6;cursor:progress}
+#shell.account-user .device-select-wrap,#shell.account-user .admin-link{display:none!important}
+#shell.account-user .sidebar-bottom{justify-content:flex-start}
+@media(max-width:520px){.web-pair-panel{padding:24px 18px}.web-pair-qr{width:176px;height:176px}}
+/* Compact Reels shelf selector and auto-scroll state. */
+.reel-tab-left{display:flex;align-items:center;gap:8px}
+.reel-section-picker{position:relative}
+.reel-section-trigger{display:flex;align-items:center;gap:8px;white-space:nowrap;color:var(--text)}
+.reel-section-chevron{display:block;width:14px;height:14px;flex:none;stroke:var(--lime);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;fill:none}
+.reel-section-menu{position:absolute;top:calc(100% + 9px);left:0;z-index:30;min-width:190px;padding:6px;background:#1a1d19;border:1px solid #3b4137;border-radius:13px;box-shadow:0 14px 38px #000b}
+.reel-section-menu button{display:block;width:100%;padding:10px 12px;border:0;border-radius:8px;background:transparent;text-align:left;color:#dce1d6;font-size:12px}
+.reel-section-menu button:hover,.reel-section-menu button.selected{background:#2c3425;color:var(--lime)}
+.reel-controls button[data-reel-control=auto-scroll]{color:#c6cbbf}
+.reel-controls button[data-reel-control=auto-scroll].active{color:var(--lime);background:#d6fa7820;border-radius:8px}
+.reel-controls button[data-reel-control=auto-scroll] svg{width:17px;height:17px}
+
+/* Keep Reels free of the retired page header on compact screens. */
+@media(max-width:680px){#shell:has(#content.reels-mode)>.main>.topbar{display:none!important}#content.reels-mode{padding-top:4px!important}}

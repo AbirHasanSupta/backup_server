@@ -150,7 +150,7 @@ async def check_files(
     authorization: str = Header(None),
     token: str = Query(None),
 ):
-    verify_api_key_or_device_token(authorization, token, body.device_id, device_repo.verify_device_token)
+    verify_api_key_or_device_token(authorization, token, body.device_id, device_repo.verify_registered_device_token)
     await asyncio.to_thread(_require_accepted_device, body.device_id)
 
     file_dicts = [f.model_dump() for f in body.files]
@@ -170,7 +170,7 @@ async def upload_file_raw(
     authorization: str = Header(None),
     token: str = Query(None),
 ):
-    verify_api_key_or_device_token(authorization, token, device_id, device_repo.verify_device_token)
+    verify_api_key_or_device_token(authorization, token, device_id, device_repo.verify_registered_device_token)
     device_id = await asyncio.to_thread(_require_accepted_device, device_id)
     device_ip = get_client_ip(request)
 
@@ -218,7 +218,7 @@ async def upload_file_multipart(
     authorization: str = Header(None),
     token: str = Query(None),
 ):
-    verify_api_key_or_device_token(authorization, token, device_id, device_repo.verify_device_token)
+    verify_api_key_or_device_token(authorization, token, device_id, device_repo.verify_registered_device_token)
     device_id = await asyncio.to_thread(_require_accepted_device, device_id)
     device_ip = get_client_ip(request)
 
@@ -264,7 +264,7 @@ async def upload_file_chunk(
     authorization: str = Header(None),
     token: str = Query(None),
 ):
-    verify_api_key_or_device_token(authorization, token, device_id, device_repo.verify_device_token)
+    verify_api_key_or_device_token(authorization, token, device_id, device_repo.verify_registered_device_token)
     device_id = await asyncio.to_thread(_require_accepted_device, device_id)
     _validate_chunk_parameters(upload_id, chunk_index, total_chunks)
     storage = get_storage()
@@ -292,7 +292,7 @@ async def get_chunked_upload_status(
     token: str = Query(None),
 ):
     """Return persisted chunk indexes so interrupted uploads resume, not restart."""
-    verify_api_key_or_device_token(authorization, token, device_id, device_repo.verify_device_token)
+    verify_api_key_or_device_token(authorization, token, device_id, device_repo.verify_registered_device_token)
     device_id = await asyncio.to_thread(_require_accepted_device, device_id)
     _validate_chunk_parameters(upload_id, 0, total_chunks)
     storage = get_storage()
@@ -315,7 +315,7 @@ async def complete_chunked_upload(
     authorization: str = Header(None),
     token: str = Query(None),
 ):
-    verify_api_key_or_device_token(authorization, token, body.device_id, device_repo.verify_device_token)
+    verify_api_key_or_device_token(authorization, token, body.device_id, device_repo.verify_registered_device_token)
     body.device_id = await asyncio.to_thread(_require_accepted_device, body.device_id)
     _validate_chunk_parameters(body.upload_id, 0, body.total_chunks)
     device_ip = get_client_ip(request)
@@ -372,7 +372,7 @@ async def abort_chunked_upload(
     authorization: str = Header(None),
     token: str = Query(None),
 ):
-    verify_api_key_or_device_token(authorization, token, device_id, device_repo.verify_device_token)
+    verify_api_key_or_device_token(authorization, token, device_id, device_repo.verify_registered_device_token)
     device_id = await asyncio.to_thread(_require_accepted_device, device_id)
     if not re.fullmatch(r"[A-Za-z0-9_-]{8,128}", upload_id or ""):
         raise HTTPException(status_code=422, detail="Invalid upload_id")
@@ -387,7 +387,7 @@ async def get_upload_cache(
     authorization: str = Header(None),
     token: str = Query(None),
 ):
-    verify_api_key_or_device_token(authorization, token, device_id, device_repo.verify_device_token)
+    verify_api_key_or_device_token(authorization, token, device_id, device_repo.verify_registered_device_token)
     device_id = await asyncio.to_thread(_require_accepted_device, device_id)
     files = await asyncio.to_thread(file_repo.get_upload_cache, device_id)
     return {
@@ -404,7 +404,7 @@ async def record_sync_session(
     authorization: str = Header(None),
     token: str = Query(None),
 ):
-    verify_api_key_or_device_token(authorization, token, body.device_id, device_repo.verify_device_token)
+    verify_api_key_or_device_token(authorization, token, body.device_id, device_repo.verify_registered_device_token)
     body.device_id = await asyncio.to_thread(_require_accepted_device, body.device_id)
     session_data = body.model_dump()
 
@@ -496,7 +496,7 @@ async def list_sync_sessions(
     authorization: str = Header(None),
     token: str = Query(None),
 ):
-    verify_api_key_or_device_token(authorization, token, device_id, device_repo.verify_device_token)
+    verify_api_key_or_device_token(authorization, token, device_id, device_repo.verify_registered_device_token)
     await asyncio.to_thread(_require_accepted_device, device_id)
     sessions = await asyncio.to_thread(file_repo.get_sync_sessions, device_id, limit)
     return {"device_id": device_id, "sessions": sessions}
@@ -508,7 +508,7 @@ async def delete_sync_sessions(
     authorization: str = Header(None),
     token: str = Query(None),
 ):
-    verify_api_key_or_device_token(authorization, token, device_id, device_repo.verify_device_token)
+    verify_api_key_or_device_token(authorization, token, device_id, device_repo.verify_registered_device_token)
     await asyncio.to_thread(_require_accepted_device, device_id)
     await asyncio.to_thread(file_repo.clear_sync_sessions, device_id)
     return {"ok": True}
