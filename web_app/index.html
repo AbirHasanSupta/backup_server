@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#101110"><title>Phone Backup · Your library</title>
-  <link rel="stylesheet" href="/app/styles.css?v=23">
+  <link rel="stylesheet" href="/app/styles.css?v=27">
 </head>
 <body>
   <div id="login" class="login-screen">
@@ -41,10 +41,11 @@
       <section id="content" class="content"><div class="loading">Opening your library…</div></section>
     </main>
     <div id="toast" class="toast"></div>
+    <dialog id="reel-library-viewer" class="reel-library-viewer" aria-label="Reel viewer"><button class="reel-library-close" data-reel-library-close aria-label="Close reel viewer">×</button><button class="reel-library-nav reel-library-prev" data-reel-library-move="-1" aria-label="Previous reel">‹</button><div class="reel-library-player" id="reel-library-player"></div><button class="reel-library-nav reel-library-next" data-reel-library-move="1" aria-label="Next reel">›</button><div class="reel-library-position" id="reel-library-position" aria-live="polite"></div></dialog>
     <dialog id="viewer" class="viewer"><button class="viewer-close" data-close aria-label="Close preview">×</button><button class="viewer-fullscreen hidden" data-viewer-fullscreen aria-label="View photo fullscreen" title="Fullscreen">⛶</button><button class="viewer-nav viewer-prev" data-viewer-move="-1" aria-label="Previous item">‹</button><div id="viewer-body"></div><button class="viewer-nav viewer-next" data-viewer-move="1" aria-label="Next item">›</button><div id="viewer-caption"></div></dialog>
     <dialog id="reel-comments-dialog" class="social-dialog"><section class="social-dialog-panel"><header><div><h2>Comments</h2><p id="reel-comments-subtitle">Join the conversation</p></div><button class="social-dialog-close" data-social-close="reel-comments-dialog" aria-label="Close comments">×</button></header><div id="reel-comments-body"></div></section></dialog>
     <dialog id="repost-dialog" class="social-dialog"><section class="social-dialog-panel"><header><div><h2>Share this reel</h2><p>Choose who can see it in their feed.</p></div><button class="social-dialog-close" data-social-close="repost-dialog" aria-label="Close repost dialog">×</button></header><div id="repost-body"></div></section></dialog>
   </div>
-  <script src="/app/app.js?v=23"></script>
+  <script src="/app/app.js?v=27"></script>
 </body>
 </html>
