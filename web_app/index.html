@@ -2,15 +2,24 @@
 <html lang="en">
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#101110"><title>Phone Backup · Your library</title>
-  <link rel="stylesheet" href="/app/styles.css?v=28">
+  <meta name="theme-color" content="#0b1220"><link rel="icon" type="image/svg+xml" href="/app/favicon.svg">
+  <title>Phone Backup · Your library</title>
+  <script>
+    try {
+      document.documentElement.dataset.theme = localStorage.getItem('pb_theme') || 'dark';
+      document.querySelector('meta[name="theme-color"]').content = document.documentElement.dataset.theme === 'light' ? '#edf2f7' : '#0b1220';
+    }
+    catch { document.documentElement.dataset.theme = 'dark'; }
+  </script>
+  <link rel="stylesheet" href="/app/styles.css?v=38">
 </head>
 <body>
   <div id="login" class="login-screen">
+    <button id="login-theme-toggle" class="login-theme-toggle" type="button" aria-label="Switch to light theme" title="Switch theme"><span id="login-theme-icon" class="theme-icon" aria-hidden="true"></span><span id="login-theme-label">Light theme</span></button>
     <form id="login-form" class="login-card">
       <div class="brand-mark">pb</div><p class="eyebrow">YOUR PRIVATE CLOUD</p><h1>Welcome back.</h1>
       <p class="muted">Connect to your Phone Backup server to browse, share and protect your memories.</p>
-      <label for="key">Server API key</label><input id="key" type="password" required autocomplete="current-password" placeholder="Enter API key">
+      <label for="key">Server API key</label><div class="login-password-field"><input id="key" type="password" required autocomplete="current-password" placeholder="Enter API key"><button id="key-visibility-toggle" class="password-visibility-toggle" type="button" aria-label="Show API key" aria-pressed="false" title="Show API key"><svg class="password-eye-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12s3.4-6 9.5-6 9.5 6 9.5 6-3.4 6-9.5 6-9.5-6-9.5-6Z"/><circle cx="12" cy="12" r="2.7"/></svg></button></div>
       <button class="button primary wide">Connect to library <span>↗</span></button><p id="login-error" class="error"></p>
     </form>
     <div class="web-login-choice"><span>OR</span><button id="web-pair-start" class="button" type="button">Log in with Android</button></div>
@@ -29,13 +38,13 @@
       <div class="device-select-wrap"><label for="device-select">YOUR DEVICE</label><select id="device-select"></select><span id="device-info"></span></div>
       <nav id="nav">
         <p class="nav-label">YOUR SPACE</p>
-        <a href="#feed" data-page="feed"><i>◉</i>Feed</a><a href="#reels" data-page="reels"><i>▷</i>Reels</a><a href="#library" data-page="library"><i>▦</i>Library</a>
-        <p class="nav-label">YOUR MEMORIES</p><a href="#memories" data-page="memories"><i>✳</i>Memories</a><a href="#trips" data-page="trips"><i>⌖</i>Places & trips</a>
-        <p class="nav-label">ACCOUNT</p><a href="#activity" data-page="activity"><i>◷</i>Backup activity</a><a href="#settings" data-page="settings"><i>⚙</i>Settings</a>
+        <a href="#feed" data-page="feed"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke-width="1.8" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="4"/><path d="M8 15.5c1.2-1.4 2.5-2.1 4-2.1s2.8.7 4 2.1M9 9.5h.01M15 9.5h.01" stroke-linecap="round"/></svg><span>Feed</span></a><a href="#reels" data-page="reels"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke-width="1.8" aria-hidden="true"><rect x="4" y="3.5" width="16" height="17" rx="4"/><path d="m10 8.5 5 3.5-5 3.5v-7Z" stroke-linejoin="round"/></svg><span>Reels</span></a><a href="#library" data-page="library"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke-width="1.8" aria-hidden="true"><rect x="3.5" y="4" width="7" height="7" rx="1.8"/><rect x="13.5" y="4" width="7" height="7" rx="1.8"/><rect x="3.5" y="13" width="7" height="7" rx="1.8"/><rect x="13.5" y="13" width="7" height="7" rx="1.8"/></svg><span>Library</span></a>
+        <p class="nav-label">YOUR MEMORIES</p><a href="#memories" data-page="memories"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke-width="1.8" aria-hidden="true"><path d="M12 3v3m0 12v3M3 12h3m12 0h3M5.6 5.6l2.1 2.1m8.6 8.6 2.1 2.1m0-12.8-2.1 2.1m-8.6 8.6-2.1 2.1" stroke-linecap="round"/><circle cx="12" cy="12" r="4.5"/></svg><span>Memories</span></a><a href="#trips" data-page="trips"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke-width="1.8" aria-hidden="true"><path d="M19 10c0 5-7 11-7 11S5 15 5 10a7 7 0 1 1 14 0Z"/><circle cx="12" cy="10" r="2.2"/></svg><span>Places &amp; trips</span></a>
+        <p class="nav-label">ACCOUNT</p><a href="#activity" data-page="activity"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke-width="1.8" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.3-5.7L4 8.5" stroke-linecap="round"/><path d="M4 4.5v4h4M12 7v5l3.2 2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Backup activity</span></a><a href="#settings" data-page="settings"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="m19.4 15 .1.1a1.8 1.8 0 0 1-2.5 2.5l-.1-.1a1.8 1.8 0 0 0-3 .9v.2a1.8 1.8 0 0 1-3.6 0v-.2a1.8 1.8 0 0 0-3-.9l-.1.1a1.8 1.8 0 0 1-2.5-2.5l.1-.1a1.8 1.8 0 0 0-.9-3h-.2a1.8 1.8 0 0 1 0-3.6h.2a1.8 1.8 0 0 0 .9-3l-.1-.1a1.8 1.8 0 0 1 2.5-2.5l.1.1a1.8 1.8 0 0 0 3-.9v-.2a1.8 1.8 0 0 1 3.6 0v.2a1.8 1.8 0 0 0 3 .9l.1-.1a1.8 1.8 0 0 1 2.5 2.5l-.1.1a1.8 1.8 0 0 0 .9 3h.2a1.8 1.8 0 0 1 0 3.6h-.2a1.8 1.8 0 0 0-.9 3Z" stroke-linejoin="round"/></svg><span>Settings</span></a>
       </nav>
-      <div class="sidebar-bottom"><a class="admin-link" href="/admin">Open server admin ↗</a><button id="signout" class="text-button">Sign out</button></div>
+      <div class="sidebar-bottom"><a class="admin-link" href="/admin">Open server admin ↗</a><button id="theme-toggle" class="text-button" type="button" aria-label="Switch to light theme" title="Switch theme"><span id="theme-icon" class="theme-icon" aria-hidden="true"></span><span id="theme-label">Light theme</span></button><button id="signout" class="text-button">Sign out</button></div>
     </aside>
-    <button id="mobile-nav-toggle" class="mobile-nav-toggle" type="button" aria-label="Open navigation">☰</button>
+    <button id="mobile-nav-toggle" class="mobile-nav-toggle" type="button" aria-label="Open navigation" aria-controls="nav" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
     <button id="nav-backdrop" class="nav-backdrop" type="button" aria-label="Close navigation"></button>
     <main class="main">
       <section id="content" class="content"><div class="loading">Opening your library…</div></section>
@@ -44,8 +53,8 @@
     <dialog id="reel-library-viewer" class="reel-library-viewer" aria-label="Reel viewer"><button class="reel-library-close" data-reel-library-close aria-label="Close reel viewer">×</button><button class="reel-library-nav reel-library-prev" data-reel-library-move="-1" aria-label="Previous reel">‹</button><div class="reel-library-player" id="reel-library-player"></div><button class="reel-library-nav reel-library-next" data-reel-library-move="1" aria-label="Next reel">›</button><div class="reel-library-position" id="reel-library-position" aria-live="polite"></div></dialog>
     <dialog id="viewer" class="viewer"><button class="viewer-close" data-close aria-label="Close preview">×</button><button class="viewer-fullscreen hidden" data-viewer-fullscreen aria-label="View photo fullscreen" title="Fullscreen">⛶</button><button class="viewer-nav viewer-prev" data-viewer-move="-1" aria-label="Previous item">‹</button><div id="viewer-body"></div><button class="viewer-nav viewer-next" data-viewer-move="1" aria-label="Next item">›</button><div id="viewer-caption"></div></dialog>
     <dialog id="reel-comments-dialog" class="social-dialog"><section class="social-dialog-panel"><header><div><h2>Comments</h2><p id="reel-comments-subtitle">Join the conversation</p></div><button class="social-dialog-close" data-social-close="reel-comments-dialog" aria-label="Close comments">×</button></header><div id="reel-comments-body"></div></section></dialog>
-    <dialog id="repost-dialog" class="social-dialog"><section class="social-dialog-panel"><header><div><h2>Share this reel</h2><p>Choose who can see it in their feed.</p></div><button class="social-dialog-close" data-social-close="repost-dialog" aria-label="Close repost dialog">×</button></header><div id="repost-body"></div></section></dialog>
+    <dialog id="repost-dialog" class="social-dialog"><section class="social-dialog-panel"><header><div><h2 id="share-dialog-title">Share this reel</h2><p id="share-dialog-subtitle">Choose who can see it in their feed.</p></div><button class="social-dialog-close" data-social-close="repost-dialog" aria-label="Close repost dialog">×</button></header><div id="repost-body"></div></section></dialog>
   </div>
-  <script src="/app/app.js?v=28"></script>
+  <script src="/app/app.js?v=38"></script>
 </body>
 </html>

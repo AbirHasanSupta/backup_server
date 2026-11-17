@@ -3,6 +3,8 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#0b1220">
+  <link rel="icon" type="image/svg+xml" href="/app/favicon.svg">
   <title>Phone Backup Server — Web Console & Admin</title>
   <script>
     const isScopedWebSession = () => {
@@ -15,8 +17,12 @@
           (event.key === 'pb_web_signed_out' && event.newValue === '1')) location.replace('/app');
     });
   </script>
+  <script>
+    try { if (localStorage.getItem('pb_theme') === 'light') document.documentElement.classList.remove('dark'); }
+    catch {}
+  </script>
   <script src="https://cdn.tailwindcss.com"></script>
-  <link rel="stylesheet" href="/admin/css/custom.css?v=20261029.7">
+  <link rel="stylesheet" href="/admin/css/custom.css?v=20261117.7">
   <script>
     tailwind.config = {
       darkMode: 'class',
@@ -30,16 +36,17 @@
     };
   </script>
 </head>
-<body class="bg-zinc-950 text-zinc-100 min-h-screen antialiased flex flex-col font-sans select-none">
+<body class="bg-zinc-950 text-zinc-100 min-h-screen antialiased flex flex-col font-sans">
 
 <!-- ═══════════════════════════════════════════════════════
      LOGIN MODAL
 ════════════════════════════════════════════════════════ -->
 <div id="login-modal" class="fixed inset-0 bg-zinc-950 flex items-center justify-center z-50">
+  <button id="login-theme-toggle" onclick="toggleTheme()" class="login-theme-toggle-admin" type="button" aria-label="Switch to light theme" aria-pressed="false"><span id="login-theme-icon" aria-hidden="true"></span><span id="login-theme-label">Light theme</span></button>
   <div class="w-full max-w-sm mx-4">
     <div class="flex items-center gap-3 mb-8 justify-center">
       <div class="w-11 h-11 rounded-xl bg-blue-600 flex items-center justify-center shadow-lg shadow-blue-600/30">
-        <span class="text-white font-bold text-lg tracking-wider">PB</span>
+        <span class="text-white font-bold text-lg tracking-wider">pb</span>
       </div>
       <div>
         <div class="font-bold text-lg text-zinc-100 leading-none">Phone Backup</div>
@@ -76,7 +83,7 @@
       <div class="px-4 pt-5 pb-3 border-b border-zinc-800">
         <div class="flex items-center gap-2.5">
           <div class="w-9 h-9 rounded-xl bg-blue-600 flex items-center justify-center shrink-0 shadow-md shadow-blue-600/30">
-            <span class="text-white font-bold text-sm tracking-wider">PB</span>
+            <span class="text-white font-bold text-sm tracking-wider">pb</span>
           </div>
           <div>
             <div class="text-sm font-bold text-zinc-100 leading-none">Phone Backup</div>
@@ -170,9 +177,7 @@
     <div class="px-3 py-4 border-t border-zinc-800 space-y-2">
       <div class="flex items-center justify-between px-2 text-xs text-zinc-400">
         <span id="uptime-display">Uptime: 00:00:00</span>
-        <button onclick="toggleTheme()" title="Toggle Theme" class="p-1 rounded hover:bg-zinc-800 text-zinc-400 hover:text-zinc-100 transition">
-          <span id="theme-icon">🌙</span>
-        </button>
+        <button id="theme-toggle" onclick="toggleTheme()" title="Switch theme" aria-label="Switch to light theme" class="p-2 rounded-xl hover:bg-zinc-800 text-zinc-400 hover:text-zinc-100 transition"><span id="theme-icon" aria-hidden="true"></span></button>
       </div>
       <button id="logout-btn" onclick="logout()" class="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs text-zinc-400 hover:text-red-400 hover:bg-red-500/10 transition">
         <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1"/></svg>
@@ -902,7 +907,7 @@
 <div id="toast-container" class="fixed bottom-5 right-5 z-[100] flex flex-col gap-2 items-end pointer-events-none"></div>
 
 <!-- App entry scripts -->
-<script type="module" src="/admin/js/app.js"></script>
+<script type="module" src="/admin/js/app.js?v=20261117.7"></script>
 
 </body>
 </html>

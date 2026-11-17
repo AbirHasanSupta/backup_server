@@ -81,20 +81,43 @@ window.fmtBytes = fmtBytes;
 function initTheme() {
   const saved = localStorage.getItem('pb_theme') || 'dark';
   applyTheme(saved);
+  window.addEventListener('storage', event => {
+    if (event.key === 'pb_theme' && event.newValue) applyTheme(event.newValue);
+  });
 }
+
+const themeIconMarkup = type => type === 'moon'
+  ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.2 15.3A8.4 8.4 0 0 1 8.7 3.8 8.5 8.5 0 1 0 20.2 15.3Z"/><path d="M16 3v3m-1.5-1.5h3"/></svg>'
+  : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"/></svg>';
 
 function applyTheme(theme) {
   const html = document.documentElement;
-  if (theme === 'light') {
+  const selected = theme === 'light' ? 'light' : 'dark';
+  html.style.colorScheme = selected;
+  const themeColor = document.querySelector('meta[name="theme-color"]');
+  if (themeColor) themeColor.content = selected === 'light' ? '#edf2f7' : '#0b1220';
+  if (selected === 'light') {
     html.classList.remove('dark');
     const icon = el('theme-icon');
-    if (icon) icon.textContent = '☀️';
+    if (icon) icon.innerHTML = themeIconMarkup('moon');
   } else {
     html.classList.add('dark');
     const icon = el('theme-icon');
-    if (icon) icon.textContent = '🌙';
+    if (icon) icon.innerHTML = themeIconMarkup('sun');
   }
-  localStorage.setItem('pb_theme', theme);
+  const label = `Switch to ${selected === 'light' ? 'dark' : 'light'} theme`;
+  ['theme-toggle', 'login-theme-toggle'].forEach((id, index) => {
+    const button = el(id);
+    if (!button) return;
+    const icon = el(index === 0 ? 'theme-icon' : 'login-theme-icon');
+    if (icon) icon.innerHTML = themeIconMarkup(selected === 'light' ? 'moon' : 'sun');
+    button.title = label;
+    button.setAttribute('aria-label', label);
+    button.setAttribute('aria-pressed', String(selected === 'light'));
+  });
+  const loginLabel = el('login-theme-label');
+  if (loginLabel) loginLabel.textContent = selected === 'light' ? 'Dark theme' : 'Light theme';
+  localStorage.setItem('pb_theme', selected);
 }
 
 window.toggleTheme = function() {
