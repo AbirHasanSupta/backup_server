@@ -16,6 +16,7 @@ from services.preview_service import preview_service
 from services import places_trips_cache
 import memories
 import rewind
+from trips import coord_place_label, reverse_geocode
 
 router = APIRouter(tags=["Memories & Rewind"])
 
@@ -179,11 +180,29 @@ async def get_places(
     cache_key = places_trips_cache.places_clusters_key(device_id)
     if not refresh:
         cached = await asyncio.to_thread(places_trips_cache.get_cached, cache_key)
-        if cached is not None:
+        if cached is not None and all("name_pending" in place for place in cached.get("places", [])):
             return cached
     res = await asyncio.to_thread(memories.get_place_clusters, device_id)
     await asyncio.to_thread(places_trips_cache.set_cached, cache_key, res)
     return res
+
+
+@router.get("/memories/places/{cluster_key}/name")
+@router.get("/api/memories/places/{cluster_key}/name")
+async def get_place_name(
+    cluster_key: str,
+    device_id: str,
+    authorization: str = Header(None),
+    token: str = Query(None),
+):
+    verify_api_key_or_device_token(authorization, token, device_id, device_repo.verify_device_token)
+    try:
+        lat_str, lon_str = cluster_key.split(":", 1)
+        lat, lon = float(lat_str), float(lon_str)
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="Invalid place cluster key")
+    name = await asyncio.to_thread(reverse_geocode, lat, lon)
+    return {"name": name or coord_place_label(lat, lon), "name_pending": False}
 
 
 @router.get("/memories/places/{cluster_key}")

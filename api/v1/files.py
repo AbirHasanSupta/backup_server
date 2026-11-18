@@ -5,7 +5,9 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import os
+import re
 import time
+from typing import Any
 from pydantic import BaseModel
 from fastapi import APIRouter, Header, HTTPException, Query, Request, Response, status
 from fastapi.responses import FileResponse, StreamingResponse
@@ -92,6 +94,13 @@ class WarmPreviewsRequest(BaseModel):
 class AddGoogleDriveFolderRequest(BaseModel):
     link: str
     label: str | None = None
+
+
+class DownloadZipRequest(BaseModel):
+    paths: list[str]
+    device_id: str | None = None
+    source_id: str | None = None
+    filename: str | None = "backup_download.zip"
 
 
 @router.get("/api/shared/google-drive/api-key")
@@ -308,6 +317,245 @@ async def warm_previews(
         except Exception:
             pass
     return {"ok": True}
+
+
+def _clean_str(val: Any) -> str | None:
+    if val is None:
+        return None
+    if isinstance(val, (bytes, bytearray)):
+        try:
+            val = val.decode("utf-8", errors="replace")
+        except Exception:
+            val = str(val)
+    s = str(val).strip().rstrip("\x00")
+    return s if s else None
+
+
+def _extract_media_metadata(full_path: str) -> dict:
+    if not os.path.exists(full_path) or not os.path.isfile(full_path):
+        return {}
+    stat = os.stat(full_path)
+    res = {
+        "size": stat.st_size,
+        "modified_time": int(stat.st_mtime),
+        "filename": os.path.basename(full_path),
+        "extension": os.path.splitext(full_path)[1].lower(),
+    }
+    ext = res["extension"]
+    if ext in {".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif", ".tiff", ".bmp", ".gif"}:
+        try:
+            from PIL import Image, ExifTags
+            try:
+                import pillow_heif
+                pillow_heif.register_heif_opener()
+            except Exception:
+                pass
+            with Image.open(full_path) as img:
+                res["width"] = img.width
+                res["height"] = img.height
+                if img.width and img.height:
+                    res["megapixels"] = round((img.width * img.height) / 1_000_000, 1)
+                exif = img.getexif()
+                if exif:
+                    tags = {ExifTags.TAGS.get(k, k): v for k, v in exif.items()}
+                    try:
+                        sub_ifd = exif.get_ifd(0x8769)
+                        if sub_ifd:
+                            tags.update({ExifTags.TAGS.get(k, k): v for k, v in sub_ifd.items()})
+                    except Exception:
+                        pass
+                    try:
+                        gps_ifd = exif.get_ifd(0x8825)
+                        if gps_ifd:
+                            gps_tags = {ExifTags.GPSTAGS.get(k, k): v for k, v in gps_ifd.items()}
+                            lat = gps_tags.get("GPSLatitude")
+                            lat_ref = gps_tags.get("GPSLatitudeRef")
+                            lon = gps_tags.get("GPSLongitude")
+                            lon_ref = gps_tags.get("GPSLongitudeRef")
+                            if lat and lat_ref and lon and lon_ref:
+                                def _to_deg(v):
+                                    try:
+                                        return float(v[0]) + float(v[1]) / 60.0 + float(v[2]) / 3600.0
+                                    except Exception:
+                                        return 0.0
+                                dec_lat = _to_deg(lat)
+                                dec_lon = _to_deg(lon)
+                                if dec_lat != 0.0 or dec_lon != 0.0:
+                                    if str(_clean_str(lat_ref) or "").upper() == "S":
+                                        dec_lat = -dec_lat
+                                    if str(_clean_str(lon_ref) or "").upper() == "W":
+                                        dec_lon = -dec_lon
+                                    res["latitude"] = round(dec_lat, 6)
+                                    res["longitude"] = round(dec_lon, 6)
+                    except Exception:
+                        pass
+
+                    res["make"] = _clean_str(tags.get("Make"))
+                    res["model"] = _clean_str(tags.get("Model"))
+                    res["lens_model"] = _clean_str(tags.get("LensModel"))
+                    f_num = tags.get("FNumber")
+                    if f_num:
+                        try:
+                            res["f_number"] = round(float(f_num), 1)
+                        except Exception:
+                            pass
+                    exp = tags.get("ExposureTime")
+                    if exp:
+                        try:
+                            fexp = float(exp)
+                            if 0 < fexp < 1.0:
+                                res["exposure_time"] = f"1/{round(1.0 / fexp)}"
+                            else:
+                                res["exposure_time"] = f"{round(fexp, 2)}s"
+                        except Exception:
+                            res["exposure_time"] = _clean_str(exp)
+                    iso = tags.get("ISOSpeedRatings") or tags.get("PhotographicSensitivity")
+                    if iso:
+                        try:
+                            res["iso"] = int(iso)
+                        except Exception:
+                            res["iso"] = _clean_str(iso)
+                    fl = tags.get("FocalLength")
+                    if fl:
+                        try:
+                            res["focal_length"] = round(float(fl), 1)
+                        except Exception:
+                            pass
+                    dt = tags.get("DateTimeOriginal") or tags.get("DateTime")
+                    if dt:
+                        res["datetime_original"] = _clean_str(dt)
+        except Exception:
+            pass
+    elif ext in {".mp4", ".mov", ".m4v", ".webm", ".avi", ".mkv", ".3gp"}:
+        try:
+            import json
+            import subprocess
+            from video_preview import _ffprobe_path
+            ffprobe = _ffprobe_path()
+            if ffprobe:
+                run_opts = {"capture_output": True, "text": True, "timeout": 3}
+                if os.name == "nt":
+                    startupinfo = subprocess.STARTUPINFO()
+                    startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+                    startupinfo.wShowWindow = getattr(subprocess, "SW_HIDE", 0)
+                    run_opts["startupinfo"] = startupinfo
+                proc = subprocess.run(
+                    [
+                        ffprobe, "-v", "quiet", "-print_format", "json",
+                        "-show_format", "-show_streams", full_path,
+                    ],
+                    **run_opts,
+                )
+                if proc.returncode == 0:
+                    info = json.loads(proc.stdout)
+                    fmt = info.get("format", {})
+                    res["duration"] = round(float(fmt.get("duration", 0)), 1)
+                    tags = fmt.get("tags", {})
+                    res["creation_time"] = _clean_str(tags.get("creation_time"))
+                    for s in info.get("streams", []):
+                        if s.get("codec_type") == "video":
+                            res["width"] = s.get("width")
+                            res["height"] = s.get("height")
+                            res["codec"] = _clean_str(s.get("codec_name"))
+                            break
+        except Exception:
+            pass
+    return res
+
+
+@router.get("/api/files/metadata")
+@router.get("/files/metadata")
+async def get_file_metadata(
+    path: str | None = None,
+    relative_path: str | None = None,
+    device_id: str | None = None,
+    source_id: str | None = None,
+    authorization: str = Header(None),
+    token: str = Query(None),
+):
+    target_path = relative_path or path
+    if not target_path:
+        raise HTTPException(status_code=400, detail="Missing path or relative_path parameter")
+    verify_api_key_or_device_token(authorization, token, device_id, device_repo.verify_device_token)
+
+    if source_id and source_id != "phone":
+        shared_dirs = {s["id"]: s["path"] for s in get_shared_dirs()}
+        src_dir = shared_dirs.get(source_id)
+        if not src_dir:
+            raise HTTPException(status_code=404, detail="Shared source not found")
+        full_path = os.path.normpath(os.path.join(src_dir, target_path.lstrip("/\\")))
+        if os.path.commonpath([src_dir, full_path]) != src_dir:
+            raise HTTPException(status_code=400, detail="Invalid path")
+    else:
+        storage = get_storage()
+        try:
+            full_path = storage.get_file_path(target_path, device_id=device_id)
+        except Exception:
+            raise HTTPException(status_code=404, detail="File not found")
+
+    meta = await asyncio.to_thread(_extract_media_metadata, full_path)
+    if not meta:
+        raise HTTPException(status_code=404, detail="Metadata unavailable or file not found")
+    return {"ok": True, "metadata": meta}
+
+
+@router.post("/api/files/download-zip")
+@router.post("/files/download-zip")
+async def download_zip(
+    body: DownloadZipRequest,
+    authorization: str = Header(None),
+    token: str = Query(None),
+):
+    verify_api_key_or_device_token(authorization, token, body.device_id, device_repo.verify_device_token)
+    if not body.paths:
+        raise HTTPException(status_code=400, detail="No files selected")
+    if len(body.paths) > 500:
+        raise HTTPException(status_code=400, detail="Maximum 500 files per ZIP download")
+
+    import io
+    import zipfile
+
+    def _build_zip() -> tuple[bytes, int]:
+        storage = get_storage()
+        buffer = io.BytesIO()
+        shared_dirs = {s["id"]: s["path"] for s in get_shared_dirs()} if body.source_id and body.source_id != "phone" else {}
+        added_names = set()
+        with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as zf:
+            for p in body.paths:
+                try:
+                    if body.source_id and body.source_id != "phone":
+                        src_dir = shared_dirs.get(body.source_id)
+                        if not src_dir:
+                            continue
+                        full = os.path.normpath(os.path.join(src_dir, p.lstrip("/\\")))
+                        if os.path.commonpath([src_dir, full]) != src_dir:
+                            continue
+                    else:
+                        full = storage.get_file_path(p, device_id=body.device_id)
+                    if os.path.isfile(full):
+                        arcname = os.path.basename(full)
+                        base, ext = os.path.splitext(arcname)
+                        counter = 1
+                        while arcname in added_names:
+                            arcname = f"{base}_{counter}{ext}"
+                            counter += 1
+                        added_names.add(arcname)
+                        zf.write(full, arcname=arcname)
+                except Exception:
+                    continue
+        return buffer.getvalue(), len(added_names)
+
+    zip_bytes, count = await asyncio.to_thread(_build_zip)
+    if count == 0:
+        raise HTTPException(status_code=404, detail="None of the selected files could be found on disk")
+
+    raw_name = (body.filename or "backup_download").strip()
+    clean_name = re.sub(r'[^\w\-. ]', '_', os.path.basename(raw_name)) or "backup_download"
+    if not clean_name.lower().endswith(".zip"):
+        clean_name += ".zip"
+
+    headers = {"Content-Disposition": f'attachment; filename="{clean_name}"'}
+    return Response(content=zip_bytes, media_type="application/zip", headers=headers)
 
 
 # Shared Folders endpoints

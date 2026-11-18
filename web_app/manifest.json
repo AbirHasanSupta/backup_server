@@ -1,0 +1,19 @@
+{
+  "name": "Phone Backup · Private Cloud",
+  "short_name": "Phone Backup",
+  "description": "Your self-hosted phone backup, restore, memories, and social cloud.",
+  "start_url": "/app/",
+  "scope": "/app/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0b1220",
+  "theme_color": "#0b1220",
+  "icons": [
+    {
+      "src": "/app/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
