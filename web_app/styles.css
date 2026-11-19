@@ -1306,6 +1306,12 @@ textarea:focus-visible {
 }
 
 /* ─── SOCIAL FEED & POSTS ──────────────────────────────────────── */
+.feed-page-layout {
+  width: 100%;
+  max-width: 720px;
+  margin: 0 auto;
+}
+
 .feed-layout {
   max-width: 720px;
   margin: 0 auto;
@@ -1333,6 +1339,190 @@ textarea:focus-visible {
   font-size: 14px;
   display: block;
   color: var(--text);
+}
+
+.post-author-filter,
+.reel-author-filter {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.post-author-filter:hover,
+.reel-author-filter:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.post-author-filter:disabled,
+.reel-author-filter:disabled {
+  cursor: default;
+  text-decoration: none;
+}
+
+.feed-search-filter {
+  position: relative;
+  width: 100%;
+  margin: 0 0 16px;
+}
+
+.feed-search-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 42px;
+  gap: 8px;
+}
+
+.feed-search-box {
+  min-width: 0;
+  min-height: 42px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--panel);
+  color: var(--muted);
+}
+
+.feed-search-box > span {
+  flex: 0 0 auto;
+  font-size: 22px;
+  line-height: 1;
+}
+
+.feed-search-box input {
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+}
+
+.feed-search-box input::placeholder { color: var(--muted); }
+.feed-search-box:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+
+.feed-search-box input::-webkit-search-cancel-button { display: none; }
+
+.feed-search-clear,
+.feed-sort-button {
+  width: 42px;
+  height: 42px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--panel);
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.feed-search-clear {
+  width: 26px;
+  height: 26px;
+  border: 0;
+  background: transparent;
+  font-size: 20px;
+  line-height: 1;
+}
+
+.feed-sort-button { font-size: 20px; }
+.feed-sort-button:hover,
+.feed-sort-button.active { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+
+.feed-match-count {
+  padding: 7px 2px 0;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.feed-sort-menu {
+  position: absolute;
+  z-index: 30;
+  top: calc(100% + 6px);
+  right: 0;
+  width: min(240px, 100%);
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--panel);
+  box-shadow: var(--shadow-md);
+}
+
+.feed-sort-menu button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 10px;
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  text-align: left;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.feed-sort-menu button:hover,
+.feed-sort-menu button.selected { background: var(--accent-soft); color: var(--accent); }
+.feed-sort-menu button span { min-width: 12px; font-weight: 800; text-align: right; }
+
+.feed-filter-bar,
+.reel-author-filter-bar {
+  max-width: 720px;
+  margin: 0 auto 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--panel);
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.feed-filter-bar {
+  width: 100%;
+  max-width: none;
+  margin: 0 0 16px;
+}
+
+.feed-filter-bar b,
+.reel-author-filter-bar b {
+  color: var(--text);
+}
+
+.reel-author-filter-bar {
+  margin-top: 12px;
+  max-width: 680px;
+}
+
+.reel-filter-empty {
+  min-height: 40vh;
+}
+
+.feed-filter-bar .button,
+.reel-author-filter-bar .button {
+  flex: 0 0 auto;
+}
+
+@media (max-width: 520px) {
+  .feed-search-filter { margin-bottom: 12px; }
+  .feed-search-box { padding-inline: 10px; }
+  .feed-search-box input { font-size: 12.5px; }
 }
 
 .post-head small {
@@ -1646,12 +1836,17 @@ textarea:focus-visible {
 }
 
 .reels-page {
+  --reel-player-max-height: calc(100dvh - 64px);
   height: 100%;
   min-height: 0;
   width: 100%;
   margin: 0;
   display: flex;
   flex-direction: column;
+}
+
+.reels-page.has-author-filter {
+  --reel-player-max-height: calc(100dvh - 136px);
 }
 
 .reels-page > .empty {
@@ -1784,10 +1979,10 @@ textarea:focus-visible {
 .reel-card {
   position: relative;
   flex: 0 1 auto !important;
-  width: min(100%, calc((100dvh - 64px) * 0.5625)) !important;
+  width: min(100%, calc(var(--reel-player-max-height) * 0.5625)) !important;
   max-width: 100% !important;
   height: auto !important;
-  max-height: calc(100dvh - 64px) !important;
+  max-height: var(--reel-player-max-height) !important;
   aspect-ratio: 9 / 16 !important;
   min-height: 0 !important;
   scroll-snap-align: none !important;
@@ -1955,6 +2150,11 @@ textarea:focus-visible {
   line-height: 1.4;
   color: var(--text);
   display: block;
+}
+
+.reel-info .reel-author-filter {
+  font-weight: inherit;
+  line-height: inherit;
 }
 
 .reel-info p {
@@ -3485,6 +3685,9 @@ textarea#repost-caption {
   }
 
   /* Mobile Reels: Vertical Stack */
+  .reels-page { --reel-player-max-height: calc(100dvh - 170px); }
+  .reels-page.has-author-filter { --reel-player-max-height: calc(100dvh - 248px); }
+
   #content.reels-mode {
     padding: 4px 6px !important;
   }
@@ -3502,10 +3705,10 @@ textarea#repost-caption {
   }
 
   #content.reels-mode .reel-card {
-    width: min(calc(100vw - 20px), calc((100dvh - 170px) * 0.5625)) !important;
-    max-width: min(calc(100vw - 20px), calc((100dvh - 170px) * 0.5625)) !important;
+    width: min(calc(100vw - 20px), calc(var(--reel-player-max-height) * 0.5625)) !important;
+    max-width: min(calc(100vw - 20px), calc(var(--reel-player-max-height) * 0.5625)) !important;
     height: auto !important;
-    max-height: calc(100dvh - 170px) !important;
+    max-height: var(--reel-player-max-height) !important;
     aspect-ratio: 9 / 16 !important;
   }
 
