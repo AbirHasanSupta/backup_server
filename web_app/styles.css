@@ -3544,22 +3544,26 @@ textarea#repost-caption {
   #content.reels-mode .reel-actions {
     flex: 0 0 auto;
     flex-direction: row;
-    gap: 6px;
+    gap: 4px;
     margin: 0;
   }
 
+  .reel-actions .reel-action-label,
+  .reel-actions small { display: none !important; }
+
   #content.reels-mode .reel-actions button {
-    width: 42px;
-    min-width: 42px;
-    min-height: 42px;
-    height: 42px;
+    width: 44px;
+    min-width: 44px;
+    min-height: 44px;
+    height: 44px;
     justify-content: center;
     gap: 0;
     padding: 0;
     border-radius: 12px;
+    transform: none;
   }
 
-  #content.reels-mode .reel-actions small { display: none; }
+  #content.reels-mode .reel-actions button:hover { transform: none; }
 
   /* Mobile Reel Library Viewer */
   .reel-library-viewer {
