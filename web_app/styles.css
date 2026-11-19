@@ -1113,6 +1113,8 @@ textarea:focus-visible {
   gap: 24px;
   align-items: start;
 }
+.library-search { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.library-search input { flex: 1 1 220px; min-width: 0; }
 
 .library-tree {
   background: var(--panel);
@@ -3772,7 +3774,10 @@ textarea#repost-caption {
 .reel-library-prev { left: 14px; }
 .reel-shelf-menu { position: absolute; top: calc(100% + 8px); left: 0; z-index: 50; min-width: 180px; padding: 6px; background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius-md); box-shadow: var(--shadow-lg); }
 .section-head { font-size: 11px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: var(--subtle); margin-bottom: 12px; }
-.select-file { width: 18px; height: 18px; accent-color: var(--accent); cursor: pointer; }
+.media-card .select-file { position: absolute; top: 10px; left: 10px; z-index: 3; width: 20px; height: 20px; margin: 0; border-radius: 4px; accent-color: var(--accent); cursor: pointer; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .75)); }
+.folder-select { width: 16px; height: 16px; flex: 0 0 auto; accent-color: var(--accent); cursor: pointer; }
+.library-toolbar [data-selection-actions] { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.selection-count { color: var(--muted); font-size: 12px; white-space: nowrap; }
 .story-segment { flex: 1; height: 3px; background: rgba(255, 255, 255, 0.35); border-radius: var(--radius-full); overflow: hidden; }
 .story-segment-fill { height: 100%; width: 0%; background: #ffffff; }
 .story-segment.completed .story-segment-fill { width: 100%; }
@@ -3782,6 +3787,7 @@ textarea#repost-caption {
 .tree-node { display: flex; flex-direction: column; }
 .tree-row { display: flex; align-items: center; gap: 4px; padding: 4px 6px; border-radius: var(--radius-xs); cursor: pointer; }
 .tree-row:hover { background: var(--panel2); }
+.tree-root-row .tree-root { flex: 1; width: auto; }
 .upload-dock-row { display: flex; align-items: center; justify-content: space-between; padding: 6px 8px; border-radius: var(--radius-xs); background: var(--surface-inset); font-size: 11.5px; }
 .upload-dock-fname { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .upload-dock-status { font-weight: 600; color: var(--muted); }
