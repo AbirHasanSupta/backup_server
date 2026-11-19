@@ -1808,11 +1808,7 @@ textarea:focus-visible {
 }
 
 .reel-gradient {
-  position: absolute;
-  inset: 45% 0 0;
-  background: linear-gradient(transparent, rgba(0, 0, 0, 0.85));
-  pointer-events: none;
-  z-index: 1;
+  display: none;
 }
 
 .reel-play-toggle {
