@@ -237,6 +237,7 @@ dialog:not([open]),
   position: relative;
   min-height: 100vh;
   min-height: 100svh;
+  min-height: 100dvh;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -254,9 +255,22 @@ dialog:not([open]),
 .login-content {
   width: min(440px, 100%);
   margin: auto 0;
+  flex: 0 0 auto;
 }
 
+.login-brand {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  margin-bottom: 22px;
+}
+
+.login-brand .eyebrow { color: var(--accent); }
+
 .login-card {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
   width: 100%;
   background: var(--panel);
   border: 1px solid var(--border);
@@ -303,6 +317,31 @@ dialog:not([open]),
 .login-card input {
   width: 100%;
 }
+
+.login-password-field { margin-bottom: 12px; }
+.login-card .button.primary { width: 100%; min-height: 46px; }
+
+.login-card h1 { margin: 0 0 8px; }
+.login-card > .muted { line-height: 1.6; }
+
+.login-methods > .muted { margin-bottom: 18px; }
+.login-methods > .button + .button { margin-top: 12px; }
+
+.login-back {
+  align-self: flex-start;
+  min-height: 36px;
+  margin: -8px 0 20px -8px;
+  padding: 7px 9px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 650;
+  transition: background var(--transition-fast), color var(--transition-fast);
+}
+
+.login-back:hover { background: var(--panel2); color: var(--text); }
 
 .login-pairing-box {
   margin-top: 24px;
@@ -388,34 +427,86 @@ dialog:not([open]),
   color: var(--text);
 }
 
-.web-login-choice {
-  justify-content: center;
-  align-items: center;
-  flex-wrap: wrap;
-  padding: 0 0 12px;
+.web-pair-panel {
+  position: relative;
+  padding: 24px 22px 22px;
+  text-align: center;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-md);
+  animation: popIn var(--transition-normal) both;
 }
 
-.web-pair-panel {
-  padding: 12px 0 20px;
+.web-pair-panel h2 {
+  margin: 3px 0 0;
+  font: 700 20px/1.25 var(--font-display);
+  letter-spacing: -.03em;
+  color: var(--text);
 }
+
+.web-pair-panel > .eyebrow { margin: 0 0 6px; }
 
 .web-pair-qr {
+  display: grid;
+  place-items: center;
   width: min(180px, 52vw);
   height: min(180px, 52vw);
+  margin: 16px auto;
+  padding: 10px;
+  overflow: hidden;
+  background: #fff;
+  border: 1px solid rgba(15, 23, 42, .08);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-sm);
 }
 
-@media (max-width: 440px) {
-  .login-screen { padding: 72px 16px 24px; }
-  .login-card { padding: 30px 24px; }
+.web-pair-qr svg,
+.web-pair-qr img {
+  display: block;
+  width: 100% !important;
+  height: 100% !important;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+
+.web-pair-instructions {
+  max-width: 340px;
+  margin: 0 auto;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+
+#web-pair-code {
+  display: inline-flex;
+  justify-content: center;
+  margin: 12px 0 6px;
+  padding: 7px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-inset);
+  color: var(--accent);
+  font: 700 16px/1.2 var(--font-mono);
+  letter-spacing: .16em;
+}
+
+#web-pair-status { margin: 0; font-size: 12px; line-height: 1.5; }
+
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
 }
 
 /* Keep the label beside its icon even on narrow screens. */
 .login-theme-toggle > span:last-child {
   display: inline;
 }
-
-/* Center when the form fits; allow scrolling when QR approval expands it. */
-.login-content { flex: 0 0 auto; }
 
 /* ─── APP SHELL & SIDEBAR ──────────────────────────────────────── */
 .shell {
@@ -3432,11 +3523,6 @@ textarea#repost-caption {
 .upload-dock-fname { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .upload-dock-status { font-weight: 600; color: var(--muted); }
 .upload-list { margin-top: 24px; display: grid; gap: 8px; }
-.web-login-choice { display: flex; gap: 10px; margin-bottom: 18px; border-bottom: 1px solid var(--border); padding-bottom: 12px; }
-.web-pair-panel { text-align: center; padding: 20px 0; }
-.web-pair-qr { width: 180px; height: 180px; margin: 12px auto; padding: 10px; background: #fff; border-radius: var(--radius-md); }
-.web-pair-instructions { font-size: 13px; color: var(--muted); max-width: 340px; margin: 0 auto; line-height: 1.5; }
-.web-pair-close { margin-top: 14px; }
 .wide { width: 100%; display: flex; justify-content: space-between; align-items: center; }
 
 /* Keep the memories heading, refresh action, and mode tabs in clear rows. */
@@ -3448,15 +3534,27 @@ textarea#repost-caption {
 .memories-page .page-heading > .button { flex: 0 0 auto; margin-top: 2px; }
 .memories-page > .pills { margin: -4px 0 20px; }
 
-/* The QR remains compact while taller approval content can scroll. */
-.web-pair-qr {
-  width: min(180px, 52vw);
-  height: min(180px, 52vw);
-}
-
 @media (max-width: 520px) {
   .memories-page .page-heading { flex-wrap: wrap; }
   .memories-page .page-heading > .button { margin-top: 0; }
   .appearance-setting { align-items: flex-start; }
   .appearance-copy { max-width: 60%; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto !important; }
+  *, *::before, *::after {
+    scroll-behavior: auto !important;
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+  }
+}
+
+@media (max-width: 440px) {
+  .login-screen { padding: max(72px, env(safe-area-inset-top)) 16px max(24px, env(safe-area-inset-bottom)); }
+  .login-card { padding: 30px 24px; }
+  .login-brand { margin-bottom: 18px; }
+  .web-pair-panel { padding: 22px 16px 18px; }
+  .web-pair-qr { width: min(168px, 54vw); height: min(168px, 54vw); }
 }
