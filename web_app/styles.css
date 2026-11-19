@@ -688,7 +688,28 @@ textarea:focus-visible {
 
 .sidebar-theme-toggle .theme-icon { width: 18px; height: 18px; margin: 0; }
 .sidebar-theme-toggle .theme-icon svg { display: block; width: 18px; height: 18px; }
-.sidebar-bottom .signout-button { width: 100%; justify-content: flex-start; padding: 8px 10px; }
+.sidebar-logout-button {
+  width: 100%;
+  min-height: 36px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 10px;
+  color: var(--muted);
+  background: transparent;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.35;
+  text-align: left;
+  cursor: pointer;
+  transition: color var(--transition-fast), background var(--transition-fast);
+}
+
+.sidebar-logout-button svg { width: 15px; height: 15px; flex: 0 0 auto; }
+.sidebar-logout-button:hover { color: var(--danger); background: color-mix(in srgb, var(--danger) 10%, transparent); }
 
 .text-button {
   background: none;
