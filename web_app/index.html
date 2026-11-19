@@ -24,7 +24,7 @@
     }
     catch { document.documentElement.dataset.theme = 'dark'; }
   </script>
-  <link rel="stylesheet" href="/app/styles.css?v=54">
+  <link rel="stylesheet" href="/app/styles.css?v=60">
 </head>
 <body>
   <div id="login" class="login-screen">
@@ -70,7 +70,7 @@
         <p class="nav-label">YOUR MEMORIES</p><a href="#memories" data-page="memories"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke-width="1.8" aria-hidden="true"><path d="M12 3v3m0 12v3M3 12h3m12 0h3M5.6 5.6l2.1 2.1m8.6 8.6 2.1 2.1m0-12.8-2.1 2.1m-8.6 8.6-2.1 2.1" stroke-linecap="round"/><circle cx="12" cy="12" r="4.5"/></svg><span>Memories</span></a><a href="#trips" data-page="trips"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke-width="1.8" aria-hidden="true"><path d="M19 10c0 5-7 11-7 11S5 15 5 10a7 7 0 1 1 14 0Z"/><circle cx="12" cy="10" r="2.2"/></svg><span>Places &amp; trips</span></a>
         <p class="nav-label">ACCOUNT</p><a href="#notifications" data-page="notifications"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke-width="1.8" aria-hidden="true"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9M13.73 21a2 2 0 0 1-3.46 0" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Notifications</span><span id="nav-notif-badge" class="nav-badge hidden">0</span></a><a href="#freeup" data-page="freeup"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke-width="1.8" aria-hidden="true"><path d="M3 6h18m-2 0v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Free up space</span></a><a href="#activity" data-page="activity"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke-width="1.8" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.3-5.7L4 8.5" stroke-linecap="round"/><path d="M4 4.5v4h4M12 7v5l3.2 2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Backup activity</span></a><a href="#settings" data-page="settings"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="m19.4 15 .1.1a1.8 1.8 0 0 1-2.5 2.5l-.1-.1a1.8 1.8 0 0 0-3 .9v.2a1.8 1.8 0 0 1-3.6 0v-.2a1.8 1.8 0 0 0-3-.9l-.1.1a1.8 1.8 0 0 1-2.5-2.5l.1-.1a1.8 1.8 0 0 0-.9-3h-.2a1.8 1.8 0 0 1 0-3.6h.2a1.8 1.8 0 0 0 .9-3l-.1-.1a1.8 1.8 0 0 1 2.5-2.5l.1.1a1.8 1.8 0 0 0 3-.9v-.2a1.8 1.8 0 0 1 3.6 0v.2a1.8 1.8 0 0 0 3 .9l.1-.1a1.8 1.8 0 0 1 2.5 2.5l-.1.1a1.8 1.8 0 0 0 .9 3h.2a1.8 1.8 0 0 1 0 3.6h-.2a1.8 1.8 0 0 0-.9 3Z" stroke-linejoin="round"/></svg><span>Settings</span></a>
       </nav>
-      <div class="sidebar-bottom"><a class="admin-link" href="/admin">Open server admin ↗</a><button id="theme-toggle" class="text-button" type="button" aria-label="Switch to light theme" title="Switch theme"><span id="theme-icon" class="theme-icon" aria-hidden="true"></span><span id="theme-label">Light theme</span></button><button id="signout" class="text-button">Sign out</button></div>
+      <div class="sidebar-bottom"><div class="sidebar-utility-row"><a class="admin-link" href="/admin">Open server admin ↗</a><button id="theme-toggle" class="sidebar-theme-toggle" type="button" aria-label="Switch to light theme" title="Switch theme"><span id="theme-icon" class="theme-icon" aria-hidden="true"></span><span id="theme-label" class="sr-only">Light theme</span></button></div><button id="signout" class="text-button signout-button">Sign out</button></div>
     </aside>
     <button id="mobile-nav-toggle" class="mobile-nav-toggle" type="button" aria-label="Open navigation" aria-controls="nav" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
     <button id="nav-backdrop" class="nav-backdrop" type="button" aria-label="Close navigation"></button>
@@ -87,6 +87,6 @@
     <div id="global-dropzone" class="global-dropzone hidden" aria-hidden="true"><div class="dropzone-box"><div class="dropzone-icon">↑</div><h3>Drop files or folders to back up</h3><p>Photos and videos will be streamed directly to your server</p></div></div>
     <div id="upload-dock" class="upload-dock hidden" aria-live="polite"><div class="upload-dock-header"><div class="upload-dock-title"><span class="upload-dock-spinner"></span><span id="upload-dock-count">Uploading...</span></div><button id="upload-dock-toggle" class="upload-dock-btn" aria-label="Toggle upload details">⌃</button><button id="upload-dock-close" class="upload-dock-btn" aria-label="Dismiss upload bar">×</button></div><div class="upload-dock-progress"><div id="upload-dock-bar" class="upload-dock-bar"></div></div><div id="upload-dock-details" class="upload-dock-details hidden"></div></div>
   </div>
-  <script src="/app/app.js?v=50"></script>
+  <script src="/app/app.js?v=56"></script>
 </body>
 </html>
