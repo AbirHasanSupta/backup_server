@@ -3581,7 +3581,27 @@ textarea#repost-caption {
 
 
 /* ─── ADDITIONAL COMPONENT STYLES & ZERO-GAP COVERAGE ─────────────── */
-.account-user { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+.shell.qr-linked-account { align-items: stretch; }
+.shell.qr-linked-account .admin-link { display: none; }
+.shell.qr-linked-account .sidebar-utility-row { justify-content: flex-start; }
+.shell.qr-linked-account .device-select-wrap select,
+.shell.qr-linked-account .device-select-wrap #device-info { display: none; }
+.device-select-wrap .device-linked-name { display: none; }
+.shell.qr-linked-account .device-select-wrap .device-linked-name {
+  display: block;
+  width: 100%;
+  overflow: hidden;
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--panel2);
+  color: var(--text);
+  font-size: 12.5px;
+  line-height: 1.3;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .appearance-setting { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 20px; padding: 16px 0 4px; border-top: 1px solid var(--border); }
 .appearance-copy { flex: 1 1 auto; min-width: 0; }
 .appearance-setting .appearance-copy h3 { margin: 0 0 5px; }
