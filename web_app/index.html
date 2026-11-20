@@ -24,7 +24,7 @@
     }
     catch { document.documentElement.dataset.theme = 'dark'; }
   </script>
-  <link rel="stylesheet" href="/app/styles.css?v=74">
+  <link rel="stylesheet" href="/app/styles.css?v=78">
 </head>
 <body>
   <div id="login" class="login-screen">
@@ -78,7 +78,7 @@
       <section id="content" class="content"><div class="loading">Opening your library…</div></section>
     </main>
     <div id="toast" class="toast"></div>
-    <dialog id="reel-library-viewer" class="reel-library-viewer" aria-label="Reel viewer"><button class="reel-library-close" data-reel-library-close aria-label="Close reel viewer">×</button><button class="reel-library-nav reel-library-prev" data-reel-library-move="-1" aria-label="Previous reel">‹</button><div class="reel-library-player" id="reel-library-player"></div><button class="reel-library-nav reel-library-next" data-reel-library-move="1" aria-label="Next reel">›</button><div class="reel-library-position" id="reel-library-position" aria-live="polite"></div></dialog>
+    <dialog id="reel-library-viewer" class="reel-library-viewer" aria-label="Reel viewer"><button class="reel-library-close" data-reel-library-close aria-label="Close reel viewer">×</button><div class="reel-library-player reels-feed" id="reel-library-player"></div><div class="reel-library-position" id="reel-library-position" aria-live="polite"></div></dialog>
     <dialog id="viewer" class="viewer"><button class="viewer-close" data-close aria-label="Close preview">×</button><button class="viewer-info" data-viewer-info aria-label="Photo information" title="Details (I)">ℹ</button><button class="viewer-fullscreen hidden" data-viewer-fullscreen aria-label="View photo fullscreen" title="Fullscreen">⛶</button><button class="viewer-nav viewer-prev" data-viewer-move="-1" aria-label="Previous item">‹</button><div id="viewer-body"></div><aside id="viewer-metadata" class="viewer-metadata hidden"></aside><button class="viewer-nav viewer-next" data-viewer-move="1" aria-label="Next item">›</button><div id="viewer-caption"></div></dialog>
     <dialog id="reel-comments-dialog" class="social-dialog"><section class="social-dialog-panel"><header><div><h2>Comments</h2><p id="reel-comments-subtitle">Join the conversation</p></div><button class="social-dialog-close" data-social-close="reel-comments-dialog" aria-label="Close comments">×</button></header><div id="reel-comments-body"></div></section></dialog>
     <dialog id="repost-dialog" class="social-dialog"><section class="social-dialog-panel"><header><div><h2 id="share-dialog-title">Share this reel</h2><p id="share-dialog-subtitle">Choose who can see it in their feed.</p></div><button class="social-dialog-close" data-social-close="repost-dialog" aria-label="Close repost dialog">×</button></header><div id="repost-body"></div></section></dialog>
@@ -87,7 +87,7 @@
     <div id="global-dropzone" class="global-dropzone hidden" aria-hidden="true"><div class="dropzone-box"><div class="dropzone-icon">↑</div><h3>Drop files or folders to back up</h3><p>Photos and videos will be streamed directly to your server</p></div></div>
     <div id="upload-dock" class="upload-dock hidden" aria-live="polite"><div class="upload-dock-header"><div class="upload-dock-title"><span class="upload-dock-spinner"></span><span id="upload-dock-count">Uploading...</span></div><button id="upload-dock-toggle" class="upload-dock-btn" aria-label="Toggle upload details">⌃</button><button id="upload-dock-close" class="upload-dock-btn" aria-label="Dismiss upload bar">×</button></div><div class="upload-dock-progress"><div id="upload-dock-bar" class="upload-dock-bar"></div></div><div id="upload-dock-details" class="upload-dock-details hidden"></div></div>
   </div>
-  <script src="/app/app.js?v=68"></script>
+  <script src="/app/app.js?v=70"></script>
 </body>
 </html>
 
