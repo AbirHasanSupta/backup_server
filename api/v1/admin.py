@@ -979,11 +979,6 @@ async def delete_admin_shared_folder(
     dirs = [d for d in cfg.get("SHARED_DIRS", []) if d.get("id") != body.id]
     cfg["SHARED_DIRS"] = dirs
     save_config(cfg)
-    if "DESKTOP_NAME" in update:
-        try:
-            device_repo.ensure_desktop_device(cfg.get("DESKTOP_NAME"))
-        except Exception:
-            pass
     return {"ok": True}
 
 
