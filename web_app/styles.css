@@ -3119,6 +3119,17 @@ html:not([data-theme="light"]) #places-map .leaflet-tile-pane {
   font-weight: 600;
 }
 
+/* Google Drive source setup */
+.drive-add-source { color:var(--accent); border-style:dashed; white-space:nowrap; }
+.drive-folder-form { display:flex; flex-direction:column; gap:10px; padding:20px 24px 24px; }
+.drive-folder-form > label { font-size:13px; font-weight:700; color:var(--text); }
+.drive-folder-form input { width:100%; min-height:44px; padding:10px 12px; border:1px solid var(--border-strong); border-radius:var(--radius-md); background:var(--panel2); color:var(--text); font:inherit; }
+.drive-folder-form input:focus { outline:2px solid color-mix(in srgb,var(--accent) 45%,transparent); border-color:var(--accent); }
+.drive-folder-hint { margin:0; color:var(--muted); font-size:12px; line-height:1.5; }
+.drive-folder-error { min-height:0; margin:0; color:var(--danger,var(--red)); font-size:12px; }
+.drive-folder-error:empty { display:none; }
+.drive-folder-actions { display:flex; justify-content:flex-end; gap:8px; margin-top:4px; }
+
 /* Feed post file grid */
 .feed-post-files-dialog {
   position: fixed; inset: 0; margin: auto; width: min(980px, 94vw); max-width: none;
@@ -3839,6 +3850,7 @@ textarea#repost-caption {
   .feed-post-files-dialog { width: min(94vw, 720px); max-height: 90dvh; border-radius: var(--radius-lg); }
   .feed-post-files-panel { max-height: 90dvh; }
   .feed-post-files-panel > header { padding: 16px; }
+  .drive-folder-form { padding: 16px; }
   .feed-post-files-header-actions { gap: 7px; }
   .feed-post-files-reels { min-height: 36px; padding: 0 10px; font-size: 12px; }
   .feed-post-files-grid { padding: 12px 14px 18px; }

@@ -24,7 +24,7 @@
     }
     catch { document.documentElement.dataset.theme = 'dark'; }
   </script>
-  <link rel="stylesheet" href="/app/styles.css?v=82">
+  <link rel="stylesheet" href="/app/styles.css?v=83">
 </head>
 <body>
   <div id="login" class="login-screen">
@@ -79,6 +79,7 @@
     </main>
     <div id="toast" class="toast"></div>
     <dialog id="reel-library-viewer" class="reel-library-viewer" aria-label="Reel viewer"><button class="reel-library-close" data-reel-library-close aria-label="Close reel viewer">×</button><div class="reel-library-player reels-feed" id="reel-library-player"></div><div class="reel-library-position" id="reel-library-position" aria-live="polite"></div></dialog>
+    <dialog id="drive-folder-dialog" class="social-dialog" aria-labelledby="drive-folder-title"><section class="social-dialog-panel"><header><div><h2 id="drive-folder-title">Add Google Drive folder</h2><p>Browse public Drive folders in your library and Shared folders Reels.</p></div><button class="social-dialog-close" data-drive-folder-close aria-label="Close Google Drive dialog">×</button></header><form id="drive-folder-form" class="drive-folder-form"><label for="drive-folder-link">Google Drive folder link</label><input id="drive-folder-link" name="link" type="url" required autocomplete="url" placeholder="https://drive.google.com/drive/folders/…"><p class="drive-folder-hint">Set the folder to “Anyone with the link”. Google Drive API access must be configured on the server.</p><p id="drive-folder-error" class="drive-folder-error" role="alert"></p><div class="drive-folder-actions"><button type="button" class="button subtle" data-drive-folder-close>Cancel</button><button id="drive-folder-submit" type="submit" class="button primary">Add folder</button></div></form></section></dialog>
     <dialog id="feed-post-files-dialog" class="feed-post-files-dialog" aria-labelledby="feed-post-files-title"><section class="feed-post-files-panel"><header><div><h2 id="feed-post-files-title">Post files</h2><p id="feed-post-files-count"></p></div><div class="feed-post-files-header-actions"><button class="feed-post-files-reels hidden" type="button" data-feed-post-open-reels><span aria-hidden="true">▶</span> Open in Reels</button><button class="social-dialog-close" data-feed-post-files-close aria-label="Close post files">×</button></div></header><div id="feed-post-files-grid" class="feed-post-files-grid"></div></section></dialog>
     <dialog id="viewer" class="viewer"><button class="viewer-close" data-close aria-label="Close preview">×</button><button class="viewer-info" data-viewer-info aria-label="Photo information" title="Details (I)">ℹ</button><button class="viewer-fullscreen hidden" data-viewer-fullscreen aria-label="View photo fullscreen" title="Fullscreen">⛶</button><button class="viewer-nav viewer-prev" data-viewer-move="-1" aria-label="Previous item">‹</button><div id="viewer-body"></div><aside id="viewer-metadata" class="viewer-metadata hidden"></aside><button class="viewer-nav viewer-next" data-viewer-move="1" aria-label="Next item">›</button><div id="viewer-caption"></div></dialog>
     <dialog id="reel-comments-dialog" class="social-dialog"><section class="social-dialog-panel"><header><div><h2>Comments</h2><p id="reel-comments-subtitle">Join the conversation</p></div><button class="social-dialog-close" data-social-close="reel-comments-dialog" aria-label="Close comments">×</button></header><div id="reel-comments-body"></div></section></dialog>
@@ -89,7 +90,7 @@
     <div id="global-dropzone" class="global-dropzone hidden" aria-hidden="true"><div class="dropzone-box"><div class="dropzone-icon">↑</div><h3>Drop files or folders to back up</h3><p>Photos and videos will be streamed directly to your server</p></div></div>
     <div id="upload-dock" class="upload-dock hidden" aria-live="polite"><div class="upload-dock-header"><div class="upload-dock-title"><span class="upload-dock-spinner"></span><span id="upload-dock-count">Uploading...</span></div><button id="upload-dock-toggle" class="upload-dock-btn" aria-label="Toggle upload details">⌃</button><button id="upload-dock-close" class="upload-dock-btn" aria-label="Dismiss upload bar">×</button></div><div class="upload-dock-progress"><div id="upload-dock-bar" class="upload-dock-bar"></div></div><div id="upload-dock-details" class="upload-dock-details hidden"></div></div>
   </div>
-  <script src="/app/app.js?v=77"></script>
+  <script src="/app/app.js?v=79"></script>
 </body>
 </html>
 
