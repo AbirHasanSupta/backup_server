@@ -1109,8 +1109,8 @@ textarea:focus-visible {
 /* ─── LIBRARY BROWSER & TIMELINE ───────────────────────────────── */
 .library-layout {
   display: grid;
-  grid-template-columns: 240px minmax(0, 1fr);
-  gap: 24px;
+  grid-template-columns: minmax(220px, 260px) minmax(0, 1fr);
+  gap: 22px;
   align-items: start;
 }
 .library-search { display: flex; align-items: center; gap: 8px; min-width: 0; }
@@ -1120,11 +1120,12 @@ textarea:focus-visible {
   background: var(--panel);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
-  padding: 14px;
+  padding: 16px;
   position: sticky;
   top: 92px;
   max-height: calc(100vh - 120px);
   overflow-y: auto;
+  box-shadow: var(--shadow-sm);
 }
 
 .library-tree-head {
@@ -1135,6 +1136,8 @@ textarea:focus-visible {
   margin-bottom: 10px;
   padding: 0 4px;
 }
+.library-tree-toggle { display: none; }
+.library-tree-body { min-width: 0; }
 
 .tree-root, .tree-name {
   display: flex;
@@ -3970,7 +3973,7 @@ textarea#repost-caption {
 .appearance-control select { width: 100%; }
 .feed-sentinel { text-align: center; padding: 24px; color: var(--muted); font-size: 13px; font-weight: 600; }
 .library-content { flex: 1; min-width: 0; }
-.library-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 14px; }
+.library-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(210px, 100%), 1fr)); gap: 16px; }
 .link-button { background: none; border: 0; padding: 0; color: var(--accent); font-weight: 600; font-size: 12.5px; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; }
 .link-button:hover { text-decoration: underline; }
 .load-more-wrap { text-align: center; padding: 24px 0; }
@@ -4150,6 +4153,58 @@ textarea#repost-caption {
 .upload-dock-status { font-weight: 600; color: var(--muted); }
 .upload-list { margin-top: 24px; display: grid; gap: 8px; }
 .wide { width: 100%; display: flex; justify-content: space-between; align-items: center; }
+
+/* A compact folder picker keeps the library results visible on touch screens. */
+@media (max-width: 760px) {
+  .library-layout { display: flex; flex-direction: column; gap: 12px; }
+  .library-tree { position: static; width: 100%; max-height: none; padding: 10px 12px; }
+  .library-tree-head { margin: 0; padding: 0; }
+  .library-tree-kicker { display: none; }
+  .library-tree-toggle {
+    display: flex;
+    width: 100%;
+    min-height: 44px;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 2px;
+    border: 0;
+    color: var(--text);
+    text-align: left;
+    background: transparent;
+    cursor: pointer;
+  }
+  .library-tree-toggle > span:first-child { color: var(--muted); font-size: 12px; }
+  .library-tree-toggle b { min-width: 0; flex: 1; overflow: hidden; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
+  .library-tree-chevron { color: var(--accent); font-size: 17px; transition: transform var(--transition-fast); }
+  .library-tree.is-open .library-tree-chevron { transform: rotate(180deg); }
+  .library-tree-body { display: none; max-height: min(38dvh, 320px); overflow: auto; overscroll-behavior: contain; padding-top: 6px; border-top: 1px solid var(--border-subtle); }
+  .library-tree.is-open .library-tree-body { display: block; }
+  .library-tree .tree-row { min-height: 42px; gap: 6px; }
+  .library-tree .tree-root, .library-tree .tree-name { min-height: 40px; padding: 8px; font-size: 13px; }
+  .library-tree .tree-expand { width: 34px; height: 34px; flex: 0 0 34px; font-size: 16px; }
+  .library-tree .tree-children { padding-left: 12px; }
+  .library-content { width: 100%; }
+  .library-toolbar { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 8px; margin-bottom: 12px; }
+  .library-search { grid-column: 1 / -1; width: 100%; flex: initial; gap: 6px; }
+  .library-search input { min-width: 0; width: 0; min-height: 44px; flex: 1 1 auto; }
+  .library-search .button { min-height: 44px; padding-inline: 12px; }
+  .library-toolbar > [data-action="toggle-select"] { min-height: 42px; }
+  .library-toolbar [data-selection-actions] { grid-column: 1 / -1; min-width: 0; }
+  .source-tabs { margin: 0 -2px 12px; padding: 2px 2px 8px; }
+  .source-tabs .pill { flex: 0 0 auto; min-height: 40px; }
+  .category-filters { gap: 7px; margin: 0 -2px 12px; padding: 2px 2px 8px; overflow-x: auto; flex-wrap: nowrap; scrollbar-width: none; }
+  .category-filters::-webkit-scrollbar, .source-tabs::-webkit-scrollbar { display: none; }
+  .category-pill { flex: 0 0 auto; min-height: 40px; padding-inline: 13px; white-space: nowrap; }
+  .library-content .breadcrumbs { gap: 6px; margin-bottom: 12px; padding: 3px 0 7px; overflow-x: auto; flex-wrap: nowrap; white-space: nowrap; scrollbar-width: none; }
+  .library-content .breadcrumbs::-webkit-scrollbar { display: none; }
+  .library-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+}
+
+@media (max-width: 420px) {
+  .library-toolbar { grid-template-columns: auto minmax(0, 1fr); gap: 7px; }
+  .library-search .button { padding-inline: 10px; }
+  .library-grid { gap: 7px; }
+}
 
 /* Keep the memories heading, refresh action, and mode tabs in clear rows. */
 .memories-page .page-heading {
