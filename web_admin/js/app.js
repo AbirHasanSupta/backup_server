@@ -87,23 +87,19 @@ function initTheme() {
 }
 
 const themeIconMarkup = type => type === 'moon'
-  ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.2 15.3A8.4 8.4 0 0 1 8.7 3.8 8.5 8.5 0 1 0 20.2 15.3Z"/><path d="M16 3v3m-1.5-1.5h3"/></svg>'
-  : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"/></svg>';
+  ? '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.2 15.3A8.4 8.4 0 0 1 8.7 3.8 8.5 8.5 0 1 0 20.2 15.3Z"/><path d="M16 3v3m-1.5-1.5h3"/></svg>'
+  : '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"/></svg>';
 
 function applyTheme(theme) {
   const html = document.documentElement;
   const selected = theme === 'light' ? 'light' : 'dark';
   html.style.colorScheme = selected;
   const themeColor = document.querySelector('meta[name="theme-color"]');
-  if (themeColor) themeColor.content = selected === 'light' ? '#edf2f7' : '#0b1220';
+  if (themeColor) themeColor.content = selected === 'light' ? '#f5f5f7' : '#08090d';
   if (selected === 'light') {
     html.classList.remove('dark');
-    const icon = el('theme-icon');
-    if (icon) icon.innerHTML = themeIconMarkup('moon');
   } else {
     html.classList.add('dark');
-    const icon = el('theme-icon');
-    if (icon) icon.innerHTML = themeIconMarkup('sun');
   }
   const label = `Switch to ${selected === 'light' ? 'dark' : 'light'} theme`;
   ['theme-toggle', 'login-theme-toggle'].forEach((id, index) => {
@@ -119,6 +115,8 @@ function applyTheme(theme) {
   if (loginLabel) loginLabel.textContent = selected === 'light' ? 'Dark theme' : 'Light theme';
   localStorage.setItem('pb_theme', selected);
 }
+
+initTheme();
 
 window.toggleTheme = function() {
   const isDark = document.documentElement.classList.contains('dark');
@@ -2986,10 +2984,19 @@ function openMediaPreviewUrl(url, cat = 'photos', resetList = true) {
     video.autoplay = true;
     video.playsInline = true;
     video.className = 'max-h-[75vh] max-w-full rounded-xl shadow-2xl mx-auto';
+    video.onerror = () => {
+      cont.innerHTML = `<div class="preview-error-card p-8 text-center text-sm"><div class="text-3xl mb-2">⚠️</div><div class="font-semibold text-zinc-200">Unable to load video</div><div class="text-xs text-zinc-400 mt-1">The video stream is unavailable or cannot be decoded.</div></div>`;
+    };
     _activePreviewMedia = video;
     cont.replaceChildren(video);
   } else {
-    cont.innerHTML = `<img src="${escHtml(url)}" class="max-h-[75vh] max-w-full rounded-xl object-contain shadow-2xl mx-auto">`;
+    const img = document.createElement('img');
+    img.src = url;
+    img.className = 'max-h-[75vh] max-w-full rounded-xl object-contain shadow-2xl mx-auto';
+    img.onerror = () => {
+      cont.innerHTML = `<div class="preview-error-card p-8 text-center text-sm"><div class="text-3xl mb-2">⚠️</div><div class="font-semibold text-zinc-200">Unable to load image</div><div class="text-xs text-zinc-400 mt-1">The image file could not be retrieved from the server.</div></div>`;
+    };
+    cont.replaceChildren(img);
   }
 }
 window.openMediaPreviewUrl = openMediaPreviewUrl;
@@ -3048,6 +3055,16 @@ document.addEventListener('keydown', e => {
       }
     }
   }
+
+  if (e.key === 'Escape') {
+    const openModals = document.querySelectorAll('.modal-backdrop:not(.hidden)');
+    if (openModals.length > 0) {
+      const topModal = openModals[openModals.length - 1];
+      closeModal(topModal.id);
+      e.preventDefault();
+      return;
+    }
+  }
 });
 
 // ── 13. UI NOTIFICATIONS & PRIMITIVES ───────────────────────────────────────────
@@ -3056,11 +3073,16 @@ export function showToast(message, type = 'success') {
   const container = el('toast-container');
   if (!container) return;
   const toast = document.createElement('div');
-  const color = type === 'error' ? 'bg-red-600/95 text-white' : type === 'warn' ? 'bg-amber-600/95 text-white' : 'bg-emerald-600/95 text-white';
-  toast.className = `${color} text-xs font-semibold px-4 py-3 rounded-xl shadow-2xl backdrop-blur-md transition-all duration-300 max-w-sm flex items-center gap-2 pointer-events-auto select-none`;
-  toast.innerHTML = `<span>${type === 'error' ? '⚠️' : type === 'warn' ? 'ℹ️' : '✓'}</span> <span>${escHtml(message)}</span>`;
+  const typeClass = type === 'error' ? 'toast-error' : type === 'warn' ? 'toast-warn' : 'toast-success';
+  const icon = type === 'error' ? '✕' : type === 'warn' ? '!' : '✓';
+  toast.className = `admin-toast ${typeClass}`;
+  toast.innerHTML = `<span class="toast-badge-icon" aria-hidden="true">${icon}</span> <span class="toast-msg">${escHtml(message)}</span>`;
   container.appendChild(toast);
-  setTimeout(() => { toast.style.opacity = '0'; setTimeout(() => toast.remove(), 300); }, 3500);
+  setTimeout(() => {
+    toast.style.opacity = '0';
+    toast.style.transform = 'translateY(10px) scale(0.92)';
+    setTimeout(() => toast.remove(), 260);
+  }, 3500);
 }
 window.showToast = showToast;
 
