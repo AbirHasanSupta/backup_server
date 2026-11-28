@@ -11,6 +11,17 @@
 
 import { api, getApiKey, setApiKey, clearApiKey } from './api.js';
 import { wsConnect, wsDisconnect, wsIsConnected } from './ws.js';
+import {
+  refreshSystemHealth,
+  openPairingQrModal,
+  loadBrowserSessions,
+  revokeBrowserSession,
+  loadCleanupAudit,
+  cleanupPrevPage,
+  cleanupNextPage,
+  openPostCommentsModModal,
+  deleteAdminComment,
+} from './extensions.js';
 
 // ── Utility Formatting & Helpers ───────────────────────────────────────────────
 
@@ -208,7 +219,7 @@ window.restartServer = async function() {
 
 // ── Tab Management ──────────────────────────────────────────────────────────────
 
-const TABS = ['dashboard', 'devices', 'post_to_devices', 'posts', 'all_posts', 'shared_folders', 'settings', 'logs', 'history'];
+const TABS = ['dashboard', 'devices', 'post_to_devices', 'posts', 'all_posts', 'shared_folders', 'settings', 'logs', 'history', 'sessions', 'cleanup_audit'];
 let _currentTab = null;
 
 export function showTab(tabId) {
@@ -219,6 +230,7 @@ export function showTab(tabId) {
     dashboard: 'Dashboard', devices: 'Devices', post_to_devices: 'Post to Devices',
     posts: 'Server Posts', all_posts: 'All Posts', shared_folders: 'Shared Folders',
     settings: 'Settings', logs: 'Live Logs', history: 'Sync History',
+    sessions: 'Browser Sessions', cleanup_audit: 'Cleanup Audit',
   })[tabId];
 
   // Update nav pills
@@ -258,6 +270,8 @@ function loadTab(tabId) {
     case 'settings':        loadSettings();        break;
     case 'logs':            loadLogs();            break;
     case 'history':         loadHistory();         break;
+    case 'sessions':        loadBrowserSessions(); break;
+    case 'cleanup_audit':   populateCleanupDeviceFilter().then(() => loadCleanupAudit(true)); break;
   }
 }
 
@@ -331,6 +345,7 @@ async function refreshDashboard() {
 
     updateStatusBar(statusRes.status === 'online', statusRes.host, statusRes.port);
     renderDashboard(statusRes, devRes.devices || []);
+    refreshSystemHealth();
   } catch (e) {
     updateStatusBar(false);
   }
@@ -367,6 +382,21 @@ function renderDashboard(status, devices) {
   window._currentBackupRoot = status.backup_root || '';
   el('dash-backup-root').textContent = bRoot;
   el('dash-backup-root').title = bRoot;
+
+  const envBadge = el('dash-env-badge');
+  if (envBadge) {
+    const env = status.environment || {};
+    const dbLabel = (env.database_backend || 'sqlite').toUpperCase();
+    const parts = [dbLabel];
+    if (env.docker) parts.push('Docker');
+    if (env.redis) parts.push('Redis');
+    if (env.nginx_accel) parts.push('Nginx X-Accel');
+    envBadge.textContent = parts.join(' · ');
+  }
+  const exploreBtn = el('dash-backup-explore-btn');
+  if (exploreBtn) {
+    exploreBtn.classList.toggle('hidden', Boolean(status.environment?.docker));
+  }
 
   // Render IP Chips — use data-url attribute instead of inline onclick string
   const ipContainer = el('dash-ip-chips');
@@ -492,6 +522,8 @@ function renderDevices(devices) {
     return;
   }
 
+  const totalPoolBytes = devices.reduce((sum, item) => sum + Number(item.total_size || 0), 0);
+
   // Use data-device-id attribute — NO dynamic data inside onclick strings
   con.innerHTML = filtered.map(d => {
     const name = escHtml(d.display_name || d.device_name || 'Unknown Device');
@@ -504,7 +536,9 @@ function renderDevices(devices) {
       : `<span class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-zinc-800 text-zinc-400">${fmtRel(d.last_seen)}</span>`;
 
     const files = (d.total_files || 0).toLocaleString();
-    const storage = d.formatted_size || fmtBytes(d.total_size || 0);
+    const rawBytes = Number(d.total_size || 0);
+    const storage = d.formatted_size || fmtBytes(rawBytes);
+    const sharePct = totalPoolBytes > 0 ? Math.max(2, Math.round((rawBytes / totalPoolBytes) * 100)) : 0;
 
     return `
     <div class="card flex flex-col justify-between group" data-device-id="${did}">
@@ -539,6 +573,16 @@ function renderDevices(devices) {
             <div class="text-[10px] text-zinc-500 uppercase font-semibold mt-0.5">Last Seen</div>
           </div>
         </div>
+        ${totalPoolBytes > 0 ? `
+        <div class="mt-2.5 space-y-1">
+          <div class="flex justify-between text-[10px] text-zinc-500">
+            <span>Pool Share</span>
+            <span class="font-mono">${sharePct}%</span>
+          </div>
+          <div class="h-1.5 rounded-full bg-zinc-800 overflow-hidden">
+            <div class="h-full bg-blue-500/80 rounded-full" style="width:${sharePct}%"></div>
+          </div>
+        </div>` : ''}
       </div>
 
       <div class="mt-4 pt-3 border-t border-zinc-800/60 flex items-center justify-between gap-1.5 flex-wrap">
@@ -695,6 +739,36 @@ document.addEventListener('click', e => {
       break;
     case 'remove-edit-post-item':
       removeEditPostItem(Number(btn.dataset.index));
+      break;
+    case 'open-pairing-qr':
+      openPairingQrModal(btn.dataset.url || '');
+      break;
+    case 'clean-upload-chunks':
+      api.post('/api/admin/cache/chunks/clear').then(res => {
+        showToast(`Cleaned ${res.files || 0} stale chunk file(s) (${res.formatted_bytes || '0 B'})`);
+        refreshSystemHealth();
+      }).catch(err => showToast(err.message, 'error'));
+      break;
+    case 'refresh-sessions':
+      loadBrowserSessions();
+      break;
+    case 'revoke-web-session':
+      revokeBrowserSession(btn.dataset.deviceId, btn.dataset.sessionId);
+      break;
+    case 'refresh-cleanup-audit':
+      loadCleanupAudit(true);
+      break;
+    case 'cleanup-prev':
+      cleanupPrevPage();
+      break;
+    case 'cleanup-next':
+      cleanupNextPage();
+      break;
+    case 'moderate-post-comments':
+      openPostCommentsModModal(btn.dataset.groupId);
+      break;
+    case 'admin-delete-comment':
+      deleteAdminComment(btn.dataset.commentId, btn.dataset.groupId);
       break;
   }
 });
@@ -1490,7 +1564,8 @@ function renderAllPosts() {
         ${Number(p.item_count || 0) > items.length ? `<button data-action="show-post-files" data-group-id="${gid}" data-post-kind="all" class="w-16 h-16 rounded-lg bg-zinc-800/80 border border-zinc-700/60 flex items-center justify-center text-xs text-zinc-300 font-semibold shrink-0 hover:bg-zinc-700">+${Number(p.item_count || 0) - items.length} files</button>` : ''}
       </div>` : ''}
 
-      <div class="pt-2 border-t border-zinc-800/60 flex items-center justify-end">
+      <div class="pt-2 border-t border-zinc-800/60 flex items-center justify-between gap-2">
+        <button data-action="moderate-post-comments" data-group-id="${gid}" class="btn-secondary text-xs py-1 px-2.5">💬 Comments</button>
         <button data-action="delete-any-post" data-group-id="${gid}" class="btn-danger text-xs py-1 px-2.5">Delete Post</button>
       </div>
     </div>`;
@@ -2018,6 +2093,17 @@ window.confirmRemoveSharedFolder = confirmRemoveSharedFolder;
 
 let _settingsConfig = {};
 let _cacheStats = {};
+let _envLockedKeys = new Set();
+
+function isEnvLocked(key) {
+  return _envLockedKeys.has(key);
+}
+
+function envBadge(key) {
+  return isEnvLocked(key)
+    ? '<span class="ml-1.5 px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-400 text-[10px] font-medium">Env-managed in .env</span>'
+    : '';
+}
 
 async function loadSettings() {
   const con = el('settings-content');
@@ -2028,6 +2114,7 @@ async function loadSettings() {
       api.get('/api/admin/cache/stats'),
     ]);
     _settingsConfig = cfgRes.config || {};
+    _envLockedKeys = new Set(cfgRes.env_locked_keys || []);
     _cacheStats = cacheRes || {};
     renderSettings();
   } catch (e) {
@@ -2052,16 +2139,34 @@ function renderSettings() {
         <div class="section-header">Server Network Configuration</div>
         <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
           <div>
-            <label class="label">Host</label>
-            <input id="cfg-host" class="input font-mono" value="${escHtml(c.HOST || '0.0.0.0')}">
+            <label class="label">Host${envBadge('HOST')}</label>
+            <input id="cfg-host" class="input font-mono ${isEnvLocked('HOST') ? 'opacity-60 cursor-not-allowed' : ''}" value="${escHtml(c.HOST || '0.0.0.0')}" ${isEnvLocked('HOST') ? 'disabled' : ''}>
           </div>
           <div>
-            <label class="label">Port</label>
-            <input id="cfg-port" type="number" class="input font-mono" value="${escHtml(String(c.PORT || 8000))}">
+            <label class="label">Port${envBadge('PORT')}</label>
+            <input id="cfg-port" type="number" class="input font-mono ${isEnvLocked('PORT') ? 'opacity-60 cursor-not-allowed' : ''}" value="${escHtml(String(c.PORT || 8000))}" ${isEnvLocked('PORT') ? 'disabled' : ''}>
           </div>
           <div>
-            <label class="label">Server Display Name</label>
-            <input id="cfg-desktop-name" class="input" value="${escHtml(c.DESKTOP_NAME || '')}">
+            <label class="label">Server Display Name${envBadge('DESKTOP_NAME')}</label>
+            <input id="cfg-desktop-name" class="input ${isEnvLocked('DESKTOP_NAME') ? 'opacity-60 cursor-not-allowed' : ''}" value="${escHtml(c.DESKTOP_NAME || '')}" ${isEnvLocked('DESKTOP_NAME') ? 'disabled' : ''}>
+          </div>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-zinc-800/60">
+          <div>
+            <label class="label">Advertised LAN IPs (comma-separated)${envBadge('ADVERTISED_IPS')}</label>
+            <input id="cfg-advertised-ips" class="input font-mono text-xs ${isEnvLocked('ADVERTISED_IPS') ? 'opacity-60 cursor-not-allowed' : ''}" value="${escHtml(c.ADVERTISED_IPS || '')}" placeholder="e.g. 192.168.1.50" ${isEnvLocked('ADVERTISED_IPS') ? 'disabled' : ''}>
+          </div>
+          <div>
+            <label class="label">Advertised Discovery Port${envBadge('ADVERTISED_PORT')}</label>
+            <input id="cfg-advertised-port" type="number" class="input font-mono text-xs ${isEnvLocked('ADVERTISED_PORT') ? 'opacity-60 cursor-not-allowed' : ''}" value="${escHtml(String(c.ADVERTISED_PORT || c.PORT || 8000))}" ${isEnvLocked('ADVERTISED_PORT') ? 'disabled' : ''}>
+          </div>
+          <div>
+            <label class="label">Tailscale IPs (optional)${envBadge('TAILSCALE_IPS')}</label>
+            <input id="cfg-tailscale-ips" class="input font-mono text-xs ${isEnvLocked('TAILSCALE_IPS') ? 'opacity-60 cursor-not-allowed' : ''}" value="${escHtml(c.TAILSCALE_IPS || '')}" placeholder="e.g. 100.x.y.z" ${isEnvLocked('TAILSCALE_IPS') ? 'disabled' : ''}>
+          </div>
+          <div>
+            <label class="label">Tailscale MagicDNS Name (optional)${envBadge('TAILSCALE_DNS_NAME')}</label>
+            <input id="cfg-tailscale-dns" class="input font-mono text-xs ${isEnvLocked('TAILSCALE_DNS_NAME') ? 'opacity-60 cursor-not-allowed' : ''}" value="${escHtml(c.TAILSCALE_DNS_NAME || '')}" placeholder="e.g. myserver.tailnet.ts.net" ${isEnvLocked('TAILSCALE_DNS_NAME') ? 'disabled' : ''}>
           </div>
         </div>
       </div>
@@ -2069,10 +2174,12 @@ function renderSettings() {
       <!-- Backup Root Storage -->
       <div class="card space-y-3">
         <div class="section-header">Backup Storage Directory</div>
-        <label class="label">Backup Root Folder</label>
+        <label class="label">Backup Root Folder${envBadge('BACKUP_ROOT')}</label>
         <div class="flex gap-2">
-          <input id="cfg-backup-root" class="input font-mono flex-1" value="${escHtml(c.BACKUP_ROOT || '')}" placeholder="e.g. C:\\Backups or /storage">
-          <button type="button" onclick="openFsPickerFor('cfg-backup-root')" class="btn-secondary text-xs">📁 Browse</button>
+          <input id="cfg-backup-root" class="input font-mono flex-1 ${isEnvLocked('BACKUP_ROOT') ? 'opacity-60 cursor-not-allowed' : ''}" value="${escHtml(c.BACKUP_ROOT || '')}" placeholder="e.g. C:\\Backups or /backup_storage" ${isEnvLocked('BACKUP_ROOT') ? 'disabled' : ''}>
+          <button type="button"
+            ${isEnvLocked('BACKUP_ROOT') ? 'disabled' : ''}
+            onclick="openFsPickerFor('cfg-backup-root')" class="btn-secondary text-xs">📁 Browse</button>
           <button type="button" onclick="openExplorerAt(el('cfg-backup-root').value)" class="btn-secondary text-xs">Explore</button>
         </div>
         <p class="text-[11px] text-zinc-500">Destination folder where all device backups are stored.</p>
@@ -2082,12 +2189,22 @@ function renderSettings() {
       <div class="card space-y-4">
         <div class="section-header">Preview &amp; Cache Maintenance</div>
 
-        <div class="space-y-2 pb-3 border-b border-zinc-800">
-          <label class="label">Video Preview Cache Directory</label>
-          <div class="flex gap-2">
-            <input id="cfg-preview-cache-dir" class="input font-mono text-xs flex-1" value="${escHtml(c.VIDEO_PREVIEW_CACHE_DIR || '')}">
-            <button type="button" onclick="openFsPickerFor('cfg-preview-cache-dir')" class="btn-secondary text-xs">📁 Browse</button>
-            <button type="button" onclick="relocatePreviewCache()" class="btn-secondary text-xs">Relocate</button>
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 pb-3 border-b border-zinc-800">
+          <div class="sm:col-span-2 space-y-2">
+            <label class="label">Video Preview Cache Directory${envBadge('VIDEO_PREVIEW_CACHE_DIR')}</label>
+            <div class="flex gap-2">
+              <input id="cfg-preview-cache-dir" class="input font-mono text-xs flex-1 ${isEnvLocked('VIDEO_PREVIEW_CACHE_DIR') ? 'opacity-60 cursor-not-allowed' : ''}" value="${escHtml(c.VIDEO_PREVIEW_CACHE_DIR || '')}" ${isEnvLocked('VIDEO_PREVIEW_CACHE_DIR') ? 'disabled' : ''}>
+              <button type="button"
+                ${isEnvLocked('VIDEO_PREVIEW_CACHE_DIR') ? 'disabled' : ''}
+                onclick="openFsPickerFor('cfg-preview-cache-dir')" class="btn-secondary text-xs">📁 Browse</button>
+              <button type="button"
+                ${isEnvLocked('VIDEO_PREVIEW_CACHE_DIR') ? 'disabled' : ''}
+                onclick="relocatePreviewCache()" class="btn-secondary text-xs">Relocate</button>
+            </div>
+          </div>
+          <div>
+            <label class="label">Preview Cache Limit (GB)${envBadge('VIDEO_PREVIEW_CACHE_MAX_BYTES')}</label>
+            <input id="cfg-preview-max-gb" type="number" min="1" step="0.5" class="input font-mono text-xs ${isEnvLocked('VIDEO_PREVIEW_CACHE_MAX_BYTES') ? 'opacity-60 cursor-not-allowed' : ''}" value="${escHtml(String(Math.max(1, Math.round((Number(c.VIDEO_PREVIEW_CACHE_MAX_BYTES || 0) / (1024 ** 3)) * 10) / 10)))}" ${isEnvLocked('VIDEO_PREVIEW_CACHE_MAX_BYTES') ? 'disabled' : ''}>
           </div>
         </div>
 
@@ -2130,23 +2247,36 @@ function renderSettings() {
       <div class="card space-y-4">
         <div class="section-header">Security &amp; Origins</div>
         <div>
-          <label class="label">API Secret Key</label>
+          <label class="label">API Secret Key${envBadge('API_KEY')}</label>
           <div class="flex gap-2">
-            <input id="cfg-api-key" type="password" class="input font-mono flex-1" value="${escHtml(c.API_KEY || '')}">
+            <input id="cfg-api-key" type="password" class="input font-mono flex-1 ${isEnvLocked('API_KEY') ? 'opacity-60 cursor-not-allowed' : ''}" value="${escHtml(c.API_KEY || '')}" ${isEnvLocked('API_KEY') ? 'disabled' : ''}>
             <button onclick="toggleApiKeyVisibility()" id="api-key-vis-btn" class="btn-secondary text-xs">Show</button>
           </div>
         </div>
 
         <div class="flex items-center gap-3 pt-1">
-          <input type="checkbox" id="cfg-require-approval" class="rounded" ${c.REQUIRE_APPROVAL ? 'checked' : ''}>
+          <input type="checkbox" id="cfg-require-approval" class="rounded" ${c.REQUIRE_APPROVAL ? 'checked' : ''} ${isEnvLocked('REQUIRE_APPROVAL') ? 'disabled' : ''}>
           <label for="cfg-require-approval" class="text-xs text-zinc-200 font-medium cursor-pointer">
-            Require admin approval for new device connection requests
+            Require admin approval for new device connection requests${envBadge('REQUIRE_APPROVAL')}
           </label>
         </div>
 
-        <div>
-          <label class="label">Allowed CORS Origins (Optional)</label>
-          <input id="cfg-cors" class="input text-xs font-mono" value="${escHtml(c.CORS_ORIGINS || '')}" placeholder="e.g. https://myadmin.lan, http://localhost:3000">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <label class="label">Allowed CORS Origins (Optional)${envBadge('CORS_ORIGINS')}</label>
+            <input id="cfg-cors" class="input text-xs font-mono ${isEnvLocked('CORS_ORIGINS') ? 'opacity-60 cursor-not-allowed' : ''}" value="${escHtml(c.CORS_ORIGINS || '')}" placeholder="e.g. https://myadmin.lan, http://localhost:3000" ${isEnvLocked('CORS_ORIGINS') ? 'disabled' : ''}>
+          </div>
+          <div>
+            <label class="label">Google Drive API Key (Optional)${envBadge('GOOGLE_DRIVE_API_KEY')}</label>
+            <input id="cfg-gdrive-key" type="password" class="input text-xs font-mono ${isEnvLocked('GOOGLE_DRIVE_API_KEY') ? 'opacity-60 cursor-not-allowed' : ''}" value="${escHtml(c.GOOGLE_DRIVE_API_KEY || '')}" placeholder="Public Drive folder browsing key" ${isEnvLocked('GOOGLE_DRIVE_API_KEY') ? 'disabled' : ''}>
+          </div>
+        </div>
+
+        <div class="flex items-center gap-3">
+          <input type="checkbox" id="cfg-cors-creds" class="rounded" ${c.CORS_ALLOW_CREDENTIALS ? 'checked' : ''} ${isEnvLocked('CORS_ALLOW_CREDENTIALS') ? 'disabled' : ''}>
+          <label for="cfg-cors-creds" class="text-xs text-zinc-200 font-medium cursor-pointer">
+            Allow CORS credentials (only when specific origins are configured)${envBadge('CORS_ALLOW_CREDENTIALS')}
+          </label>
         </div>
       </div>
 
@@ -2213,25 +2343,34 @@ window.reindexMemoriesAction = async function() {
 };
 
 window.saveAllSettings = async function() {
-  const payload = {
-    ..._settingsConfig,
-    HOST: el('cfg-host')?.value.trim() || '0.0.0.0',
-    PORT: parseInt(el('cfg-port')?.value || '8000'),
-    DESKTOP_NAME: el('cfg-desktop-name')?.value.trim() || '',
-    BACKUP_ROOT: el('cfg-backup-root')?.value.trim() || '',
-    VIDEO_PREVIEW_CACHE_DIR: el('cfg-preview-cache-dir')?.value.trim() || '',
-    API_KEY: el('cfg-api-key')?.value.trim() || _settingsConfig.API_KEY,
-    REQUIRE_APPROVAL: el('cfg-require-approval')?.checked ?? true,
-    CORS_ORIGINS: el('cfg-cors')?.value.trim() || '',
-  };
+  const payload = { ..._settingsConfig };
+  if (!isEnvLocked('HOST')) payload.HOST = el('cfg-host')?.value.trim() || '0.0.0.0';
+  if (!isEnvLocked('PORT')) payload.PORT = parseInt(el('cfg-port')?.value || '8000', 10);
+  if (!isEnvLocked('DESKTOP_NAME')) payload.DESKTOP_NAME = el('cfg-desktop-name')?.value.trim() || '';
+  if (!isEnvLocked('ADVERTISED_IPS')) payload.ADVERTISED_IPS = el('cfg-advertised-ips')?.value.trim() || '';
+  if (!isEnvLocked('ADVERTISED_PORT')) payload.ADVERTISED_PORT = parseInt(el('cfg-advertised-port')?.value || '8000', 10);
+  if (!isEnvLocked('TAILSCALE_IPS')) payload.TAILSCALE_IPS = el('cfg-tailscale-ips')?.value.trim() || '';
+  if (!isEnvLocked('TAILSCALE_DNS_NAME')) payload.TAILSCALE_DNS_NAME = el('cfg-tailscale-dns')?.value.trim() || '';
+  if (!isEnvLocked('BACKUP_ROOT')) payload.BACKUP_ROOT = el('cfg-backup-root')?.value.trim() || '';
+  if (!isEnvLocked('VIDEO_PREVIEW_CACHE_DIR')) payload.VIDEO_PREVIEW_CACHE_DIR = el('cfg-preview-cache-dir')?.value.trim() || '';
+  if (!isEnvLocked('VIDEO_PREVIEW_CACHE_MAX_BYTES')) {
+    const gb = parseFloat(el('cfg-preview-max-gb')?.value || '10');
+    if (Number.isFinite(gb) && gb > 0) payload.VIDEO_PREVIEW_CACHE_MAX_BYTES = Math.round(gb * (1024 ** 3));
+  }
+  if (!isEnvLocked('API_KEY')) payload.API_KEY = el('cfg-api-key')?.value.trim() || _settingsConfig.API_KEY;
+  if (!isEnvLocked('REQUIRE_APPROVAL')) payload.REQUIRE_APPROVAL = el('cfg-require-approval')?.checked ?? true;
+  if (!isEnvLocked('CORS_ORIGINS')) payload.CORS_ORIGINS = el('cfg-cors')?.value.trim() || '';
+  if (!isEnvLocked('CORS_ALLOW_CREDENTIALS')) payload.CORS_ALLOW_CREDENTIALS = el('cfg-cors-creds')?.checked ?? false;
+  if (!isEnvLocked('GOOGLE_DRIVE_API_KEY')) payload.GOOGLE_DRIVE_API_KEY = el('cfg-gdrive-key')?.value.trim() || '';
 
   try {
-    await api.post('/api/config', payload);
-    showToast('Settings saved successfully.');
-    if (payload.API_KEY !== _settingsConfig.API_KEY) {
+    const res = await api.post('/api/config', payload);
+    const ignored = res?.ignored_locked_keys || [];
+    showToast(ignored.length ? `Settings saved (env-managed skipped: ${ignored.join(', ')}).` : 'Settings saved successfully.');
+    if (!isEnvLocked('API_KEY') && payload.API_KEY && payload.API_KEY !== _settingsConfig.API_KEY) {
       setApiKey(payload.API_KEY);
     }
-    setTimeout(loadSettings, 1000);
+    setTimeout(loadSettings, 800);
   } catch (e) {
     showToast(e.message, 'error');
   }
@@ -2263,8 +2402,22 @@ function detectLogLevel(msg) {
   return 'info';
 }
 
+function updateLogCounts() {
+  let info = 0, warn = 0, error = 0;
+  for (const l of _logLines) {
+    if (l.level === 'error') error++;
+    else if (l.level === 'warn') warn++;
+    else info++;
+  }
+  if (el('log-count-all')) el('log-count-all').textContent = String(_logLines.length);
+  if (el('log-count-info')) el('log-count-info').textContent = String(info);
+  if (el('log-count-warn')) el('log-count-warn').textContent = String(warn);
+  if (el('log-count-error')) el('log-count-error').textContent = String(error);
+}
+
 function renderLogLines() {
   const con = el('log-output');
+  updateLogCounts();
   if (!con) return;
 
   const filter = _logFilter.toLowerCase();
@@ -2284,7 +2437,8 @@ function renderLogLines() {
 window.setLogFilter = function(val) {
   _logFilter = val;
   qsa('.log-pill-btn').forEach(btn => {
-    const active = (!val && btn.textContent === 'All') || btn.textContent.toLowerCase().includes(val);
+    const txt = btn.textContent.trim().toLowerCase();
+    const active = (!val && txt.startsWith('all')) || (val && txt.includes(val));
     btn.classList.toggle('ring-1', active);
     btn.classList.toggle('ring-blue-500', active);
   });
@@ -2298,6 +2452,17 @@ window.toggleAutoScroll = function(cb) {
 window.copyAllLogs = function() {
   const text = _logLines.map(l => `[${new Date(l.time * 1000).toISOString()}] ${l.message}`).join('\n');
   navigator.clipboard.writeText(text).then(() => showToast('All logs copied to clipboard!'));
+};
+
+window.downloadServerLogs = function() {
+  const text = _logLines.map(l => `[${new Date(l.time * 1000).toISOString()}] [${l.level.toUpperCase()}] ${l.message}`).join('\n');
+  const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `phone-backup-logs-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.txt`;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
 };
 
 window.clearServerLogs = async function() {
@@ -2343,6 +2508,26 @@ async function loadHistory(resetPage = false) {
   }
 }
 window.loadHistory = loadHistory;
+
+async function populateCleanupDeviceFilter() {
+  const sel = el('cleanup-device-filter');
+  if (!sel) return;
+  if (!_devices || !_devices.length) {
+    try {
+      const res = await api.get('/api/admin/devices');
+      _devices = res.devices || [];
+    } catch (_) {}
+  }
+  const currentVal = sel.value;
+  while (sel.children.length > 1) sel.removeChild(sel.lastChild);
+  _devices.forEach(d => {
+    const opt = document.createElement('option');
+    opt.value = d.device_id;
+    opt.textContent = `Device: ${d.display_name || d.device_name || d.device_id}`;
+    sel.appendChild(opt);
+  });
+  if (currentVal) sel.value = currentVal;
+}
 
 async function populateHistDeviceFilter() {
   const sel = el('hist-device-filter');
@@ -2857,15 +3042,33 @@ function initWebSocketListeners() {
     }
 
     mergeRecentActivities([{ time, message }]);
+    if (_currentTab === 'logs') updateLogCounts();
     if (_currentTab === 'dashboard') renderDashboardActivities();
   });
 
+  window.addEventListener('ws:pairing_request', () => {
+    pollPendingConnections();
+  });
+
+  window.addEventListener('ws:pairing_resolved', () => {
+    pollPendingConnections();
+    if (_currentTab === 'devices') loadDevices();
+    if (_currentTab === 'dashboard') refreshDashboard();
+  });
+
+  let _lastHealthRefreshTs = 0;
   window.addEventListener('ws:upload', e => {
-    const { filename, progress, done } = e.detail;
+    const { filename, done } = e.detail || {};
     if (done) {
-      showToast(`Backup received: ${filename}`);
+      if (filename) showToast(`Backup received: ${filename}`);
       if (_currentTab === 'dashboard') refreshDashboard();
       if (_currentTab === 'devices') loadDevices();
+    } else if (_currentTab === 'dashboard') {
+      const now = Date.now();
+      if (now - _lastHealthRefreshTs > 3000) {
+        _lastHealthRefreshTs = now;
+        refreshSystemHealth();
+      }
     }
   });
 

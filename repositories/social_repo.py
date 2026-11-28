@@ -189,6 +189,12 @@ def delete_comment(comment_id: int, source_id: str) -> bool:
     return db_delete_comment(comment_id, source_id)
 
 
+def admin_delete_comment(comment_id: int) -> bool:
+    """Privileged admin removal of any comment by ID."""
+    n = execute_write("DELETE FROM comments WHERE id = ?", (comment_id,))
+    return n > 0
+
+
 def is_media_or_post_creator(media_id: int, device_id: str) -> bool:
     if is_postgres():
         row = execute_read_one("SELECT share_id FROM device_shares WHERE media_id = ? AND shared_by_device_id = ?", (media_id, device_id))

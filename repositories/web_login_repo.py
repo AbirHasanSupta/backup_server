@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from database import get_conn
-from repositories.base import execute_read_one, execute_write, is_postgres
+from repositories.base import execute_read_one, execute_read_query, execute_write, is_postgres
 
 
 def create_request(
@@ -154,3 +154,45 @@ def revoke_session(device_id: str, token_hash: str) -> bool:
     except Exception:
         conn.rollback()
         raise
+
+
+def list_active_sessions(now: float) -> list[dict[str, Any]]:
+    """List active scoped browser sessions without exposing full token hashes."""
+    sql = """
+        SELECT s.token_hash, s.device_id, s.created_at, s.expires_at, s.request_id,
+               d.device_name, d.device_model, d.username, d.device_ip
+        FROM web_login_sessions s
+        LEFT JOIN devices d ON d.device_id = s.device_id
+        WHERE s.expires_at > ?
+        ORDER BY s.created_at DESC
+    """
+    rows = execute_read_query(sql, (now,))
+    result: list[dict[str, Any]] = []
+    for row in rows:
+        th = str(row.get("token_hash") or "")
+        result.append({
+            "session_id": th[:16],
+            "device_id": row.get("device_id") or "",
+            "device_name": row.get("device_name") or "",
+            "device_model": row.get("device_model") or "",
+            "username": row.get("username"),
+            "device_ip": row.get("device_ip") or "",
+            "created_at": float(row.get("created_at") or 0),
+            "expires_at": float(row.get("expires_at") or 0),
+        })
+    return result
+
+
+def revoke_session_by_prefix(device_id: str, session_id_prefix: str) -> bool:
+    """Revoke an active browser session identified by device_id + 16-char hash prefix."""
+    prefix = (session_id_prefix or "").strip()
+    if len(prefix) < 8 or not device_id:
+        return False
+    rows = execute_read_query(
+        "SELECT token_hash FROM web_login_sessions WHERE device_id = ?",
+        (device_id,),
+    )
+    matches = [str(r.get("token_hash") or "") for r in rows if str(r.get("token_hash") or "").startswith(prefix)]
+    if len(matches) != 1:
+        return False
+    return revoke_session(device_id, matches[0])

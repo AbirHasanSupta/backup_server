@@ -6,11 +6,44 @@ import os
 from email.utils import formatdate
 from mimetypes import guess_type
 from typing import Generator
+from urllib.parse import quote
 
 from fastapi import HTTPException, Request
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, Response, StreamingResponse
 
 from video_preview import get_video_preview_path, is_video_path
+
+_NGINX_ACCEL_ROOTS = (
+    ("/backup_storage/", "/_internal/backup_storage/"),
+    ("/app_data/", "/_internal/app_data/"),
+    ("/host_g/", "/_internal/host_g/"),
+)
+
+
+def maybe_nginx_accel_response(
+    path: str,
+    media_type: str,
+    cache_control: str = "public, max-age=604800, immutable",
+) -> Response | None:
+    """Return an X-Accel-Redirect response when Nginx zero-copy acceleration is active."""
+    if os.environ.get("NGINX_ACCEL_ENABLED", "").lower() not in ("1", "true", "yes"):
+        return None
+    norm = os.path.abspath(path).replace("\\", "/")
+    for disk_prefix, internal_prefix in _NGINX_ACCEL_ROOTS:
+        if norm.startswith(disk_prefix):
+            rel = norm[len(disk_prefix):]
+            accel_uri = internal_prefix + quote(rel, safe="/")
+            return Response(
+                content=b"",
+                status_code=200,
+                media_type=media_type,
+                headers={
+                    "X-Accel-Redirect": accel_uri,
+                    "Accept-Ranges": "bytes",
+                    "Cache-Control": cache_control,
+                },
+            )
+    return None
 
 
 class PreviewService:
@@ -23,14 +56,18 @@ class PreviewService:
         return get_video_preview_path(source_path, schedule_missing=schedule_missing)
 
     @staticmethod
-    def stream_file_range(path: str, request: Request, cache_control: str = "public, max-age=604800, immutable") -> StreamingResponse | FileResponse:
+    def stream_file_range(path: str, request: Request, cache_control: str = "public, max-age=604800, immutable") -> StreamingResponse | FileResponse | Response:
         """Serve media file supporting HTTP 206 Byte-Range streaming for smooth seeking."""
         if not os.path.isfile(path):
             raise HTTPException(status_code=404, detail="File not found")
 
+        media_type = guess_type(path)[0] or "video/mp4"
+        accel = maybe_nginx_accel_response(path, media_type, cache_control=cache_control)
+        if accel is not None:
+            return accel
+
         stat_res = os.stat(path)
         file_size = stat_res.st_size
-        media_type = guess_type(path)[0] or "video/mp4"
 
         last_modified = formatdate(stat_res.st_mtime, usegmt=True)
         range_header = request.headers.get("range")

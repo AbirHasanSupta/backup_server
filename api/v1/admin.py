@@ -60,6 +60,7 @@ import re
 import shutil
 import string
 import subprocess
+import threading
 import time
 import uuid
 from typing import Any, List, Optional
@@ -68,15 +69,25 @@ from urllib.parse import urlencode
 from fastapi import APIRouter, File, Header, HTTPException, Query, Response, UploadFile, status
 from pydantic import BaseModel
 
-from config import APP_DATA_DIR, SHARED_DIRECT_POST_DIR, load_config, save_config
+from config import (
+    APP_DATA_DIR,
+    SHARED_DIRECT_POST_DIR,
+    clear_config_cache,
+    get_env_locked_keys,
+    load_config,
+    save_config,
+)
 from core.path_utils import normalize_fs_path
 from core.security import extract_bearer_token, verify_api_key_or_device_token
-from repositories import device_repo, file_repo, media_repo, social_repo
+from repositories import device_repo, file_repo, media_repo, social_repo, web_login_repo
 import memories
 import network_info
 from state import (
     clear_logs,
+    get_all_active_activities,
+    get_cluster_boot_time,
     get_logs,
+    list_pending_connections_snapshot,
     pending_connections,
     resolve_connection,
 )
@@ -114,19 +125,7 @@ async def list_pending_connections(
     token: str = Query(None),
 ):
     _auth(authorization, token)
-    result = [
-        {
-            "id": req_id,
-            "name": entry.get("name", ""),
-            "ip": entry.get("ip", ""),
-            "device_id": entry.get("device_id", ""),
-            "device_model": entry.get("device_model", ""),
-            "username": entry.get("username", ""),
-            "display_name": entry.get("display_name", ""),
-        }
-        for req_id, entry in list(pending_connections.items())
-    ]
-    return {"pending": result}
+    return {"pending": list_pending_connections_snapshot()}
 
 
 class ResolveRequest(BaseModel):
@@ -171,7 +170,9 @@ async def clear_server_logs(
 _EDITABLE_KEYS = {
     "HOST", "PORT", "DESKTOP_NAME", "API_KEY", "BACKUP_ROOT",
     "REQUIRE_APPROVAL", "SHARED_DIRS", "VIDEO_PREVIEW_CACHE_DIR",
-    "VIDEO_PREVIEW_CACHE_MAX_BYTES", "CORS_ORIGINS", "THEME_MODE",
+    "VIDEO_PREVIEW_CACHE_MAX_BYTES", "CORS_ORIGINS", "CORS_ALLOW_CREDENTIALS",
+    "THEME_MODE", "ADVERTISED_IPS", "ADVERTISED_PORT",
+    "TAILSCALE_IPS", "TAILSCALE_DNS_NAME", "GOOGLE_DRIVE_API_KEY",
 }
 
 _SAFE_READ_KEYS = _EDITABLE_KEYS | {
@@ -188,7 +189,10 @@ async def get_config(
     _auth(authorization, token)
     cfg = load_config()
     safe = {k: v for k, v in cfg.items() if k in _SAFE_READ_KEYS}
-    return {"config": safe}
+    return {
+        "config": safe,
+        "env_locked_keys": get_env_locked_keys(),
+    }
 
 
 class ConfigUpdateRequest(BaseModel):
@@ -202,7 +206,13 @@ class ConfigUpdateRequest(BaseModel):
     VIDEO_PREVIEW_CACHE_DIR: str | None = None
     VIDEO_PREVIEW_CACHE_MAX_BYTES: int | None = None
     CORS_ORIGINS: str | None = None
+    CORS_ALLOW_CREDENTIALS: bool | None = None
     THEME_MODE: str | None = None
+    ADVERTISED_IPS: str | None = None
+    ADVERTISED_PORT: int | None = None
+    TAILSCALE_IPS: str | None = None
+    TAILSCALE_DNS_NAME: str | None = None
+    GOOGLE_DRIVE_API_KEY: str | None = None
 
 
 @router.post("/api/config")
@@ -213,17 +223,26 @@ async def update_config(
 ):
     _auth(authorization, token)
     cfg = load_config()
+    locked = set(get_env_locked_keys())
     update = body.model_dump(exclude_none=True)
+    ignored_locked: list[str] = []
     for k, v in update.items():
-        if k in _EDITABLE_KEYS:
-            cfg[k] = v
+        if k not in _EDITABLE_KEYS:
+            continue
+        if k in locked:
+            ignored_locked.append(k)
+            continue
+        cfg[k] = v
     save_config(cfg)
+    clear_config_cache()
+    network_info.clear_tailscale_cache()
+    network_info.clear_local_ips_cache()
     if "DESKTOP_NAME" in update:
         try:
             device_repo.ensure_desktop_device(cfg.get("DESKTOP_NAME"))
         except Exception:
             pass
-    return {"ok": True}
+    return {"ok": True, "ignored_locked_keys": ignored_locked}
 
 
 # ── Sync history (admin aggregate view) ───────────────────────────────────────
@@ -274,10 +293,14 @@ async def get_admin_status(
     total_files = sum(d.get("files_backed_up", 0) or 0 for d in devices)
     active_devices = sum(1 for d in devices if d.get("last_seen") and (time.time() - d["last_seen"]) < 300)
     
-    local_ips = network_info.get_all_local_ips()
-    tailscale = network_info.get_tailscale_network_info()
-    
-    uptime_seconds = int(time.time() - _SERVER_START_TIME)
+    local_ips, tailscale, boot_time, active_transfers = await asyncio.gather(
+        asyncio.to_thread(network_info.get_all_local_ips),
+        asyncio.to_thread(network_info.get_tailscale_network_info),
+        asyncio.to_thread(get_cluster_boot_time, _SERVER_START_TIME),
+        asyncio.to_thread(get_all_active_activities),
+    )
+    uptime_seconds = max(0, int(time.time() - boot_time))
+    is_docker = os.path.exists("/.dockerenv") or os.environ.get("DATABASE_BACKEND") == "postgres"
 
     return {
         "server_version": APP_VERSION,
@@ -295,6 +318,16 @@ async def get_admin_status(
         "total_storage_bytes": total_storage,
         "total_storage_formatted": _fmt_bytes(total_storage),
         "total_files": total_files,
+        "active_transfers_count": len(active_transfers),
+        "environment": {
+            "is_docker": bool(is_docker),
+            "is_windows": os.name == "nt",
+            "service_role": os.environ.get("SERVICE_ROLE", "all"),
+            "database_backend": cfg.get("DATABASE_BACKEND", "sqlite"),
+            "storage_backend": cfg.get("STORAGE_BACKEND", "local"),
+            "celery_enabled": bool(cfg.get("CELERY_ENABLED", False)),
+            "google_drive_configured": bool(str(cfg.get("GOOGLE_DRIVE_API_KEY") or "").strip()),
+        },
         "status": "online",
     }
 
@@ -305,8 +338,23 @@ async def restart_server(
     token: str = Query(None),
 ):
     _auth(authorization, token)
-    # Config is persisted; in web/docker environment, notify restart is triggered
-    return {"ok": True, "message": "Server configuration reloaded."}
+    clear_config_cache()
+    network_info.clear_tailscale_cache()
+    network_info.clear_local_ips_cache()
+    try:
+        from services import places_trips_cache
+        places_trips_cache.invalidate_places()
+        places_trips_cache.invalidate_trips()
+    except Exception:
+        pass
+    try:
+        from services.redis_service import get_redis_client
+        r = get_redis_client()
+        if r:
+            r.publish("channel:broadcast", '{"event":"config_reloaded","data":{}}')
+    except Exception:
+        pass
+    return {"ok": True, "message": "Configuration and runtime caches reloaded."}
 
 
 # ── Server Filesystem Explorer (Windows Explorer & Server Folder Selector) ─────
@@ -1624,3 +1672,337 @@ async def get_database_backup_status(
         "host_sqlite_size": os.path.getsize(host_sqlite) if has_sqlite else None,
         "host_sqlite_mtime": int(os.path.getmtime(host_sqlite)) if has_sqlite else None,
     }
+
+
+# ── Docker Stack Health, Sessions, Cleanup Audit & Moderation ────────────────
+
+
+def _disk_usage_summary(path: str | None) -> dict[str, Any]:
+    if not path or not os.path.exists(path):
+        return {"path": path or "", "available": False}
+    try:
+        usage = shutil.disk_usage(path)
+        used = max(0, usage.total - usage.free)
+        pct = round((used / usage.total) * 100, 1) if usage.total > 0 else 0.0
+        return {
+            "path": path,
+            "available": True,
+            "total_bytes": usage.total,
+            "used_bytes": used,
+            "free_bytes": usage.free,
+            "used_percent": pct,
+            "formatted_total": _fmt_bytes(usage.total),
+            "formatted_used": _fmt_bytes(used),
+            "formatted_free": _fmt_bytes(usage.free),
+        }
+    except Exception:
+        return {"path": path, "available": False}
+
+
+def _upload_chunks_summary() -> dict[str, Any]:
+    chunk_root = os.path.join(APP_DATA_DIR, "upload_chunks")
+    if not os.path.isdir(chunk_root):
+        return {"sessions": 0, "files": 0, "bytes": 0, "formatted_bytes": "0 B"}
+    sessions = 0
+    files = 0
+    total_bytes = 0
+    try:
+        with os.scandir(chunk_root) as it:
+            for entry in it:
+                if entry.is_dir(follow_symlinks=False):
+                    sessions += 1
+        for dirpath, _, filenames in os.walk(chunk_root):
+            for fname in filenames:
+                files += 1
+                try:
+                    total_bytes += os.path.getsize(os.path.join(dirpath, fname))
+                except OSError:
+                    pass
+    except OSError:
+        pass
+    return {
+        "sessions": sessions,
+        "files": files,
+        "bytes": total_bytes,
+        "formatted_bytes": _fmt_bytes(total_bytes),
+    }
+
+
+_SYSTEM_HEALTH_CACHE_TTL = 3.0
+_system_health_cache: dict[str, Any] | None = None
+_system_health_cache_until = 0.0
+_system_health_cache_lock = threading.Lock()
+
+
+def _collect_system_health() -> dict[str, Any]:
+    global _system_health_cache, _system_health_cache_until
+    now_mono = time.monotonic()
+    with _system_health_cache_lock:
+        if _system_health_cache is not None and now_mono < _system_health_cache_until:
+            return dict(_system_health_cache)
+
+    cfg = load_config()
+    db_backend = cfg.get("DATABASE_BACKEND", "sqlite")
+    pg_info: dict[str, Any] = {"backend": db_backend, "ok": True, "size_bytes": 0, "formatted_size": "—"}
+    if db_backend == "postgres":
+        try:
+            from repositories.base import execute_read_one
+            row = execute_read_one("SELECT pg_database_size(current_database()) AS db_size")
+            db_size = int((row or {}).get("db_size") or 0)
+            pg_info.update({
+                "ok": True,
+                "size_bytes": db_size,
+                "formatted_size": _fmt_bytes(db_size),
+            })
+        except Exception as exc:
+            pg_info.update({"ok": False, "error": str(exc)})
+    else:
+        db_path = cfg.get("DB_PATH") or os.path.join(APP_DATA_DIR, "backup.db")
+        if os.path.isfile(db_path):
+            sz = os.path.getsize(db_path)
+            pg_info.update({"size_bytes": sz, "formatted_size": _fmt_bytes(sz)})
+
+    redis_info: dict[str, Any] = {"enabled": False, "ok": False}
+    try:
+        from services.redis_service import get_redis_client
+        r = get_redis_client()
+        if r:
+            t0 = time.monotonic()
+            r.ping()
+            latency_ms = round((time.monotonic() - t0) * 1000, 1)
+            mem_info = r.info("memory") or {}
+            clients_info = r.info("clients") or {}
+            redis_info = {
+                "enabled": True,
+                "ok": True,
+                "latency_ms": latency_ms,
+                "used_memory_human": mem_info.get("used_memory_human", "—"),
+                "connected_clients": int(clients_info.get("connected_clients") or 0),
+                "queue_lengths": {
+                    "transcode_video": int(r.llen("transcode_video") or 0),
+                    "render_rewind": int(r.llen("render_rewind") or 0),
+                    "indexing_queue": int(r.llen("indexing_queue") or 0),
+                },
+            }
+    except Exception as exc:
+        redis_info = {"enabled": True, "ok": False, "error": str(exc)}
+
+    celery_info: dict[str, Any] = {
+        "enabled": bool(cfg.get("CELERY_ENABLED", False)),
+        "workers": [],
+        "active_tasks": 0,
+    }
+    if celery_info["enabled"]:
+        try:
+            from services.redis_service import cache_get, cache_set
+            cached_celery = cache_get("admin:celery_health_v1")
+            if isinstance(cached_celery, dict):
+                celery_info = cached_celery
+            else:
+                from celery_app import celery_app
+                insp = celery_app.control.inspect(timeout=0.35)
+                active_map = insp.active() or {}
+                stats_map = insp.stats() or {}
+                workers = []
+                total_active = 0
+                for name in sorted(set(active_map.keys()) | set(stats_map.keys())):
+                    tasks = active_map.get(name) or []
+                    total_active += len(tasks)
+                    workers.append({
+                        "name": name,
+                        "online": True,
+                        "active": len(tasks),
+                        "active_names": [t.get("name", "").split(".")[-1] for t in tasks[:5]],
+                    })
+                celery_info = {
+                    "enabled": True,
+                    "workers": workers,
+                    "active_tasks": total_active,
+                }
+                cache_set("admin:celery_health_v1", celery_info, ex_seconds=10)
+        except Exception as exc:
+            celery_info["error"] = str(exc)
+
+    active_transfers = get_all_active_activities()
+    for item in active_transfers:
+        did = item.get("device_id") or item.get("device_ip")
+        item["device_name"] = device_repo.get_device_display_name(did) if did else "Device"
+
+    result = {
+        "database": pg_info,
+        "redis": redis_info,
+        "celery": celery_info,
+        "storage": {
+            "backup_root": _disk_usage_summary(cfg.get("BACKUP_ROOT")),
+            "app_data": _disk_usage_summary(APP_DATA_DIR),
+            "upload_chunks": _upload_chunks_summary(),
+        },
+        "active_transfers": active_transfers,
+    }
+    with _system_health_cache_lock:
+        _system_health_cache = result
+        _system_health_cache_until = time.monotonic() + _SYSTEM_HEALTH_CACHE_TTL
+    return result
+
+
+@router.get("/api/admin/system/health")
+async def get_system_health(
+    authorization: str = Header(None),
+    token: str = Query(None),
+):
+    _auth(authorization, token)
+    return await asyncio.to_thread(_collect_system_health)
+
+
+@router.post("/api/admin/cache/chunks/clear")
+async def clear_expired_upload_chunks(
+    max_age_hours: int = Query(1, ge=0, le=720),
+    authorization: str = Header(None),
+    token: str = Query(None),
+):
+    _auth(authorization, token)
+    from storage.manager import get_storage
+    ttl_seconds = max(0, int(max_age_hours) * 3600)
+    removed = await asyncio.to_thread(get_storage().cleanup_expired_chunks, ttl_seconds)
+    return {"ok": True, "removed_sessions": int(removed or 0)}
+
+
+@router.get("/api/admin/sessions")
+async def list_admin_browser_sessions(
+    authorization: str = Header(None),
+    token: str = Query(None),
+):
+    _auth(authorization, token)
+    sessions = await asyncio.to_thread(web_login_repo.list_active_sessions, time.time())
+    for s in sessions:
+        s["display_name"] = device_repo.format_device_display_name(
+            username=s.get("username"),
+            device_name=s.get("device_name"),
+            device_model=s.get("device_model"),
+            device_id=s.get("device_id"),
+        )
+    return {"sessions": sessions, "total": len(sessions)}
+
+
+@router.delete("/api/admin/sessions/{device_id}/{session_id}")
+async def revoke_admin_browser_session(
+    device_id: str,
+    session_id: str,
+    authorization: str = Header(None),
+    token: str = Query(None),
+):
+    _auth(authorization, token)
+    revoked = await asyncio.to_thread(web_login_repo.revoke_session_by_prefix, device_id, session_id)
+    if not revoked:
+        raise HTTPException(status_code=404, detail="Browser session not found or already revoked")
+    return {"ok": True}
+
+
+@router.get("/api/admin/pairing-qr")
+async def get_admin_pairing_qr(
+    url: str | None = Query(None),
+    authorization: str = Header(None),
+    token: str = Query(None),
+):
+    """Generate a scannable connection QR SVG for pairing mobile devices."""
+    _auth(authorization, token)
+
+    def _build_qr() -> dict[str, str]:
+        import io
+        import qrcode
+        from qrcode.image.svg import SvgPathImage
+
+        ips = network_info.get_all_local_ips()
+        port = network_info.get_discovery_port()
+        tailscale = network_info.get_tailscale_network_info()
+        target_url = (url or "").strip()
+        if not target_url:
+            if ips:
+                target_url = f"http://{ips[0]}:{port}"
+            elif tailscale.get("available"):
+                host = network_info.format_endpoint_for_url(
+                    tailscale.get("dns_name") or (tailscale.get("ips") or [""])[0]
+                )
+                target_url = f"http://{host}:{port}" if host else f"http://127.0.0.1:{port}"
+            else:
+                target_url = f"http://127.0.0.1:{port}"
+
+        qr = qrcode.QRCode(box_size=6, border=2)
+        qr.add_data(target_url)
+        qr.make(fit=True)
+        img = qr.make_image(image_factory=SvgPathImage)
+        buf = io.BytesIO()
+        img.save(buf)
+        svg = buf.getvalue().decode("utf-8")
+        return {"url": target_url, "qr_svg": svg[svg.find("<svg"):]}
+
+    return await asyncio.to_thread(_build_qr)
+
+
+@router.get("/api/admin/cleanup-log")
+async def get_admin_cleanup_log(
+    device_id: str | None = None,
+    offset: int = 0,
+    limit: int = 100,
+    authorization: str = Header(None),
+    token: str = Query(None),
+):
+    _auth(authorization, token)
+    rows = await asyncio.to_thread(file_repo.get_cleanup_log, device_id or None, limit, offset)
+    summary = await asyncio.to_thread(file_repo.get_cleanup_log_count, device_id or None)
+    for row in rows:
+        row["display_name"] = device_repo.format_device_display_name(
+            username=row.get("username"),
+            device_name=row.get("device_name"),
+            device_model=row.get("device_model"),
+            device_id=row.get("source_id"),
+            fallback=row.get("source_id") or "Device",
+        )
+        row["formatted_size"] = _fmt_bytes(row.get("size_bytes", 0) or 0)
+    return {
+        "entries": rows,
+        "total": summary["total"],
+        "total_bytes": summary["total_bytes"],
+        "formatted_total_bytes": _fmt_bytes(summary["total_bytes"]),
+        "has_more": (offset + len(rows)) < summary["total"],
+    }
+
+
+@router.get("/api/admin/posts/{group_id}/comments")
+async def get_admin_post_comments(
+    group_id: str,
+    authorization: str = Header(None),
+    token: str = Query(None),
+):
+    _auth(authorization, token)
+    rows = await asyncio.to_thread(social_repo.get_all_device_shares)
+    matching = [r for r in rows if (r.get("share_group_id") or str(r.get("share_id"))) == group_id]
+    if not matching:
+        raise HTTPException(status_code=404, detail="Post not found")
+    media_id = matching[0].get("media_id")
+    if not media_id:
+        return {"comments": [], "reactions": {"counts": {}, "reactions": []}}
+    comments = await asyncio.to_thread(social_repo.get_comments_for_media, int(media_id), "post")
+    for c in comments:
+        c["display_name"] = device_repo.format_device_display_name(
+            username=c.get("username"),
+            device_name=c.get("device_name"),
+            device_model=c.get("device_model"),
+            device_id=c.get("source_id"),
+            fallback=c.get("source_id") or "User",
+        )
+    reactions = await asyncio.to_thread(social_repo.get_media_reactions, int(media_id), "post")
+    return {"media_id": media_id, "comments": comments, "reactions": reactions}
+
+
+@router.delete("/api/admin/comments/{comment_id}")
+async def delete_admin_comment(
+    comment_id: int,
+    authorization: str = Header(None),
+    token: str = Query(None),
+):
+    _auth(authorization, token)
+    ok = await asyncio.to_thread(social_repo.admin_delete_comment, comment_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail="Comment not found")
+    return {"ok": True}

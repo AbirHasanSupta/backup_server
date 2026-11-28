@@ -180,6 +180,42 @@ def _apply_environment_overrides(cfg: dict) -> dict:
             cfg["ADVERTISED_PORT"] = 8000
     return cfg
 
+
+def get_env_locked_keys() -> list[str]:
+    """Return config keys currently forced by container/process environment variables."""
+    locked: list[str] = []
+    optional_nonblank = {
+        "TAILSCALE_IPS",
+        "TAILSCALE_DNS_NAME",
+        "ADVERTISED_IPS",
+        "GOOGLE_DRIVE_API_KEY",
+    }
+    for key in _ENV_CONFIG_KEYS:
+        val = os.environ.get(key)
+        if val is None:
+            continue
+        if key in optional_nonblank and not str(val).strip():
+            continue
+        locked.append(key)
+    for bool_key in ("CELERY_ENABLED", "REQUIRE_APPROVAL", "CORS_ALLOW_CREDENTIALS"):
+        if bool_key in os.environ and bool_key not in locked:
+            locked.append(bool_key)
+    if ("ADVERTISED_TAILSCALE_IPS" in os.environ and str(os.environ.get("ADVERTISED_TAILSCALE_IPS") or "").strip()) and "TAILSCALE_IPS" not in locked:
+        locked.append("TAILSCALE_IPS")
+    if ("ADVERTISED_TAILSCALE_DNS" in os.environ and str(os.environ.get("ADVERTISED_TAILSCALE_DNS") or "").strip()) and "TAILSCALE_DNS_NAME" not in locked:
+        locked.append("TAILSCALE_DNS_NAME")
+    if ("HOST_LAN_IPS" in os.environ and str(os.environ.get("HOST_LAN_IPS") or "").strip()) and "ADVERTISED_IPS" not in locked:
+        locked.append("ADVERTISED_IPS")
+    return sorted(locked)
+
+
+def clear_config_cache() -> None:
+    """Force the next load_config() call to re-read disk and environment."""
+    global _config_cache, _config_cache_mtime
+    with _config_lock:
+        _config_cache = None
+        _config_cache_mtime = None
+
 _AUTOSTART_KEY_NAME = APP_NAME
 _AUTOSTART_REG_PATH = r"Software\Microsoft\Windows\CurrentVersion\Run"
 
@@ -309,6 +345,42 @@ def load_config() -> dict:
         _config_cache = cfg
         _config_cache_mtime = current_mtime
         return cfg
+
+
+def get_env_locked_keys() -> list[str]:
+    """Return config keys currently forced by container/process environment variables."""
+    locked: list[str] = []
+    optional_nonblank = {
+        "TAILSCALE_IPS",
+        "TAILSCALE_DNS_NAME",
+        "ADVERTISED_IPS",
+        "GOOGLE_DRIVE_API_KEY",
+    }
+    for key in _ENV_CONFIG_KEYS:
+        val = os.environ.get(key)
+        if val is None:
+            continue
+        if key in optional_nonblank and not str(val).strip():
+            continue
+        locked.append(key)
+    for bool_key in ("CELERY_ENABLED", "REQUIRE_APPROVAL", "CORS_ALLOW_CREDENTIALS"):
+        if bool_key in os.environ and bool_key not in locked:
+            locked.append(bool_key)
+    if ("ADVERTISED_TAILSCALE_IPS" in os.environ and str(os.environ.get("ADVERTISED_TAILSCALE_IPS") or "").strip()) and "TAILSCALE_IPS" not in locked:
+        locked.append("TAILSCALE_IPS")
+    if ("ADVERTISED_TAILSCALE_DNS" in os.environ and str(os.environ.get("ADVERTISED_TAILSCALE_DNS") or "").strip()) and "TAILSCALE_DNS_NAME" not in locked:
+        locked.append("TAILSCALE_DNS_NAME")
+    if ("HOST_LAN_IPS" in os.environ and str(os.environ.get("HOST_LAN_IPS") or "").strip()) and "ADVERTISED_IPS" not in locked:
+        locked.append("ADVERTISED_IPS")
+    return sorted(locked)
+
+
+def clear_config_cache() -> None:
+    """Force the next load_config() call to re-read disk and environment."""
+    global _config_cache, _config_cache_mtime
+    with _config_lock:
+        _config_cache = None
+        _config_cache_mtime = None
 
 
 def save_config(cfg: dict) -> None:

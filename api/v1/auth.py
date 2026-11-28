@@ -18,7 +18,10 @@ from state import (
     clear_logs,
     get_logs,
     pending_connections,
+    register_pending_connection,
+    remove_pending_connection,
     resolve_connection,
+    wait_for_pending_decision,
 )
 from network_info import get_all_local_ips, get_client_ip, get_tailscale_network_info
 from version import APP_VERSION
@@ -75,7 +78,7 @@ async def connect_device(
         req_id = str(uuid.uuid4())
         loop = asyncio.get_running_loop()
         future = loop.create_future()
-        pending_connections[req_id] = {
+        register_pending_connection(req_id, {
             "name": device_name,
             "ip": device_ip,
             "device_id": device_id,
@@ -85,12 +88,13 @@ async def connect_device(
             "future": future,
             "loop": loop,
             "_shown": False,
-        }
+        })
         try:
-            accepted = await asyncio.wait_for(future, timeout=30.0)
+            accepted = await wait_for_pending_decision(req_id, future, timeout=30.0)
         except asyncio.TimeoutError:
-            pending_connections.pop(req_id, None)
             raise HTTPException(status_code=403, detail="Connection request timed out or was rejected.")
+        finally:
+            remove_pending_connection(req_id)
 
         if not accepted:
             raise HTTPException(status_code=403, detail="Connection request rejected by user.")

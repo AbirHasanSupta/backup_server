@@ -28,6 +28,11 @@ _tailscale_cache: dict = {"available": False, "ips": [], "dns_name": ""}
 _tailscale_cache_until = 0.0
 _tailscale_cache_lock = threading.Lock()
 
+_LOCAL_IPS_CACHE_SECONDS = 30.0
+_local_ips_cache: list[str] = []
+_local_ips_cache_until = 0.0
+_local_ips_cache_lock = threading.Lock()
+
 
 def _unavailable_tailscale() -> dict:
     """Fresh unavailable payload (never share nested mutable lists)."""
@@ -217,6 +222,14 @@ def clear_tailscale_cache() -> None:
         _tailscale_cache_until = 0.0
 
 
+def clear_local_ips_cache() -> None:
+    """Reset the LAN IP discovery cache (tests / config reload)."""
+    global _local_ips_cache, _local_ips_cache_until
+    with _local_ips_cache_lock:
+        _local_ips_cache = []
+        _local_ips_cache_until = 0.0
+
+
 def _parse_advertised_ips() -> list[str]:
     """Host LAN IPs injected for Docker/container deployments (comma/space separated)."""
     raw = os.environ.get("ADVERTISED_IPS") or os.environ.get("HOST_LAN_IPS") or ""
@@ -301,11 +314,17 @@ def get_discovery_port() -> int:
 
 
 def get_all_local_ips() -> list[str]:
-    """Return all discovered IPv4 addresses on LAN interfaces.
+    """Return all discovered IPv4 addresses on LAN interfaces (cached 30s).
 
     In Docker, container-local probes often yield unreachable bridge IPs
     (172.x). Prefer explicitly advertised host LAN IPs when provided.
     """
+    global _local_ips_cache, _local_ips_cache_until
+    now = time.monotonic()
+    with _local_ips_cache_lock:
+        if now < _local_ips_cache_until and _local_ips_cache:
+            return list(_local_ips_cache)
+
     import platform
     import socket
 
@@ -383,7 +402,11 @@ def get_all_local_ips() -> list[str]:
             return (2, ip_str)
         return (3, ip_str)
 
-    return sorted(ips, key=_sort_key)
+    result = sorted(ips, key=_sort_key)
+    with _local_ips_cache_lock:
+        _local_ips_cache = list(result)
+        _local_ips_cache_until = time.monotonic() + _LOCAL_IPS_CACHE_SECONDS
+    return result
 
 
 def get_client_ip(request: object = None) -> str:

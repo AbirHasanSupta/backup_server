@@ -415,6 +415,17 @@ def init_pg_db():
             CREATE INDEX IF NOT EXISTS idx_watch_history_device ON reel_watch_history(device_id, watched_at DESC);
             CREATE INDEX IF NOT EXISTS idx_watch_history_share ON reel_watch_history(share_id);
             CREATE INDEX IF NOT EXISTS idx_watch_history_reel ON reel_watch_history(reel_id);
+
+            CREATE TABLE IF NOT EXISTS cleanup_log (
+                id BIGSERIAL PRIMARY KEY,
+                file_id BIGINT,
+                source_id VARCHAR(64) NOT NULL,
+                path TEXT NOT NULL,
+                size_bytes BIGINT NOT NULL,
+                deleted_at BIGINT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_cleanup_source_path ON cleanup_log(source_id, path);
+            CREATE INDEX IF NOT EXISTS idx_cleanup_deleted_at ON cleanup_log(source_id, deleted_at DESC);
             """)
 
             conn.commit()
@@ -438,6 +449,7 @@ def init_pg_db():
                 ("reel_telemetry_id_seq",         "reel_telemetry",       "id"),
                 ("reel_watch_history_id_seq",     "reel_watch_history",   "id"),
                 ("device_share_targets_id_seq",   "device_share_targets", "id"),
+                ("cleanup_log_id_seq",            "cleanup_log",          "id"),
             ]
             with conn.cursor() as seq_cur:
                 for seq_name, tbl, col in _sequence_map:

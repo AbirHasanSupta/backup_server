@@ -26,20 +26,8 @@
       }
     } catch {}
   </script>
-  <script src="https://cdn.tailwindcss.com"></script>
-  <link rel="stylesheet" href="/admin/css/custom.css?v=20261123.1">
-  <script>
-    tailwind.config = {
-      darkMode: 'class',
-      theme: {
-        extend: {
-          colors: {
-            zinc: { 850: '#1e1e23', 925: '#111114' },
-          }
-        }
-      }
-    };
-  </script>
+  <link rel="stylesheet" href="/admin/css/tailwind.css?v=20261128.1">
+  <link rel="stylesheet" href="/admin/css/custom.css?v=20261128.1">
 </head>
 <body class="bg-zinc-950 text-zinc-100 min-h-screen antialiased flex flex-col font-sans">
 
@@ -110,7 +98,10 @@
             <button onclick="copyServerUrl()" class="btn-secondary text-[11px] py-1 px-2 flex-1">
               📋 Copy URL
             </button>
-            <button onclick="restartServer()" title="Reload server configuration" class="btn-secondary text-[11px] py-1 px-2">
+            <button data-action="open-pairing-qr" title="Show QR Code to pair a phone" class="btn-secondary text-[11px] py-1 px-2">
+              QR
+            </button>
+            <button onclick="restartServer()" title="Reload server configuration &amp; caches" class="btn-secondary text-[11px] py-1 px-2">
               ↻
             </button>
           </div>
@@ -173,6 +164,16 @@
         <button data-tab="history" class="tab-btn w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm transition">
           <svg class="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
           Sync History
+        </button>
+
+        <button data-tab="sessions" class="tab-btn w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm transition">
+          <svg class="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"/></svg>
+          Browser Sessions
+        </button>
+
+        <button data-tab="cleanup_audit" class="tab-btn w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm transition">
+          <svg class="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
+          Cleanup Audit
         </button>
         </div>
       </nav>
@@ -248,6 +249,7 @@
           </div>
           <div class="dashboard-hero-actions">
             <button onclick="showTab('devices')" class="btn-primary">Manage devices <span aria-hidden="true">→</span></button>
+            <button data-action="open-pairing-qr" class="btn-quiet">Pair device QR</button>
             <button onclick="showTab('logs')" class="btn-quiet">View server logs</button>
           </div>
           <div class="dashboard-orbit orbit-one"></div><div class="dashboard-orbit orbit-two"></div>
@@ -276,18 +278,32 @@
           </div>
 
           <!-- Backup Root Directory -->
-          <div class="card metric-card metric-path">
+          <div class="card metric-card metric-path sm:col-span-2">
             <div class="flex items-center justify-between mb-2">
               <span class="section-header">Backup Root</span>
               <button onclick="openExplorerAt(window._currentBackupRoot)" class="text-xs text-blue-400 hover:text-blue-300 font-medium">Explore 📁</button>
             </div>
             <div id="dash-backup-root" class="text-xs font-mono text-zinc-300 truncate" title="Click to explore" onclick="openExplorerAt(window._currentBackupRoot)">—</div>
             <div class="text-[11px] text-zinc-500 mt-1.5 flex gap-2">
-              <button onclick="openExplorerAt(window._currentBackupRoot)" class="text-xs text-zinc-400 hover:text-zinc-200">Open in Explorer</button>
+              <button id="dash-backup-explore-btn" onclick="openExplorerAt(window._currentBackupRoot)" class="text-xs text-zinc-400 hover:text-zinc-200">Browse Server Files</button>
               <span>·</span>
-              <button onclick="showTab('settings')" class="text-xs text-zinc-400 hover:text-zinc-200">Change in Settings</button>
+              <button onclick="showTab('settings')" class="text-xs text-zinc-400 hover:text-zinc-200">View in Settings</button>
             </div>
           </div>
+        </div>
+
+        <!-- Stack Health & Active Transfers -->
+        <div class="card space-y-4">
+          <div class="flex items-center justify-between">
+            <div class="section-header mb-0">Stack Health &amp; Storage Volumes</div>
+            <span id="dash-env-badge" class="text-[10px] px-2 py-0.5 rounded-full bg-blue-500/15 text-blue-400 font-mono">Checking…</span>
+          </div>
+          <div id="dash-stack-health" class="text-xs text-zinc-400">Loading infrastructure telemetry…</div>
+        </div>
+
+        <div class="card space-y-3">
+          <div class="section-header mb-0">Live Backup Transfers</div>
+          <div id="dash-active-transfers" class="space-y-2"></div>
         </div>
 
         <!-- IP Addresses Card -->
@@ -327,7 +343,10 @@
             <h1 class="text-2xl font-bold text-zinc-100">Devices</h1>
             <p class="text-xs text-zinc-400 mt-0.5">Manage paired phones, inspect backup files, and compose direct posts.</p>
           </div>
-          <button onclick="loadDevices()" class="btn-secondary text-xs">↻ Refresh</button>
+          <div class="flex gap-2">
+            <button data-action="open-pairing-qr" class="btn-primary text-xs">+ Pair Device (QR)</button>
+            <button onclick="loadDevices()" class="btn-secondary text-xs">↻ Refresh</button>
+          </div>
         </div>
 
         <!-- Filter bar -->
@@ -524,6 +543,7 @@
             <p class="text-xs text-zinc-400 mt-0.5">Real-time streaming console logs from the backup server engine.</p>
           </div>
           <div class="flex items-center gap-2">
+            <button onclick="downloadServerLogs()" class="btn-secondary text-xs">⬇ Download .log</button>
             <button onclick="copyAllLogs()" class="btn-secondary text-xs">📋 Copy All</button>
             <button onclick="clearServerLogs()" class="btn-danger text-xs">Clear</button>
           </div>
@@ -531,11 +551,11 @@
 
         <!-- Filter Controls -->
         <div class="flex items-center justify-between gap-3 flex-wrap">
-          <div class="flex gap-1.5">
-            <button onclick="setLogFilter('')" class="log-pill-btn text-xs px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 transition font-medium">All</button>
-            <button onclick="setLogFilter('info')" class="log-pill-btn text-xs px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-emerald-400 transition font-medium">Info</button>
-            <button onclick="setLogFilter('warn')" class="log-pill-btn text-xs px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-amber-400 transition font-medium">Warnings</button>
-            <button onclick="setLogFilter('error')" class="log-pill-btn text-xs px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-red-400 transition font-medium">Errors</button>
+          <div class="flex gap-1.5 flex-wrap">
+            <button onclick="setLogFilter('')" class="log-pill-btn text-xs px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 transition font-medium">All (<span id="log-count-all">0</span>)</button>
+            <button onclick="setLogFilter('info')" class="log-pill-btn text-xs px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-emerald-400 transition font-medium">Info (<span id="log-count-info">0</span>)</button>
+            <button onclick="setLogFilter('warn')" class="log-pill-btn text-xs px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-amber-400 transition font-medium">Warnings (<span id="log-count-warn">0</span>)</button>
+            <button onclick="setLogFilter('error')" class="log-pill-btn text-xs px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-red-400 transition font-medium">Errors (<span id="log-count-error">0</span>)</button>
           </div>
 
           <div class="flex items-center gap-3">
@@ -590,6 +610,52 @@
           <button id="hist-prev-btn" onclick="histPrevPage()" class="btn-secondary text-xs">← Previous</button>
           <span id="hist-page-lbl" class="text-xs text-zinc-400 font-mono">Page 1</span>
           <button id="hist-next-btn" onclick="histNextPage()" class="btn-secondary text-xs">Next →</button>
+        </div>
+      </section>
+
+
+      <!-- ─── 9. BROWSER SESSIONS TAB ───────────────────────────────────── -->
+      <section data-panel="sessions" class="sessions-page hidden max-w-6xl mx-auto w-full space-y-5">
+        <div class="flex items-center justify-between">
+          <div>
+            <h1 class="text-2xl font-bold text-zinc-100">Browser Sessions</h1>
+            <p class="text-xs text-zinc-400 mt-0.5">Audit and revoke scoped web sessions linked via Android QR approval.</p>
+          </div>
+          <div class="flex items-center gap-3">
+            <span id="sessions-total-badge" class="text-xs text-zinc-400">0 active sessions</span>
+            <button data-action="refresh-sessions" class="btn-secondary text-xs">↻ Refresh</button>
+          </div>
+        </div>
+        <div class="card overflow-x-auto p-0 border border-zinc-800 rounded-xl">
+          <div id="sessions-content"></div>
+        </div>
+      </section>
+
+
+      <!-- ─── 10. CLEANUP AUDIT TAB ─────────────────────────────────────── -->
+      <section data-panel="cleanup_audit" class="cleanup-audit-page hidden max-w-6xl mx-auto w-full space-y-5">
+        <div class="flex items-center justify-between">
+          <div>
+            <h1 class="text-2xl font-bold text-zinc-100">Cleanup Audit</h1>
+            <p class="text-xs text-zinc-400 mt-0.5">Verified phone-side file deletions logged by Android Free Up Space.</p>
+          </div>
+          <button data-action="refresh-cleanup-audit" class="btn-secondary text-xs">↻ Refresh</button>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <select id="cleanup-device-filter" class="input">
+            <option value="">All Devices</option>
+          </select>
+          <div class="text-right flex items-center justify-end text-xs text-zinc-400" id="cleanup-total-badge">
+            0 deletions recorded
+          </div>
+        </div>
+        <div class="card overflow-x-auto p-0 border border-zinc-800 rounded-xl">
+          <div id="cleanup-audit-content"></div>
+        </div>
+        <div class="flex items-center justify-between pt-2">
+          <button id="cleanup-prev-btn" data-action="cleanup-prev" class="btn-secondary text-xs">← Previous</button>
+          <span id="cleanup-page-lbl" class="text-xs text-zinc-400 font-mono">Page 1</span>
+          <button id="cleanup-next-btn" data-action="cleanup-next" class="btn-secondary text-xs">Next →</button>
         </div>
       </section>
 
@@ -855,7 +921,7 @@
     <p class="text-xs text-zinc-400">
       Enter server file or folder paths (one per line). Posts reference these paths directly without copying files.
     </p>
-    <textarea id="server-path-textarea" class="input h-32 font-mono text-xs resize-none" placeholder="D:\PhoneBackup\Abir\DCIM\Camera\VID_001.mp4&#10;G:\Photos\Vacation"></textarea>
+    <textarea id="server-path-textarea" class="input h-32 font-mono text-xs resize-none" placeholder="/backup_storage/Abir/DCIM/Camera/VID_001.mp4&#10;/host_g/Photos/Vacation"></textarea>
     <div class="flex justify-end gap-2">
       <button onclick="closeModal('server-path-modal')" class="btn-secondary text-xs">Cancel</button>
       <button onclick="confirmAddServerPaths()" class="btn-primary text-xs font-semibold">Add to Post</button>
@@ -912,11 +978,33 @@
 </div>
 
 
+<!-- 10. Pairing QR Modal -->
+<div id="pairing-qr-modal" class="hidden modal-backdrop">
+  <div class="bg-zinc-900 border border-zinc-700 rounded-2xl p-6 w-full max-w-sm shadow-2xl space-y-4">
+    <div class="flex items-center justify-between">
+      <h3 class="text-base font-bold text-zinc-100">Pair Mobile Device</h3>
+      <button onclick="closeModal('pairing-qr-modal')" class="p-1 rounded text-zinc-400 hover:text-white">✕</button>
+    </div>
+    <div id="pairing-qr-body"></div>
+  </div>
+</div>
+
+<!-- 11. Post Comments Moderation Modal -->
+<div id="comments-mod-modal" class="hidden modal-backdrop">
+  <div class="bg-zinc-900 border border-zinc-700 rounded-2xl p-6 w-full max-w-lg shadow-2xl space-y-4">
+    <div class="flex items-center justify-between">
+      <h3 class="text-base font-bold text-zinc-100">Post Moderation · Comments &amp; Reactions</h3>
+      <button onclick="closeModal('comments-mod-modal')" class="p-1 rounded text-zinc-400 hover:text-white">✕</button>
+    </div>
+    <div id="comments-mod-body"></div>
+  </div>
+</div>
+
 <!-- Toast notifications -->
 <div id="toast-container" class="fixed bottom-5 right-5 z-[100] flex flex-col gap-2 items-end pointer-events-none"></div>
 
 <!-- App entry scripts -->
-<script type="module" src="/admin/js/app.js?v=20261123.1"></script>
+<script type="module" src="/admin/js/app.js?v=20261128.1"></script>
 
 </body>
 </html>

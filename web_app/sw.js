@@ -1,10 +1,12 @@
-const CACHE_NAME = 'pb-cache-v20';
+const CACHE_NAME = 'pb-cache-v22';
 const APP_SHELL = [
   '/app/',
   '/app/styles.css',
   '/app/app.js',
   '/app/favicon.svg',
-  '/app/manifest.json'
+  '/app/manifest.json',
+  '/app/vendor/leaflet/leaflet.css',
+  '/app/vendor/leaflet/leaflet.js'
 ];
 
 self.addEventListener('install', event => {
@@ -52,6 +54,6 @@ self.addEventListener('fetch', event => {
         caches.open(CACHE_NAME).then(cache => cache.put(event.request, clone));
       }
       return response;
-    }).catch(() => caches.match(event.request))
+    }).catch(() => caches.match(event.request, { ignoreSearch: true }))
   );
 });

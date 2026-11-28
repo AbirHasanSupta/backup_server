@@ -1,7 +1,7 @@
 (() => {
   const $ = (s, root=document) => root.querySelector(s), $$ = (s, root=document) => [...root.querySelectorAll(s)];
   const initialWebAccountDevice=localStorage.getItem('pb_web_session_device_id')||'';
-  const state = { key: initialWebAccountDevice?(localStorage.getItem('pb_web_session_token')||''):(localStorage.getItem('pb_web_signed_out')==='1'?'':localStorage.getItem('pb_api_key')||''), webAccountDevice: initialWebAccountDevice, device: localStorage.getItem('pb_selected_device') || '', devices: [], page: 'feed', prefix: '', shared: [], source: '', feedOffset: 0, feedItems: [], feedTotal: 0, feedGeneration: 0, feedDeviceFilter: null, feedSearchQuery: '', feedSortField: localStorage.getItem('pb_feed_sort_field')||'date', feedSortDir: localStorage.getItem('pb_feed_sort_dir')||'desc', feedSortMenuOpen: false, feedObserver: null, reels: [], reelAuthorFilter: null, reelCaptionFilter: null, customReels: null, reelsOffset: 0, reelsHasMore: false, reelsLoading: false, collectionLoadPromise: null, reelSeed: Date.now(), reelSaved: false, reelShelf: 'feed', reelLibraryIndex: -1, reelSection: localStorage.getItem('pb_reel_section')||'for-you', reelAutoScroll: localStorage.getItem('pb_reel_auto_scroll')==='true', reelAdvancePending: false, reelFullscreenPlayback: null, reelMuted: localStorage.getItem('pb_reel_muted') !== 'false', reelObserver: null, collectionObserver: null, reelListeners: new WeakSet(), reelWatch: new WeakMap(), activeVideo: null, mediaUrls: new Map(), uploadBusy: false, memoryMode: 'today', flashbackItems: [], flashbackIndex: 0, flashbackLoading: false, flashbackError: '', placeNameRun: 0, quizItems: [], quizIndex: 0, quizScore: 0, quizAnswered: false, recentMemoryDays: [], recentDaysLimit: 3, recentExpandedDays: new Set(), freeupCandidates: [], freeupLimit: 80, selecting: false, selectedFiles: [], selectedFolders: new Set(), excludedFolders: new Set(), librarySearchQuery: '', libraryTreeOpen: false, libraryShareContext: null, repostContext: null, viewerItems: [], viewerIndex: 0, galleries: new Map(), gallerySeq: 0, libraryBrowseCache: new Map(), libraryExpanded: new Set(), libraryFileLimit: 72, libraryFiles: [], sharedBrowseCache: new Map(), sharedExpanded: new Set(), libraryCategory: 'all', storyItems: [], storyIndex: 0, storyTimer: null, storyProgressRaf: null, storyStartTime: 0, storyPaused: false, feedPostVideos: [], uploadCancelled: false };
+  const state = { key: initialWebAccountDevice?(localStorage.getItem('pb_web_session_token')||''):(localStorage.getItem('pb_web_signed_out')==='1'?'':localStorage.getItem('pb_api_key')||''), webAccountDevice: initialWebAccountDevice, device: localStorage.getItem('pb_selected_device') || '', devices: [], page: 'feed', prefix: '', shared: [], source: '', feedOffset: 0, feedItems: [], feedTotal: 0, feedGeneration: 0, feedDeviceFilter: null, feedSearchQuery: '', feedSortField: localStorage.getItem('pb_feed_sort_field')||'date', feedSortDir: localStorage.getItem('pb_feed_sort_dir')||'desc', feedSortMenuOpen: false, feedObserver: null, reels: [], reelAuthorFilter: null, reelCaptionFilter: null, customReels: null, reelsOffset: 0, reelsHasMore: false, reelsLoading: false, collectionLoadPromise: null, reelSeed: Date.now(), reelSaved: false, reelShelf: 'feed', reelLibraryIndex: -1, reelSection: localStorage.getItem('pb_reel_section')||'for-you', reelAutoScroll: localStorage.getItem('pb_reel_auto_scroll')==='true', reelAdvancePending: false, reelFullscreenPlayback: null, reelMuted: localStorage.getItem('pb_reel_muted') !== 'false', reelObserver: null, collectionObserver: null, reelListeners: new WeakSet(), reelWatch: new WeakMap(), activeVideo: null, mediaUrls: new Map(), uploadBusy: false, memoryMode: 'today', flashbackItems: [], flashbackIndex: 0, flashbackLoading: false, flashbackError: '', placeNameRun: 0, quizItems: [], quizIndex: 0, quizScore: 0, quizAnswered: false, recentMemoryDays: [], recentDaysLimit: 3, recentExpandedDays: new Set(), freeupCandidates: [], freeupLimit: 80, selecting: false, selectedFiles: [], selectedFolders: new Set(), excludedFolders: new Set(), lastSelectedIndex: -1, librarySearchQuery: '', libraryTreeOpen: false, libraryView: localStorage.getItem('pb_lib_view')||'grid', librarySort: localStorage.getItem('pb_lib_sort')||'date-desc', libraryShareContext: null, repostContext: null, viewerItems: [], viewerIndex: 0, viewerZoom: 1, galleries: new Map(), gallerySeq: 0, libraryBrowseCache: new Map(), libraryExpanded: new Set(), libraryFileLimit: 72, libraryFiles: [], sharedBrowseCache: new Map(), sharedExpanded: new Set(), libraryCategory: 'all', storyItems: [], storyIndex: 0, storyTimer: null, storyProgressRaf: null, storyStartTime: 0, storyPaused: false, storyMuted: true, rewindYear: new Date().getFullYear(), rewindMonth: '', rewindStatus: null, rewindPollTimer: null, wrappedYear: new Date().getFullYear(), feedPostVideos: [], uploadCancelled: false };
   const reelControlTimers = new WeakMap();
   let reactorsDialogRequest = 0;
   let reactorsDialogData = { reactions: [], counts: {}, filter: 'all' };
@@ -41,7 +41,7 @@
     if(event.key==='pb_web_session_device_id'&&!event.newValue&&state.webAccountDevice)location.reload();
     if(event.key==='pb_web_signed_out'&&event.newValue==='1')location.reload();
   });
-  const titles = {feed:'Feed',reels:'Reels',library:'Your library',backup:'Back up files',memories:'Memories',trips:'Places & trips',notifications:'Notifications',freeup:'Free up space',activity:'Backup activity',settings:'Settings'};
+  const titles = {home:'Overview',feed:'Feed',reels:'Reels',library:'Your library',backup:'Back up files',memories:'Memories',trips:'Places & trips',notifications:'Notifications',freeup:'Free up space',activity:'Backup activity',settings:'Settings'};
   const content = $('#content');
   const esc = v => String(v ?? '').replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const itemSizeLabel = it => {const size=[it?.size,it?.file_size,it?.size_bytes,it?.bytes].map(Number).find(value=>Number.isFinite(value)&&value>0);return size?nice(size):''};
@@ -67,7 +67,7 @@
       toastTimer = null;
     }, 2800);
   };
-  const fail = e => { if(e.status===401){if(state.webAccountDevice){localStorage.removeItem('pb_web_session_token');localStorage.removeItem('pb_web_session_device_id');localStorage.setItem('pb_web_signed_out','1')}else localStorage.removeItem('pb_api_key');state.key='';state.webAccountDevice='';$('#shell').classList.remove('qr-linked-account');$('#shell').classList.add('hidden');$('#login').classList.remove('hidden');$('#login-error').textContent='Your session expired. Sign in again to continue.'} else showToast(e.message||'Something went wrong'); };
+  const fail = e => { if(e.status===401 && !e.keepSession){if(state.webAccountDevice){localStorage.removeItem('pb_web_session_token');localStorage.removeItem('pb_web_session_device_id');localStorage.setItem('pb_web_signed_out','1')}else localStorage.removeItem('pb_api_key');state.key='';state.webAccountDevice='';$('#shell').classList.remove('qr-linked-account');$('#shell').classList.add('hidden');$('#login').classList.remove('hidden');$('#login-error').textContent='Your session expired. Sign in again to continue.'} else showToast(e.message||'Something went wrong'); };
   const mediaUrl = async (path, params={}) => {const url=`${path}?${qs(params)}`; if(state.mediaUrls.has(url))return state.mediaUrls.get(url);const blob=await api(url);const object=URL.createObjectURL(await blob.blob());state.mediaUrls.set(url,object);return object};
   const thumbPath = (it, shared=false) => {const p=it.relative_path||it.path||it.file_path||'';if(it.share_id)return `/api/share/${it.share_id}/thumbnail?${qs({device_id:state.device,token:state.key})}`;const isShared=shared||(it.source_type&&it.source_type!=='phone'),sourceId=it.source_id||state.source;if(isShared)return `/api/shared/${encodeURIComponent(sourceId)}/thumbnail?${qs({device_id:state.device,path:p,relative_path:p,token:state.key})}`;return `/api/files/thumbnail?${qs({device_id:it.source_id||state.device,path:p,relative_path:p,token:state.key})}`};
   const previewUrl = it => {const auth={device_id:state.device,token:state.key};if(it.share_id)return `/api/share/${encodeURIComponent(it.share_id)}/preview?${qs(auth)}`;const p=it.relative_path||it.path||it.file_path||'',shared=!!it.shared||!!(it.source_type&&it.source_type!=='phone'),video=isVideo(it);if(shared){const sourceId=it.source_id||state.source,endpoint=video?'preview':'download';return `/api/shared/${encodeURIComponent(sourceId)}/${endpoint}?${qs({...auth,relative_path:p})}`}const endpoint=video?'preview':'download';return `/api/files/${endpoint}?${qs({...auth,path:p})}`};
@@ -105,7 +105,7 @@
   const heading = (title,sub,actions='') => `<div class="page-heading"><div><p class="eyebrow">PHONE BACKUP · ${esc(title.toUpperCase())}</p><h1>${esc(title)}</h1><p>${esc(sub||'')}</p></div>${actions}</div>`;
   const pauseAllVideos = () => document.querySelectorAll('video').forEach(v=>v.pause());
   const stopReelPlayback = () => {if(state.activeVideo){const card=state.activeVideo.closest('.reel-card'),reel=state.reels[Number(card?.dataset.reelCard)];if(reel)trackReelWatch(state.activeVideo,reel,true)}if(state.reelObserver){state.reelObserver.disconnect();state.reelObserver=null}pauseAllVideos();state.activeVideo=null};
-  const setPage = page => {if(page==='home')page='feed';if(page==='saved'){page='reels';state.reelShelf='saved';state.reelSaved=true}else if(page==='reels'&&state.page!=='reels'){state.reelShelf='feed';state.reelSaved=false}if(page==='library'&&state.page!=='library'){state.source='';state.prefix='';state.librarySearchQuery='';state.libraryTreeOpen=true;state.selecting=false;state.selectedFiles=[];state.selectedFolders.clear();state.excludedFolders.clear();state.customReels=null;state.libraryCategory='all'}if(page!=='reels')$('#reel-library-viewer')?.close();stopReelPlayback();state.page=page;history.replaceState(null,'',`#${page}`);$$('#nav a').forEach(a=>{const active=a.dataset.page===page;a.classList.toggle('active',active);if(active)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')});const pageTitle=$('#page-title');if(pageTitle)pageTitle.textContent=titles[page]||page;$('.sidebar').classList.remove('open');$('#mobile-nav-toggle')?.setAttribute('aria-expanded','false');$('#mobile-nav-toggle')?.setAttribute('aria-label','Open navigation');renderPage().catch(fail)};
+  const setPage = page => {if(page==='saved'){page='reels';state.reelShelf='saved';state.reelSaved=true}else if(page==='reels'&&state.page!=='reels'){state.reelShelf='feed';state.reelSaved=false}if(state.webAccountDevice&&(page==='backup'||page==='freeup')){showToast('This action is only available when connected with the server API key');page='feed'}if(page==='library'&&state.page!=='library'){state.source='';state.prefix='';state.librarySearchQuery='';state.libraryTreeOpen=true;state.selecting=false;state.selectedFiles=[];state.selectedFolders.clear();state.excludedFolders.clear();state.lastSelectedIndex=-1;state.customReels=null;state.libraryCategory='all'}if(page!=='reels')$('#reel-library-viewer')?.close();if(state.rewindPollTimer){clearInterval(state.rewindPollTimer);state.rewindPollTimer=null}stopReelPlayback();state.page=page;history.replaceState(null,'',`#${page}`);$$('#nav a, #mobile-bottom-nav a').forEach(a=>{const active=a.dataset.page===page;a.classList.toggle('active',active);if(active)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')});const pageTitle=$('#page-title');if(pageTitle)pageTitle.textContent=titles[page]||page;$('.sidebar').classList.remove('open');$('#mobile-nav-toggle')?.setAttribute('aria-expanded','false');$('#mobile-nav-toggle')?.setAttribute('aria-label','Open navigation');renderPage().catch(fail)};
   const syncDeviceTitle = () => {
     const cur = device();
     const name = cur.display_name||cur.username||cur.device_name||cur.device_id||'Connected device';
@@ -113,53 +113,80 @@
     if (el) el.textContent = name;
   };
   const loadDevices = async () => {const authDevice=state.webAccountDevice||state.device;const r=await api(`/api/devices?${qs({device_id:authDevice||undefined})}`);state.devices=(r.devices||[]).filter(d=>!d.status||['accepted','approved','active'].includes(String(d.status).toLowerCase())); if(!state.devices.length&&!state.webAccountDevice)state.devices=r.devices||[];if(state.webAccountDevice)state.devices=state.devices.filter(d=>d.device_id===state.webAccountDevice);state.devices.sort((a,b)=>(a.device_id==='desktop-server')-(b.device_id==='desktop-server'));const select=$('#device-select');select.innerHTML=state.devices.map(d=>`<option value="${esc(d.device_id)}">${esc(d.display_name||d.username||d.device_name||d.device_id)}</option>`).join(''); if(!state.device||!state.devices.some(d=>d.device_id===state.device))state.device=state.devices[0]?.device_id||'';if(state.device&&!state.webAccountDevice)localStorage.setItem('pb_selected_device',state.device);select.value=state.device;syncDeviceTitle();$('#device-info').textContent=state.devices.length?`${state.devices.length} connected device${state.devices.length===1?'':'s'}`:'No paired devices yet';$('#device-linked-name').textContent=state.webAccountDevice?(device().display_name||device().username||device().device_name||device().device_id||'Your device'):'';if($('#avatar'))$('#avatar').textContent=(device().username||device().device_name||'Y').slice(0,1).toUpperCase()};
+  function updateWsPill(status) {
+    const pill = $('#ws-status-pill');
+    if (!pill) return;
+    pill.classList.toggle('is-live', status === 'live');
+    pill.classList.toggle('is-offline', status === 'offline');
+    const txt = pill.querySelector('.ws-text');
+    if (txt) txt.textContent = status === 'live' ? 'Live sync' : status === 'offline' ? 'Reconnecting…' : 'Connecting…';
+  }
   let ws = null, wsPingTimer = null, wsReconnectTimer = null;
   function initWebSocket() {
     if (ws) { try { ws.close(); } catch {} ws = null; }
     if (wsPingTimer) clearInterval(wsPingTimer);
     if (wsReconnectTimer) clearTimeout(wsReconnectTimer);
     if (!state.key || !state.device) return;
+    updateWsPill('connecting');
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
     const wsUrl = `${proto}//${location.host}/ws/${encodeURIComponent(state.device)}?token=${encodeURIComponent(state.key)}`;
     try {
       ws = new WebSocket(wsUrl);
       ws.onopen = () => {
+        updateWsPill('live');
         wsPingTimer = setInterval(() => {
-          if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'ping' }));
+          if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ action: 'ping' }));
         }, 25000);
       };
       ws.onmessage = e => {
         try {
           const msg = JSON.parse(e.data);
-          const t = msg.type || msg.event;
+          const t = msg.event || msg.type || '';
+          const data = (msg.data && typeof msg.data === 'object') ? msg.data : msg;
           if (t === 'file_uploaded' || t === 'session_complete') {
-            showToast(`New media backed up from ${msg.device_name || 'device'}`);
+            const count = Number(data.batched_count || 1);
+            const who = data.device_name || (device().device_id === data.device_id ? (device().display_name || device().device_name) : '') || 'device';
+            showToast(count > 1 ? `${count} new items backed up from ${who}` : `New media backed up from ${who}`);
             if (state.page === 'activity') activityPage().catch(() => {});
-          } else if (t === 'share_created' || t === 'notification') {
-            showToast(`New share: ${msg.caption || 'A photo album'}`);
+          } else if (t === 'new_share' || t === 'new_post' || t === 'share_created' || t === 'notification') {
+            if (!data.shared_by_device_id || data.shared_by_device_id !== state.device) {
+              showToast(`New share: ${data.caption || 'A photo album'}`);
+            }
             updateUnreadNotifBadge();
             if (state.page === 'feed') feedPage().catch(() => {});
-          } else if (t === 'reaction_added' || t === 'comment_added') {
-            if (state.page === 'feed') {
-              const post = $(`[data-post-id="${CSS.escape(String(msg.media_id))}"]`);
-              if (post && t === 'reaction_added' && msg.counts) {
+          } else if (t === 'new_reaction' || t === 'reaction_added') {
+            if (state.page === 'feed' && data.media_id) {
+              const post = $(`[data-post-id="${CSS.escape(String(data.media_id))}"]`);
+              if (post && data.counts) {
                 const pillsWrap = post.querySelector('.post-rx-pills');
                 if (pillsWrap) {
                   const activePills = [...pillsWrap.querySelectorAll('.post-reaction-pill.active')].map(p => p.dataset.emoji);
-                  pillsWrap.innerHTML = Object.entries(msg.counts)
+                  pillsWrap.innerHTML = Object.entries(data.counts)
                     .filter(([_, c]) => Number(c) > 0)
                     .map(([em, c]) => `
-                      <span class="post-reaction-pill ${activePills.includes(em) ? 'active' : ''}" data-reaction="${esc(msg.media_id)}" data-emoji="${esc(em)}" title="${activePills.includes(em) ? 'Remove reaction' : 'React with ' + em}">
+                      <span class="post-reaction-pill ${activePills.includes(em) ? 'active' : ''}" data-reaction="${esc(data.media_id)}" data-emoji="${esc(em)}" title="${activePills.includes(em) ? 'Remove reaction' : 'React with ' + em}">
                         ${em} ${c}
                       </span>
                     `).join('');
                 }
               }
             }
+          } else if (t === 'new_comment' || t === 'comment_added') {
+            if (state.page === 'feed' && data.media_id && data.total_comments !== undefined) {
+              const post = $(`[data-post-id="${CSS.escape(String(data.media_id))}"]`);
+              const btn = post?.querySelector('.post-stats [data-comment]');
+              if (btn) btn.textContent = `${Number(data.total_comments)} comments`;
+            }
+          } else if (t.startsWith('rewind_ready:')) {
+            showToast('Your Rewind video is ready!');
+            if (state.page === 'memories' && state.memoryMode === 'rewind') {
+              void loadRewindStatus();
+            }
           }
         } catch {}
       };
       ws.onclose = () => {
+        updateWsPill('offline');
         if (wsPingTimer) clearInterval(wsPingTimer);
         wsReconnectTimer = setTimeout(initWebSocket, 4000);
       };
@@ -185,8 +212,8 @@
   $('#login-methods-back').addEventListener('click',()=>setLoginMode('choice'));
   $('#web-pair-start').addEventListener('click',startWebPairing);
   $('#web-pair-close').addEventListener('click',()=>{stopWebPairing();setLoginMode('choice')});
-  const init = async () => {if(!state.key){$('#login').classList.remove('hidden');setLoginMode('choice');return} try{await api('/ping');await loadDevices();$('#login').classList.add('hidden');$('#shell').classList.toggle('qr-linked-account',!!state.webAccountDevice);$('#shell').classList.remove('hidden');setPage(location.hash.slice(1)||'feed'); initWebSocket(); updateUnreadNotifBadge(); initGlobalDropzone(); }catch(e){if(e.status===401){if(state.webAccountDevice){localStorage.removeItem('pb_web_session_token');localStorage.removeItem('pb_web_session_device_id');localStorage.setItem('pb_web_signed_out','1');state.webAccountDevice='';state.key=''}else localStorage.removeItem('pb_api_key');$('#shell').classList.remove('qr-linked-account');$('#shell').classList.add('hidden');$('#login').classList.remove('hidden');setLoginMode('api');$('#login-error').textContent='Your session expired. Sign in again to continue.'}else{ $('#login').classList.remove('hidden');$('#login-error').textContent=e.message}}};
-  async function renderPage(){stopReelPlayback();content.classList.toggle('reels-mode',state.page==='reels');state.galleries.clear();if(!state.device&&state.page!=='settings'){content.innerHTML=`${heading('Pair a device','Pair your phone in the Android app to see its backups.')}<div class="empty">No devices are paired with this server.</div>`;return} content.innerHTML='<div class="loading">Loading your library…</div>'; const fn={feed:feedPage,reels:()=>reelsPage(state.reelShelf),library:libraryPage,backup:backupPage,memories:memoriesPage,trips:tripsPage,notifications:notificationsPage,freeup:freeupPage,activity:activityPage,settings:settingsPage}[state.page]||feedPage; await fn(); }
+  const init = async () => {if(!state.key){$('#login').classList.remove('hidden');setLoginMode('choice');return} try{await api('/ping');await loadDevices();$('#login').classList.add('hidden');$('#shell').classList.toggle('qr-linked-account',!!state.webAccountDevice);$('#shell').classList.remove('hidden');setPage(location.hash.slice(1)||'feed'); initWebSocket(); updateUnreadNotifBadge(); if(!state.webAccountDevice)initGlobalDropzone(); }catch(e){if(e.status===401){if(state.webAccountDevice){localStorage.removeItem('pb_web_session_token');localStorage.removeItem('pb_web_session_device_id');localStorage.setItem('pb_web_signed_out','1');state.webAccountDevice='';state.key=''}else localStorage.removeItem('pb_api_key');$('#shell').classList.remove('qr-linked-account');$('#shell').classList.add('hidden');$('#login').classList.remove('hidden');setLoginMode('api');$('#login-error').textContent='Your session expired. Sign in again to continue.'}else{ $('#login').classList.remove('hidden');$('#login-error').textContent=e.message}}};
+  async function renderPage(){stopReelPlayback();content.classList.toggle('reels-mode',state.page==='reels');state.galleries.clear();if(!state.device&&state.page!=='settings'){content.innerHTML=`${heading('Pair a device','Pair your phone in the Android app to see its backups.')}<div class="empty">No devices are paired with this server.</div>`;return} content.innerHTML='<div class="loading">Loading your library…</div>'; const fn={home:homePage,feed:feedPage,reels:()=>reelsPage(state.reelShelf),library:libraryPage,backup:backupPage,memories:memoriesPage,trips:tripsPage,notifications:notificationsPage,freeup:freeupPage,activity:activityPage,settings:settingsPage}[state.page]||feedPage; await fn(); }
   async function homePage(){const d=device();const [today,feed]=await Promise.allSettled([api(`/api/memories/today?${dqs({local_date:new Date().toLocaleDateString('en-CA'),tz_offset_minutes:new Date().getTimezoneOffset()})}`),api(`/api/feed?${dqs({offset:0,limit:4})}`)]);const t=today.status==='fulfilled'?today.value:{};const posts=feed.status==='fulfilled'?(feed.value.items||[]):[];const total=Number(d.total_files??d.files_backed_up??0),bytes=Number(d.total_size??d.total_bytes??0); const memItems=extractItems(t).slice(0,4);content.innerHTML=`<div class="hero"><div><p class="eyebrow">YOUR PHOTOS, SAFE AND CLOSE</p><h1>A little more room for the moments that matter.</h1><p>Your phone's memories are backed up and ready whenever you need them.</p><button class="button primary" data-go="library">Open your library <span>↗</span></button></div><div class="hero-art">✳</div></div><div class="stats"><div class="stat"><span>Backed up files</span><b>${total.toLocaleString()}</b></div><div class="stat"><span>Library size</span><b>${nice(bytes)}</b></div><div class="stat"><span>Device</span><b style="font-size:15px">${esc(d.display_name||d.device_name||'Phone')}</b></div><div class="stat"><span>Server</span><b style="font-size:15px;color:var(--lime)">Connected</b></div></div><div class="section-head"><h3>On this day</h3><button class="link-button" data-go="memories">Explore memories →</button></div>${memItems.length?`<div class="grid">${memItems.map(x=>imgCard(x)).join('')}</div>`:`<div class="panel"><h3>Memories will show up here</h3><p>Once your media has been indexed, this space brings back moments from this day in years past.</p><button class="button subtle" data-action="reindex">Refresh memory index</button></div>`}<div class="section-head"><h3>From your feed</h3><button class="link-button" data-go="feed">See all →</button></div>${posts.length?renderPosts(posts.slice(0,2)):'<div class="empty">Your shared posts will appear here.</div>'}`}
   function extractItems(x){if(!x)return[];if(Array.isArray(x))return x.flatMap(extractItems);if(x.path||x.relative_path||x.share_id)return[x];return ['items','files','media','photos','results','groups','days','cover'].flatMap(k=>x[k]?extractItems(x[k]):[])}
   async function feedPage(){state.feedGeneration++;state.feedOffset=0;state.feedLoading=false;state.feedHasMore=true;const r=await api(`/api/feed?${dqs({offset:0,limit:12})}`);const items=r.items||[];state.feedItems=items;state.feedOffset=items.length;state.feedHasMore=!!r.has_more;state.feedTotal=Number(r.total||items.length);renderFeedContent(state.feedTotal);}
@@ -406,7 +433,13 @@
     $('#story-year-badge').textContent=yearsAgo;
     $('#story-date').textContent=dateLabel;
     const container=$('#story-media-container'), video=isVideo(it), src=previewUrl(it);
-    container.innerHTML=video?`<video autoplay playsinline muted src="${esc(src)}"></video>`:`<img src="${esc(src)}" alt="${esc(itemName(it))}">`;
+    const muteBtn=$('[data-story-mute]');
+    if(muteBtn){
+      muteBtn.classList.toggle('hidden',!video);
+      muteBtn.textContent=state.storyMuted?'🔇':'🔊';
+    }
+    $('#story-paused-pill')?.classList.add('hidden');
+    container.innerHTML=video?`<video autoplay playsinline ${state.storyMuted?'muted':''} src="${esc(src)}"></video>`:`<img src="${esc(src)}" alt="${esc(itemName(it))}">`;
     const mediaEl=container.querySelector('video, img');
     mediaEl?.addEventListener('error',()=>{
       showToast('Memory preview unavailable');
@@ -514,29 +547,32 @@
         </form>
       `;
       let localFiles=[];
+      let localUrls=[];
+      const clearPreviewUrls=()=>{localUrls.forEach(u=>URL.revokeObjectURL(u));localUrls=[]};
+      const renderDirectPostChips=()=>{
+        clearPreviewUrls();
+        if(!localFiles.length){prev.classList.add('hidden');prev.innerHTML='';return}
+        prev.classList.remove('hidden');
+        prev.innerHTML=localFiles.map((f,idx)=>{
+          const u=URL.createObjectURL(f);
+          localUrls.push(u);
+          const isVid=f.type?.startsWith('video/')||/\.(mp4|mov|m4v|webm|avi|mkv|3gp)$/i.test(f.name);
+          const media=isVid?`<video src="${u}" muted playsinline preload="metadata"></video>`:`<img src="${u}" alt="${esc(f.name)}">`;
+          return `<div class="direct-post-chip">${media}<button type="button" data-remove-post-chip="${idx}" aria-label="Remove ${esc(f.name)}">×</button></div>`;
+        }).join('');
+      };
+      dialog.addEventListener('close',clearPreviewUrls,{once:true});
       const input=$('#direct-post-file-input'), prev=$('#direct-post-preview');
       input?.addEventListener('change',()=>{
         localFiles=[...input.files];
-        if(localFiles.length){
-          prev.classList.remove('hidden');
-          prev.innerHTML=localFiles.map((f,idx)=>{
-            const u=URL.createObjectURL(f);
-            return `<div class="direct-post-chip"><img src="${u}"><button type="button" data-remove-post-chip="${idx}">×</button></div>`;
-          }).join('');
-        }
+        renderDirectPostChips();
       });
       body.addEventListener('click',e=>{
         const rm=e.target.closest('[data-remove-post-chip]');
         if(rm){
           const idx=Number(rm.dataset.removePostChip);
           localFiles.splice(idx,1);
-          if(!localFiles.length)prev.classList.add('hidden');
-          else{
-            prev.innerHTML=localFiles.map((f,i)=>{
-              const u=URL.createObjectURL(f);
-              return `<div class="direct-post-chip"><img src="${u}"><button type="button" data-remove-post-chip="${i}">×</button></div>`;
-            }).join('');
-          }
+          renderDirectPostChips();
         }
       });
       const form=body.querySelector('[data-direct-post-form]');
@@ -608,8 +644,11 @@
 
   function initGlobalDropzone(){
     const dropzone=$('#global-dropzone');
+    if(!dropzone||dropzone.dataset.bound==='1')return;
+    dropzone.dataset.bound='1';
     let dragCount=0;
     window.addEventListener('dragenter',e=>{
+      if(state.webAccountDevice)return;
       if(e.dataTransfer?.types?.includes('Files')){
         dragCount++;
         dropzone?.classList.remove('hidden');
@@ -624,65 +663,150 @@
       e.preventDefault();
       dragCount=0;
       dropzone?.classList.add('hidden');
+      if(state.webAccountDevice)return;
       if(e.dataTransfer?.files?.length){
         startChunkedUpload([...e.dataTransfer.files]);
       }
     });
   }
 
+  function uploadWithProgress(url, blob, onProgress){
+    return new Promise((resolve,reject)=>{
+      const xhr=new XMLHttpRequest();
+      xhr.open('POST',url,true);
+      if(state.key)xhr.setRequestHeader('Authorization',`Bearer ${state.key}`);
+      xhr.setRequestHeader('Content-Type','application/octet-stream');
+      xhr.upload.onprogress=evt=>{
+        if(evt.lengthComputable&&onProgress)onProgress(evt.loaded,evt.total);
+      };
+      xhr.onload=()=>{
+        if(xhr.status>=200&&xhr.status<300){
+          try{resolve(JSON.parse(xhr.responseText||'{}'))}catch{resolve({})}
+        }else{
+          let msg=`Upload failed (${xhr.status})`;
+          try{const j=JSON.parse(xhr.responseText);msg=j.detail||j.message||msg}catch{}
+          const err=new Error(msg);err.status=xhr.status;err.keepSession=xhr.status===401&&!!state.webAccountDevice;reject(err);
+        }
+      };
+      xhr.onerror=()=>reject(new Error('Network error during upload'));
+      xhr.onabort=()=>reject(new Error('Upload cancelled'));
+      xhr.send(blob);
+    });
+  }
+
   async function startChunkedUpload(files){
-    if(!files.length)return;
+    if(!files.length||state.uploadBusy)return;
+    if(state.webAccountDevice){showToast('Browser uploads require signing in with the server API key');return}
     if(!state.device){showToast('Please select or pair a device first');return}
+    state.uploadBusy=true;
+    state.uploadCancelled=false;
     const dock=$('#upload-dock');
     dock?.classList.remove('hidden');
     const countSpan=$('#upload-dock-count'), bar=$('#upload-dock-bar'), details=$('#upload-dock-details');
-    state.uploadCancelled=false;
-    let uploaded=0;
+    const inlineList=$('#upload-list');
     const totalFiles=files.length;
-    if(countSpan)countSpan.textContent=`Uploading 1 of ${totalFiles}…`;
+    const totalBytes=files.reduce((s,f)=>s+Number(f.size||0),0)||1;
+    let completedBytes=0;
+    const fileItems=files.map(f=>({file:f,path:(f.webkitRelativePath||f.name).replace(/\\/g,'/'),modified:Math.floor((f.lastModified||Date.now())/1000),size:Number(f.size||0)}));
+
+    // Pre-flight differential check so already-current files skip instantly
+    let presentSet=new Set();
+    try{
+      if(countSpan)countSpan.textContent=`Checking ${totalFiles} file(s)…`;
+      for(let i=0;i<fileItems.length;i+=200){
+        const batch=fileItems.slice(i,i+200).map(x=>({relative_path:x.path,modified_time:x.modified,size:x.size}));
+        const chk=await api('/files/check',{method:'POST',body:{device_id:state.device,files:batch}});
+        (chk.present||[]).forEach(p=>presentSet.add(p));
+      }
+    }catch{}
+
     if(details){
-      details.innerHTML=files.map(f=>`<div class="upload-dock-row"><span class="upload-dock-fname">${esc(f.name)}</span><span class="upload-dock-status" data-fstatus="${esc(f.name)}">Queued</span></div>`).join('');
+      details.innerHTML=fileItems.map((it,idx)=>`<div class="upload-dock-row"><span class="upload-dock-fname" title="${esc(it.path)}">${esc(it.file.name)}</span><span class="upload-dock-status" data-fidx="${idx}">Queued</span></div>`).join('');
     }
-    for(let i=0;i<files.length;i++){
+    if(inlineList){
+      inlineList.innerHTML=`<div class="panel"><b>Backing up ${totalFiles} item${totalFiles===1?'':'s'}…</b><div class="progress"><i id="upload-progress"></i></div><p id="upload-status" class="days" style="margin:9px 0 0">Preparing upload…</p></div>`;
+    }
+
+    let uploaded=0, skipped=0, errors=0;
+    const updateOverall=(currentLoaded=0)=>{
+      const pct=Math.min(100,Math.round(((completedBytes+currentLoaded)/totalBytes)*100));
+      if(bar)bar.style.width=`${pct}%`;
+      const ip=$('#upload-progress');if(ip)ip.style.width=`${pct}%`;
+    };
+
+    for(let i=0;i<fileItems.length;i++){
       if(state.uploadCancelled)break;
-      const f=files[i];
-      const path=(f.webkitRelativePath||f.name).replace(/\\/g,'/');
+      const it=fileItems[i], f=it.file;
+      const stEl=details?.querySelector(`[data-fidx="${i}"]`);
+      if(presentSet.has(it.path)){
+        skipped++;
+        completedBytes+=it.size;
+        updateOverall(0);
+        if(stEl){stEl.textContent='Already backed up';stEl.style.color='var(--muted)'}
+        continue;
+      }
       if(countSpan)countSpan.textContent=`Uploading ${i+1} of ${totalFiles} · ${f.name}`;
-      if(bar)bar.style.width=`${Math.round((i/totalFiles)*100)}%`;
-      const stEl=$(`[data-fstatus="${CSS.escape(f.name)}"]`);
+      const ist=$('#upload-status');if(ist)ist.textContent=`${i+1} of ${totalFiles} · ${it.path}`;
       if(stEl)stEl.textContent='Uploading…';
       try{
-        if(f.size>=8*1024*1024){
-          await uploadLargeFile(f,path);
+        if(it.size>=8*1024*1024){
+          await uploadLargeFile(f,it.path,it.modified,(loaded)=>{
+            updateOverall(loaded);
+            if(stEl)stEl.textContent=`${Math.round((loaded/Math.max(1,it.size))*100)}%`;
+          });
         }else{
-          const modified=Math.floor((f.lastModified||Date.now())/1000);
-          const query=qs({relative_path:path,modified_time:modified,size:f.size,device_id:state.device});
-          await api(`/upload/raw?${query}`,{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:f});
+          const query=qs({relative_path:it.path,modified_time:it.modified,size:it.size,device_id:state.device});
+          const res=await uploadWithProgress(`/upload/raw?${query}`,f,(loaded)=>updateOverall(loaded));
+          if(res?.skipped)skipped++;else uploaded++;
+          if(res?.skipped&&stEl){stEl.textContent='Already current';stEl.style.color='var(--muted)';completedBytes+=it.size;continue}
         }
-        uploaded++;
-        if(stEl){stEl.textContent='Done';stEl.style.color='#4ade80';}
+        if(it.size>=8*1024*1024)uploaded++;
+        completedBytes+=it.size;
+        updateOverall(0);
+        if(stEl){stEl.textContent='Done';stEl.style.color='var(--good)';}
       }catch(err){
-        if(stEl){stEl.textContent='Failed';stEl.style.color='#f87171';}
-        showToast(`Upload error for ${f.name}: ${err.message}`);
+        errors++;
+        completedBytes+=it.size;
+        updateOverall(0);
+        if(stEl){stEl.textContent='Failed';stEl.style.color='var(--danger)';}
+        if(err.status===401)err.keepSession=true;
+        fail(err);
       }
     }
+    state.uploadBusy=false;
     if(bar)bar.style.width='100%';
-    if(countSpan)countSpan.textContent=`Completed · ${uploaded} files backed up`;
-    setTimeout(()=>dock?.classList.add('hidden'),4500);
-    showToast(`${uploaded} files backed up`);
+    const summaryText=state.uploadCancelled?'Upload cancelled':`Completed · ${uploaded} backed up · ${skipped} skipped${errors?` · ${errors} failed`:''}`;
+    if(countSpan)countSpan.textContent=summaryText;
+    const ist=$('#upload-status');if(ist)ist.textContent=summaryText;
+    setTimeout(()=>{if(!state.uploadBusy)dock?.classList.add('hidden')},5000);
+    if(!state.uploadCancelled)showToast(`${uploaded} backed up${skipped?`, ${skipped} skipped`:''}`);
     if(state.page==='library')libraryPage().catch(()=>{});
   }
 
-  async function uploadLargeFile(file,path){
+  async function uploadLargeFile(file,path,modified=Math.floor((file.lastModified||Date.now())/1000),onBytes){
     const CHUNK_SIZE=8*1024*1024;
     const totalChunks=Math.ceil(file.size/CHUNK_SIZE);
-    const uploadId=`web_${Date.now()}_${Math.random().toString(36).slice(2,8)}`;
-    const modified=Math.floor((file.lastModified||Date.now())/1000);
+    const safeTag=path.replace(/[^A-Za-z0-9_-]/g,'').slice(-20)||'file';
+    const uploadId=`web_${safeTag}_${file.size}_${modified}`.slice(0,96);
+    let existing=new Set();
+    try{
+      const statusRes=await api(`/upload/chunk/${encodeURIComponent(uploadId)}?${qs({total_chunks:totalChunks,device_id:state.device})}`);
+      (statusRes.received_chunks||statusRes.uploaded_chunks||[]).forEach(n=>existing.add(Number(n)));
+    }catch{}
+    let uploadedBytes=0;
     for(let idx=0;idx<totalChunks;idx++){
       if(state.uploadCancelled)break;
-      const start=idx*CHUNK_SIZE, end=Math.min(file.size,start+CHUNK_SIZE), chunk=file.slice(start,end);
+      const start=idx*CHUNK_SIZE, end=Math.min(file.size,start+CHUNK_SIZE);
+      if(existing.has(idx)){
+        uploadedBytes+=(end-start);
+        onBytes?.(uploadedBytes);
+        continue;
+      }
+      const chunk=file.slice(start,end);
       const query=qs({upload_id:uploadId,chunk_index:idx,total_chunks:totalChunks,device_id:state.device});
-      await api(`/upload/chunk?${query}`,{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:chunk});
+      await uploadWithProgress(`/upload/chunk?${query}`,chunk,(loaded)=>onBytes?.(uploadedBytes+loaded));
+      uploadedBytes+=(end-start);
+      onBytes?.(uploadedBytes);
     }
     if(!state.uploadCancelled){
       await api('/upload/complete',{
@@ -706,7 +830,8 @@
     const trail=state.prefix?state.prefix.split('/').filter(Boolean):[];
     const breadcrumbs=`<div class="breadcrumbs"><button data-prefix="">Phone backup</button>${trail.map((p,i)=>`<span>›</span><button data-prefix="${esc(trail.slice(0,i+1).join('/'))}">${esc(p)}</button>`).join('')}</div>`;
     const tree=renderFolderTree('',state.libraryBrowseCache.get('')?.folders||[]);
-    content.innerHTML=`${heading('Your library','Browse, find, preview, and share your backed up files.')}<div class="source-tabs"><button class="pill active" data-libtab="phone">Phone backup</button>${state.shared.map(s=>`<button class="pill" data-source="${esc(s.id)}">${esc(s.label||'Shared folder')}</button>`).join('')}<button class="pill drive-add-source" type="button" data-open-drive-folder>＋ Google Drive</button></div><div class="toolbar library-toolbar"><form class="library-search" data-library-search-form role="search"><label class="sr-only" for="file-search">Search your backup</label><input id="file-search" type="search" value="${esc(state.librarySearchQuery)}" placeholder="Search your backup"><button class="button" type="submit">Search</button>${state.librarySearchQuery?'<button class="button subtle" type="button" data-action="clear-search">Clear</button>':''}</form><button class="button ${state.selecting?'primary':''}" data-action="toggle-select">${state.selecting?'Done':'Select'}</button><div data-selection-actions>${selectionActionsMarkup()}</div></div><div class="category-filters">${[['all','All files'],['photos','Photos'],['videos','Videos'],['docs','Documents']].map(([id,l])=>`<button class="category-pill ${state.libraryCategory===id?'active':''}" data-category="${id}">${l}</button>`).join('')}</div><div class="library-layout">${libraryTreeMarkup('Phone backup','',tree)}<section class="library-content">${breadcrumbs}<div id="library-list">${renderLibraryFiles()}</div></section></div>`;
+    const viewControls=`<div class="library-view-controls"><select id="library-sort" aria-label="Sort files"><option value="date-desc" ${state.librarySort==='date-desc'?'selected':''}>Newest first</option><option value="date-asc" ${state.librarySort==='date-asc'?'selected':''}>Oldest first</option><option value="name-asc" ${state.librarySort==='name-asc'?'selected':''}>Name A–Z</option><option value="size-desc" ${state.librarySort==='size-desc'?'selected':''}>Largest first</option></select><select id="library-view" aria-label="View density"><option value="grid" ${state.libraryView==='grid'?'selected':''}>Grid</option><option value="compact" ${state.libraryView==='compact'?'selected':''}>Compact</option><option value="list" ${state.libraryView==='list'?'selected':''}>List</option></select></div>`;
+    content.innerHTML=`${heading('Your library','Browse, find, preview, and share your backed up files.')}<div class="source-tabs"><button class="pill active" data-libtab="phone">Phone backup</button>${state.shared.map(s=>`<button class="pill" data-source="${esc(s.id)}">${esc(s.label||'Shared folder')}</button>`).join('')}<button class="pill drive-add-source" type="button" data-open-drive-folder>＋ Google Drive</button></div><div class="toolbar library-toolbar"><form class="library-search" data-library-search-form role="search"><label class="sr-only" for="file-search">Search your backup</label><input id="file-search" type="search" value="${esc(state.librarySearchQuery)}" placeholder="Search your backup"><button class="button" type="submit">Search</button>${state.librarySearchQuery?'<button class="button subtle" type="button" data-action="clear-search">Clear</button>':''}</form><button class="button ${state.selecting?'primary':''}" data-action="toggle-select">${state.selecting?'Done':'Select'}</button>${state.selecting?'<button class="button subtle" type="button" data-action="select-all-visible">Select all</button>':''}<div data-selection-actions>${selectionActionsMarkup()}</div></div><div class="toolbar" style="justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:14px"><div class="category-filters" style="margin-bottom:0">${[['all','All files'],['photos','Photos'],['videos','Videos'],['docs','Documents']].map(([id,l])=>`<button class="category-pill ${state.libraryCategory===id?'active':''}" data-category="${id}">${l}</button>`).join('')}</div>${viewControls}</div><div class="library-layout">${libraryTreeMarkup('Phone backup','',tree)}<section class="library-content">${breadcrumbs}<div id="library-list">${renderLibraryFiles()}</div></section></div>`;
     $$('[data-select-path]').forEach(box=>box.checked=state.selectedFiles.some(x=>x.path===box.dataset.selectPath&&x.source_type===(box.dataset.sourceType||'phone')&&x.source_key===(box.dataset.sourceKey||state.device)));syncFolderSelectionCheckboxes();
   }
   function libraryTreeMarkup(rootLabel,source,tree){
@@ -770,10 +895,17 @@
   },true);
   function renderFolderTree(prefix,folders){return `<div class="tree-children">${(folders||[]).map(f=>{const name=typeof f==='string'?f:(f.name||f.path||''),path=typeof f==='string'?[prefix,name].filter(Boolean).join('/'):f.path||[prefix,name].filter(Boolean).join('/'),open=state.libraryExpanded.has(path),cached=state.libraryBrowseCache.get(path);return `<div class="tree-node"><div class="tree-row">${state.selecting?`<input type="checkbox" class="folder-select" data-select-folder="${esc(path)}" data-source-id="" aria-label="Select folder ${esc(name)}" ${folderSelectionChecked(path,'')?'checked':''}>`:''}<button class="tree-expand" data-tree-toggle="${esc(path)}" aria-label="${open?'Collapse':'Expand'} ${esc(name)}">${open?'⌄':'›'}</button><button class="tree-name ${state.prefix===path?'selected':''}" data-prefix="${esc(path)}">▰ <span>${esc(name)}</span></button></div>${open&&cached?renderFolderTree(path,cached.folders||[]):''}</div>`}).join('')}</div>`}
   function renderLibraryFiles(shared=false){
-    let filtered=state.libraryFiles||[];
+    let filtered=[...(state.libraryFiles||[])];
     if(state.libraryCategory==='photos')filtered=filtered.filter(f=>!isVideo(f)&&/\.(jpe?g|png|webp|gif|heic|heif|bmp|tiff)$/i.test(itemName(f)));
     else if(state.libraryCategory==='videos')filtered=filtered.filter(f=>isVideo(f)||!!f.is_video);
     else if(state.libraryCategory==='docs')filtered=filtered.filter(f=>/\.(pdf|docx?|xlsx?|txt|md|zip|tar|gz)$/i.test(itemName(f)));
+    const sortBy=state.librarySort||'date-desc';
+    filtered.sort((a,b)=>{
+      if(sortBy==='name-asc')return itemName(a).localeCompare(itemName(b),undefined,{numeric:true,sensitivity:'base'});
+      if(sortBy==='size-desc')return Number(b.size||0)-Number(a.size||0);
+      const ta=Number(a.modified_time||a.capture_time||0), tb=Number(b.modified_time||b.capture_time||0);
+      return sortBy==='date-asc'?ta-tb:tb-ta;
+    });
     const visible=filtered.slice(0,state.libraryFileLimit), galleryId=`library-${++state.gallerySeq}`;
     state.galleries.set(galleryId,filtered.map(file=>galleryItem({...file,shared,source_id:shared?(file.source_id||state.source):file.source_id})));
     if(!visible.length){
@@ -781,6 +913,7 @@
       const folders=(state.source?state.sharedBrowseCache.get(`${state.source}|${state.prefix}`):state.libraryBrowseCache.get(state.prefix))?.folders||[];
       return folders.length?'<div class="empty library-folder-empty">Choose a folder to browse its backed up files.</div>':'<div class="empty">No files in this category.</div>';
     }
+    const viewClass=state.libraryView==='compact'?'is-compact':state.libraryView==='list'?'is-list':'';
     const groups=new Map();
     visible.forEach((f,i)=>{
       const ts=f.modified_time||f.capture_time;
@@ -791,7 +924,7 @@
     });
     let gridContent='';
     for(const [monthYear,items] of groups.entries()){
-      gridContent+=`<div class="timeline-section"><div class="timeline-header"><h3>${esc(monthYear)}</h3><span>${items.length} ${items.length===1?'item':'items'}</span></div><div class="grid library-grid">${items.map(({file,index})=>imgCard(file,{select:state.selecting,shared,galleryId,galleryIndex:index})).join('')}</div></div>`;
+      gridContent+=`<div class="timeline-section"><div class="timeline-header"><h3>${esc(monthYear)}</h3><span>${items.length} ${items.length===1?'item':'items'}</span></div><div class="grid library-grid ${viewClass}">${items.map(({file,index})=>imgCard(file,{select:state.selecting,shared,galleryId,galleryIndex:index})).join('')}</div></div>`;
     }
     return `${gridContent}${visible.length<filtered.length?`<div class="load-more-wrap"><button class="button" data-action="library-more">Show more files (${filtered.length-visible.length} remaining)</button></div>`:''}`;
   }
@@ -805,12 +938,13 @@
     state.libraryFiles=state.librarySearchQuery?await searchLibraryFiles(state.librarySearchQuery,source):r.files||[];state.libraryFileLimit=72;
     const trail=prefix?prefix.split('/').filter(Boolean):[];
     const crumbs=`<div class="breadcrumbs"><button data-shared-prefix="">${esc(s?.label||'Shared')}</button>${trail.map((p,i)=>`<span>›</span><button data-shared-prefix="${esc(trail.slice(0,i+1).join('/'))}">${esc(p)}</button>`).join('')}</div>`;
-    content.innerHTML=`${heading(s?.label||'Shared folder','Browse, find, preview, and share files from this source.')}${state.shared.length?`<div class="source-tabs"><button class="pill" data-libtab="phone">Phone backup</button>${state.shared.map(x=>`<button class="pill ${x.id===source?'active':''}" data-source="${esc(x.id)}">${esc(x.label||'Shared folder')}</button>`).join('')}<button class="pill drive-add-source" type="button" data-open-drive-folder>＋ Google Drive</button></div>`:''}<div class="toolbar library-toolbar"><form class="library-search" data-library-search-form role="search"><label class="sr-only" for="file-search">Search shared folder</label><input id="file-search" type="search" value="${esc(state.librarySearchQuery)}" placeholder="Search this shared folder"><button class="button" type="submit">Search</button>${state.librarySearchQuery?'<button class="button subtle" type="button" data-action="clear-search">Clear</button>':''}</form><button class="button ${state.selecting?'primary':''}" data-action="toggle-select">${state.selecting?'Done':'Select'}</button><div data-selection-actions>${selectionActionsMarkup()}</div></div><div class="category-filters">${[['all','All files'],['photos','Photos'],['videos','Videos'],['docs','Documents']].map(([id,l])=>`<button class="category-pill ${state.libraryCategory===id?'active':''}" data-category="${id}">${l}</button>`).join('')}</div><div class="library-layout">${libraryTreeMarkup(s?.label||'Shared folder',source,renderSharedTree(source,'',rootBrowse.folders||[]))}<section class="library-content">${crumbs}<div id="library-list">${renderLibraryFiles(true)}</div></section></div>`;
+    const viewControls=`<div class="library-view-controls"><select id="library-sort" aria-label="Sort files"><option value="date-desc" ${state.librarySort==='date-desc'?'selected':''}>Newest first</option><option value="date-asc" ${state.librarySort==='date-asc'?'selected':''}>Oldest first</option><option value="name-asc" ${state.librarySort==='name-asc'?'selected':''}>Name A–Z</option><option value="size-desc" ${state.librarySort==='size-desc'?'selected':''}>Largest first</option></select><select id="library-view" aria-label="View density"><option value="grid" ${state.libraryView==='grid'?'selected':''}>Grid</option><option value="compact" ${state.libraryView==='compact'?'selected':''}>Compact</option><option value="list" ${state.libraryView==='list'?'selected':''}>List</option></select></div>`;
+    content.innerHTML=`${heading(s?.label||'Shared folder','Browse, find, preview, and share files from this source.')}${state.shared.length?`<div class="source-tabs"><button class="pill" data-libtab="phone">Phone backup</button>${state.shared.map(x=>`<button class="pill ${x.id===source?'active':''}" data-source="${esc(x.id)}">${esc(x.label||'Shared folder')}</button>`).join('')}<button class="pill drive-add-source" type="button" data-open-drive-folder>＋ Google Drive</button></div>`:''}<div class="toolbar library-toolbar"><form class="library-search" data-library-search-form role="search"><label class="sr-only" for="file-search">Search shared folder</label><input id="file-search" type="search" value="${esc(state.librarySearchQuery)}" placeholder="Search this shared folder"><button class="button" type="submit">Search</button>${state.librarySearchQuery?'<button class="button subtle" type="button" data-action="clear-search">Clear</button>':''}</form><button class="button ${state.selecting?'primary':''}" data-action="toggle-select">${state.selecting?'Done':'Select'}</button>${state.selecting?'<button class="button subtle" type="button" data-action="select-all-visible">Select all</button>':''}<div data-selection-actions>${selectionActionsMarkup()}</div></div><div class="toolbar" style="justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:14px"><div class="category-filters" style="margin-bottom:0">${[['all','All files'],['photos','Photos'],['videos','Videos'],['docs','Documents']].map(([id,l])=>`<button class="category-pill ${state.libraryCategory===id?'active':''}" data-category="${id}">${l}</button>`).join('')}</div>${viewControls}</div><div class="library-layout">${libraryTreeMarkup(s?.label||'Shared folder',source,renderSharedTree(source,'',rootBrowse.folders||[]))}<section class="library-content">${crumbs}<div id="library-list">${renderLibraryFiles(true)}</div></section></div>`;
     $$('[data-select-path]').forEach(box=>box.checked=state.selectedFiles.some(x=>x.path===box.dataset.selectPath&&x.source_type===(box.dataset.sourceType||'phone')&&x.source_key===(box.dataset.sourceKey||state.device)));syncFolderSelectionCheckboxes();
   }
   function renderSharedTree(source,prefix,folders){return `<div class="tree-children">${(folders||[]).map(f=>{const name=typeof f==='string'?f:(f.name||f.path||''),path=typeof f==='string'?[prefix,name].filter(Boolean).join('/'):f.path||[prefix,name].filter(Boolean).join('/'),key=`${source}|${path}`,open=state.sharedExpanded.has(key),cached=state.sharedBrowseCache.get(key);return `<div class="tree-node"><div class="tree-row">${state.selecting?`<input type="checkbox" class="folder-select" data-select-folder="${esc(path)}" data-source-id="${esc(source)}" aria-label="Select folder ${esc(name)}" ${folderSelectionChecked(path,source)?'checked':''}>`:''}<button class="tree-expand" data-shared-tree-toggle="${esc(path)}" aria-label="${open?'Collapse':'Expand'} ${esc(name)}">${open?'⌄':'›'}</button><button class="tree-name ${state.prefix===path?'selected':''}" data-shared-prefix="${esc(path)}">▰ <span>${esc(name)}</span></button></div>${open&&cached?renderSharedTree(source,path,cached.folders||[]):''}</div>`}).join('')}</div>`}
 
-  async function backupPage(){const accepted=!!state.device;content.innerHTML=`${heading('Back up files','Send photos and videos from this computer or a mounted phone to your backup folder.')}<div class="two-col"><div class="backup-drop" id="drop"><div class="brand-mark">↑</div><h3>Bring your files here</h3><p class="drop-label">Choose files or select a folder. Your browser sends them directly to this server.</p><div class="toolbar" style="justify-content:center"><label class="button primary">Choose files<input id="file-input" type="file" multiple hidden></label><label class="button">Choose a folder<input id="folder-input" type="file" webkitdirectory directory multiple hidden></label></div><p class="days">${esc(device().display_name||device().device_name||'Selected device')} · duplicate file versions are skipped automatically</p></div><div class="panel"><h3>How browser backup works</h3><p>Select local files, or a mounted phone folder in your system file picker. Folder paths are kept relative for easier browsing.</p><p>Large videos are streamed to the backup server. Keep this page open while uploads finish.</p><span class="badge">SERVER VERIFIED UPLOAD</span></div></div><div id="upload-list" class="upload-list"></div>`;const drop=$('#drop');drop.ondragover=e=>{e.preventDefault();drop.style.borderColor='var(--lime)'};drop.ondragleave=()=>drop.style.borderColor='';drop.ondrop=e=>{e.preventDefault();drop.style.borderColor='';uploadFiles([...e.dataTransfer.files])};$('#file-input').onchange=e=>uploadFiles([...e.target.files]);$('#folder-input').onchange=e=>uploadFiles([...e.target.files])}
+  async function backupPage(){if(state.webAccountDevice){setPage('feed');return}content.innerHTML=`${heading('Back up files','Send photos and videos from this computer or a mounted phone to your backup folder.')}<div class="two-col"><div class="backup-drop" id="drop"><div class="brand-mark">↑</div><h3>Bring your files here</h3><p class="drop-label">Choose files or select a folder. Large videos stream automatically in resumable 8 MB chunks.</p><div class="toolbar" style="justify-content:center"><label class="button primary">Choose files<input id="file-input" type="file" multiple hidden></label><label class="button">Choose a folder<input id="folder-input" type="file" webkitdirectory directory multiple hidden></label></div><p class="days">${esc(device().display_name||device().device_name||'Selected device')} · already backed-up files are skipped automatically</p></div><div class="panel"><h3>How browser backup works</h3><p>Select local files, or a mounted phone folder in your system file picker. Folder paths are kept relative for easier browsing.</p><p>Files ≥ 8 MB upload in resumable chunks with pre-flight deduplication and live progress tracking.</p><span class="badge">RESUMABLE VERIFIED UPLOAD</span></div></div><div id="upload-list" class="upload-list"></div>`;const drop=$('#drop');drop.ondragover=e=>{e.preventDefault();e.stopPropagation();drop.style.borderColor='var(--lime)'};drop.ondragleave=()=>drop.style.borderColor='';drop.ondrop=e=>{e.preventDefault();e.stopPropagation();drop.style.borderColor='';startChunkedUpload([...e.dataTransfer.files])};$('#file-input').onchange=e=>{startChunkedUpload([...e.target.files]);e.target.value=''};$('#folder-input').onchange=e=>{startChunkedUpload([...e.target.files]);e.target.value=''}}
   function renderFreeupCandidates(){const files=state.freeupCandidates||[],shown=files.slice(0,state.freeupLimit);return `<div class="row-list cleanup-list">${shown.map(f=>`<div class="file-row"><span class="folder-icon">✓</span><div class="file-meta"><b title="${esc(f.path||f.relative_path||'Backed up file')}">${esc(f.path||f.relative_path||'Backed up file')}</b><small>${nice(f.size)} · safe copy on server</small></div></div>`).join('')}</div>${shown.length<files.length?`<div class="load-more-wrap"><button class="button" data-action="freeup-more">Show ${Math.min(100,files.length-shown.length)} more <span class="muted">(${(files.length-shown.length).toLocaleString()} remaining)</span></button></div>`:''}`}
   async function freeupPage(){const r=await api(`/api/cleanup/candidates?${qs({source_id:state.device})}`);const files=r.candidates||[];state.freeupCandidates=files;state.freeupLimit=80;content.innerHTML=`${heading('Free up space','See which phone files have a verified server copy.')}<div class="panel"><div class="stats"><div class="stat"><span>Verified candidates</span><b>${Number(r.count||files.length).toLocaleString()}</b></div><div class="stat"><span>Potential space</span><b>${nice(r.total_size||0)}</b></div></div><p>These files are backed up and can be reviewed in the Android app’s Free Up Space flow, which verifies the local copy before deleting it from your phone.</p><span class="badge">SERVER COPY VERIFIED</span></div>${files.length?`<div id="cleanup-candidates">${renderFreeupCandidates()}</div>`:'<div class="empty" style="margin-top:16px">No files are ready for cleanup on this device.</div>'}`}
   document.addEventListener('click',e=>{const more=e.target.closest('[data-action="freeup-more"]');if(!more)return;state.freeupLimit=Math.min(state.freeupCandidates.length,state.freeupLimit+100);const host=$('#cleanup-candidates');if(host)host.innerHTML=renderFreeupCandidates()});
@@ -846,10 +980,119 @@
     const years=Number(item.years_ago||0),date=when(item.capture_time);
     return `<article class="panel flashback-card"><div class="memory-feature-photo flashback-photo">${memoryFeatureMedia(item)}</div><div class="memory-feature-copy flashback-copy"><span class="badge">${years} ${years===1?'YEAR':'YEARS'} AGO</span><h2>A moment from ${item.year?esc(item.year):'your past'}</h2>${date?`<p class="flashback-date">${esc(date)}</p>`:''}<p class="muted">From ${esc(item.source_label||'Your backup')}</p><div class="flashback-navigation" aria-label="Flashback navigation"><button class="button subtle" type="button" data-flashback-nav="previous" aria-label="Previous flashback" ${index===0||state.flashbackLoading?'disabled':''}>← Previous</button><button class="button primary" type="button" data-flashback-nav="next" aria-label="Next flashback" ${state.flashbackLoading?'disabled':''}>${state.flashbackLoading?'Finding…':'Next flashback →'}</button></div><div class="flashback-progress" aria-live="polite">${index+1} ${index===0?'flashback':'flashbacks'} viewed</div><p class="flashback-status" role="status">${esc(state.flashbackError||(state.flashbackLoading?'Finding another moment…':''))}</p></div></article>`;
   }
+  function renderWrappedMode(data){
+    const currentYear=new Date().getFullYear(), selectedYear=Number(state.wrappedYear||currentYear);
+    const years=Array.from({length:6},(_,i)=>currentYear-i);
+    const months=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+    const fullMonths=['January','February','March','April','May','June','July','August','September','October','November','December'];
+    const counts=data.month_counts||{};
+    const values=months.map((_,i)=>Number(counts[String(i+1)]||0));
+    const maxVal=Math.max(1,...values);
+    const peakMonth=data.busiest_month?fullMonths[Number(data.busiest_month)-1]:'';
+    return `<div class="panel">
+      <div class="wrapped-header-bar">
+        <div>
+          <p class="eyebrow">${selectedYear} IN PHOTOS</p>
+          <h3>Your Year in Review</h3>
+        </div>
+        <div class="toolbar" style="margin:0">
+          <select id="wrapped-year-select" aria-label="Select year">${years.map(y=>`<option value="${y}" ${y===selectedYear?'selected':''}>${y}</option>`).join('')}</select>
+          <button class="button primary" type="button" data-action="open-rewind-for-year" data-year="${selectedYear}">▶ Build ${selectedYear} Rewind</button>
+        </div>
+      </div>
+      <div class="stats">
+        <div class="stat"><span>Photos</span><b>${Number(data.photos||0).toLocaleString()}</b></div>
+        <div class="stat"><span>Videos</span><b>${Number(data.videos||0).toLocaleString()}</b></div>
+        <div class="stat"><span>Total items</span><b>${Number(data.total||0).toLocaleString()}</b></div>
+        <div class="stat"><span>Library size</span><b>${nice(data.total_size||0)}</b></div>
+      </div>
+      ${peakMonth?`<p style="margin-top:8px">Busiest month: <b>${esc(peakMonth)}</b> with <b>${Number(data.busiest_month_count||0).toLocaleString()}</b> captured memories.</p>`:'<p class="muted">Your monthly breakdown will grow as your phone backup is indexed.</p>'}
+      <div class="wrapped-chart" role="img" aria-label="Monthly media count chart for ${selectedYear}">
+        ${months.map((lbl,idx)=>{
+          const val=values[idx], pct=Math.round((val/maxVal)*100), isPeak=data.busiest_month&&(idx+1)===Number(data.busiest_month);
+          return `<div class="wrapped-bar-col ${isPeak?'is-peak':''}" title="${fullMonths[idx]}: ${val} items"><span class="wrapped-bar-count">${val||''}</span><div class="wrapped-bar-track"><div class="wrapped-bar-fill" style="height:${val?Math.max(6,pct):2}%"></div></div><span class="wrapped-bar-label">${lbl}</span></div>`;
+        }).join('')}
+      </div>
+    </div>`;
+  }
+
+  function renderRewindStudio(){
+    const currentYear=new Date().getFullYear(), selectedYear=Number(state.rewindYear||currentYear);
+    const years=Array.from({length:6},(_,i)=>currentYear-i);
+    const months=[['','Entire year'],['1','January'],['2','February'],['3','March'],['4','April'],['5','May'],['6','June'],['7','July'],['8','August'],['9','September'],['10','October'],['11','November'],['12','December']];
+    const st=state.rewindStatus||{};
+    const statusText=String(st.status||'not_generated').toLowerCase();
+    const isBuilding=statusText==='generating'||statusText==='building'||statusText==='queued'||statusText==='rendering'||statusText==='pending';
+    const isReady=statusText==='ready'||!!st.ready||!!st.exists;
+    const isNone=statusText==='none';
+    const isFailed=statusText==='failed';
+    const mParam=state.rewindMonth?{month:Number(state.rewindMonth)}:{};
+    const streamUrl=`/api/memories/rewind/stream?${dqs({year:selectedYear,...mParam})}`;
+    const downloadUrl=`/api/memories/rewind/download?${dqs({year:selectedYear,...mParam})}`;
+    const statusMsg=isReady
+      ?'Rewind montage is ready to watch and download.'
+      :isBuilding
+        ?'Rendering video segments on server… (you can keep browsing)'
+        :isNone
+          ?'No indexed photos or videos found for this timeframe.'
+          :isFailed
+            ?'Last render attempt failed. Try re-indexing or another timeframe.'
+            :'Choose a year and click Generate Rewind.';
+    return `<div class="rewind-studio">
+      <div class="rewind-controls-card">
+        <div>
+          <p class="eyebrow">SERVER VIDEO RENDERER</p>
+          <h3>Rewind Montage Studio</h3>
+          <p class="muted" style="margin-top:6px">Generate a vertical 1080×1920 highlight reel with Ken Burns transitions and music directly on your server.</p>
+        </div>
+        <div class="rewind-form-grid">
+          <div class="rewind-form-field">
+            <label for="rewind-year">Year</label>
+            <select id="rewind-year">${years.map(y=>`<option value="${y}" ${y===selectedYear?'selected':''}>${y}</option>`).join('')}</select>
+          </div>
+          <div class="rewind-form-field">
+            <label for="rewind-month">Month (optional)</label>
+            <select id="rewind-month">${months.map(([val,lbl])=>`<option value="${val}" ${String(state.rewindMonth||'')===val?'selected':''}>${lbl}</option>`).join('')}</select>
+          </div>
+        </div>
+        <div class="toolbar" style="margin:0;flex-wrap:wrap">
+          <button class="button primary" type="button" data-action="generate-rewind" ${isBuilding||isNone?'disabled':''}>${isBuilding?'Rendering Rewind…':isReady?'↻ Re-generate Rewind':'✦ Generate Rewind'}</button>
+          ${isReady?`<a class="button" href="${esc(downloadUrl)}" download>⬇ Download MP4</a>`:''}
+        </div>
+        <div class="rewind-status-box">
+          <div class="toolbar" style="justify-content:space-between;margin:0 0 6px"><span class="muted" style="font-size:12px">${esc(st.message||statusMsg)}</span></div>
+          ${isBuilding?`<div class="rewind-progress-track"><div class="rewind-progress-fill" style="width:65%"></div></div>`:''}
+        </div>
+      </div>
+      <div class="rewind-stage-card">
+        <div class="rewind-player-frame">
+          ${isReady?`<video controls playsinline preload="metadata" src="${esc(streamUrl)}"></video>`:`<div class="empty" style="padding:24px;border:0;background:transparent">${isBuilding?'Rendering your Rewind montage…':isNone?'No media available for this period.':'Your rendered Rewind video will play here.'}</div>`}
+        </div>
+      </div>
+    </div>`;
+  }
+
+  async function loadRewindStatus(){
+    if(state.rewindPollTimer){clearTimeout(state.rewindPollTimer);state.rewindPollTimer=null}
+    const year=Number(state.rewindYear||new Date().getFullYear());
+    const params={year,...(state.rewindMonth?{month:Number(state.rewindMonth)}:{})};
+    try{
+      state.rewindStatus=await api(`/api/memories/rewind/status?${dqs(params)}`);
+    }catch{state.rewindStatus={status:'not_generated'}}
+    const host=$('.memories-body');
+    if(host&&state.page==='memories'&&state.memoryMode==='rewind'){
+      host.innerHTML=renderRewindStudio();
+      const s=String(state.rewindStatus?.status||'').toLowerCase();
+      if(s==='generating'||s==='building'||s==='queued'||s==='rendering'||s==='pending'){
+        state.rewindPollTimer=setTimeout(()=>void loadRewindStatus(),2500);
+      }
+    }
+  }
+
   async function memoriesPage(){
     const mode=state.memoryMode||'today';if(mode==='places'){await placesMemoryPage();return}let data={};const params={local_date:new Date().toLocaleDateString('en-CA'),tz_offset_minutes:new Date().getTimezoneOffset()};
-    if(mode==='today')data=await api(`/api/memories/today?${dqs(params)}`);else if(mode==='recent')data=await api(`/api/memories/recent?${dqs({days:30,...params})}`);else if(mode==='flashback')data=await api(`/api/memories/flashback?${dqs(params)}`);else if(mode==='places')data=await api(`/api/memories/places?${dqs({refresh:0})}`);else if(mode==='quiz')data=await api(`/api/memories/quiz?${dqs({count:10})}`);else if(mode==='roulette')data=await api(`/api/memories/roulette?${dqs({})}`);else if(mode==='wrapped')data=await api(`/api/memories/wrapped?${dqs({year:new Date().getFullYear()})}`);
-    const tabs=[['today','On this day'],['recent','Recent'],['flashback','Flashback'],['places','Places'],['quiz','Quiz'],['roulette','Surprise me'],['wrapped','Year in review']];let body='';
+    if(mode==='today')data=await api(`/api/memories/today?${dqs(params)}`);else if(mode==='recent')data=await api(`/api/memories/recent?${dqs({days:30,...params})}`);else if(mode==='flashback')data=await api(`/api/memories/flashback?${dqs(params)}`);else if(mode==='places')data=await api(`/api/memories/places?${dqs({refresh:0})}`);else if(mode==='quiz')data=await api(`/api/memories/quiz?${dqs({count:10})}`);else if(mode==='roulette')data=await api(`/api/memories/roulette?${dqs({})}`);else if(mode==='wrapped')data=await api(`/api/memories/wrapped?${dqs({year:state.wrappedYear||new Date().getFullYear()})}`);
+    const tabs=[['today','On this day'],['recent','Recent'],['flashback','Flashback'],['places','Places'],['quiz','Quiz'],['roulette','Surprise me'],['wrapped','Year in review'],['rewind','Rewind Studio']];let body='';
     const photoGrid=xs=>xs?.length?galleryCards(xs,{gridClass:'memory-grid'}):'<p class="muted">No photos found in this memory.</p>';
     if(mode==='today'){
       const groups=data.groups||[];
@@ -863,12 +1106,14 @@
     else if(mode==='quiz'){state.quizItems=data.items||[];state.quizIndex=0;state.quizScore=0;state.quizAnswered=false;body=renderMemoryQuiz()}
     else if(mode==='roulette'){body=data?.relative_path?`<div class="roulette-memory"><div class="memory-feature-photo">${memoryFeatureMedia(data)}</div><div class="memory-feature-copy"><p class="eyebrow">A RANDOM MEMORY</p><h2>${esc(data.title||data.message||'A moment from your backup')}</h2><p class="muted">${esc(data.source_label||'Your backup')} ${data.year?`· ${esc(data.year)}`:''}</p><button class="button primary" data-action="roulette">Surprise me again</button></div></div>`:'<div class="empty">No memories available to spin through yet.</div>'}
     else if(mode==='places'){const places=data.places||[];body=places.length?`<div class="grid place-grid">${places.map(p=>`<button class="trip-card place-card" data-place="${esc(p.cluster_key||p.id||'')}">${p.cover?`<img loading="lazy" src="${esc(thumbPath(p.cover))}" alt="${esc(placeLabel(p))}" onerror="this.style.display='none'">`:''}<div class="place-copy"><span class="folder-icon">⌖</span><h3>${esc(placeLabel(p))}</h3><small class="muted">${esc(p.count||p.media_count||'')} memories</small></div></button>`).join('')}</div>`:'<div class="empty">Places will appear as your backed up photos are indexed.</div>'}
-    else if(mode==='wrapped'){body=`<div class="panel"><p class="eyebrow">${new Date().getFullYear()} IN PHOTOS</p><div class="stats"><div class="stat"><span>Photos</span><b>${Number(data.photos||0).toLocaleString()}</b></div><div class="stat"><span>Videos</span><b>${Number(data.videos||0).toLocaleString()}</b></div><div class="stat"><span>Total items</span><b>${Number(data.total||0).toLocaleString()}</b></div><div class="stat"><span>Library size</span><b>${nice(data.total_size||0)}</b></div></div><p>Your year in review will grow as your phone backup is indexed.</p></div>`}
-    content.innerHTML=`<div class="memories-page">${heading('Memories','Rediscover photos, places and moments from your phone backup.','<button class="button subtle" data-action="reindex">↻ Re-index</button>')}<div class="pills">${tabs.map(([id,label])=>`<button class="pill ${mode===id?'active':''}" data-memory="${id}">${label}</button>`).join('')}</div><div class="memories-body">${body}</div></div>`
+    else if(mode==='wrapped'){body=renderWrappedMode(data)}
+    else if(mode==='rewind'){body='<div class="loading">Loading Rewind Studio…</div>'}
+    content.innerHTML=`<div class="memories-page">${heading('Memories','Rediscover photos, places and moments from your phone backup.','<button class="button subtle" data-action="reindex">↻ Re-index</button>')}<div class="pills">${tabs.map(([id,label])=>`<button class="pill ${mode===id?'active':''}" data-memory="${id}">${label}</button>`).join('')}</div><div class="memories-body">${body}</div></div>`;
+    if(mode==='rewind')await loadRewindStatus();
   }
 
   async function placesMemoryPage(){
-    const tabs=[['today','On this day'],['recent','Recent'],['flashback','Flashback'],['places','Places'],['quiz','Quiz'],['roulette','Surprise me'],['wrapped','Year in review']];
+    const tabs=[['today','On this day'],['recent','Recent'],['flashback','Flashback'],['places','Places'],['quiz','Quiz'],['roulette','Surprise me'],['wrapped','Year in review'],['rewind','Rewind Studio']];
     const run=++state.placeNameRun,isCurrent=()=>state.page==='memories'&&state.memoryMode==='places';
     content.innerHTML=`<div class="memories-page">${heading('Memories','Rediscover photos, places and moments from your phone backup.','<button class="button subtle" data-action="reindex">↻ Re-index</button>')}<div class="pills">${tabs.map(([id,label])=>`<button class="pill ${id==='places'?'active':''}" data-memory="${id}">${label}</button>`).join('')}</div><div class="memories-body"><div id="memory-places-grid" class="grid place-grid"><div class="loading">Loading places…</div></div></div></div>`;
     const grid=$('#memory-places-grid');
@@ -911,9 +1156,20 @@
 
   async function activityPage(){const hist=await api(`/api/sync/history?${dqs({offset:0,limit:50})}`),dev={devices:state.devices};const rows=hist.sessions||hist.history||hist.items||[];content.innerHTML=`${heading('Backup activity','Your recent sync sessions and backup status.','<button class="button subtle" data-action="reload">↻ Refresh</button>')}<div class="stats"><div class="stat"><span>Backed up items</span><b>${Number(device().total_files||device().files_backed_up||0).toLocaleString()}</b></div><div class="stat"><span>Device</span><b style="font-size:14px">${esc(device().display_name||device().device_name||'')}</b></div><div class="stat"><span>Paired devices</span><b>${(dev.devices||[]).length}</b></div><div class="stat"><span>Connection</span><b style="font-size:15px;color:var(--lime)">Online</b></div></div>${rows.length?`<div class="row-list">${rows.map(x=>`<div class="file-row"><span class="folder-icon">${String(x.status||'').toLowerCase().includes('error')?'!':'✓'}</span><div class="file-meta"><b>${esc(x.device_name||'Backup session')} · ${esc(x.status||x.outcome||'complete')}</b><small>${esc(when(x.started_at||x.created_at))} · ${Number(x.uploaded||x.files_uploaded||0)} uploaded · ${Number(x.skipped||x.files_skipped||0)} skipped · ${Number(x.errors||x.files_failed||0)} errors</small></div></div>`).join('')}</div>`:'<div class="empty">No backup sessions recorded for this device yet.</div>'}`}
   async function settingsPage(){const d=device(),accountUser=!!state.webAccountDevice;content.innerHTML=`${heading('Settings',accountUser?'Manage your linked browser session and device profile.':'Manage your web connection and device preferences.')}<div class="settings-page-layout"><div class="settings-card panel"><div class="settings-card-header"><div class="settings-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2" width="12" height="20" rx="3"/><circle cx="12" cy="18" r="1"/></svg></div><div><h3>Connected device</h3><p class="muted">${accountUser?'This browser is linked to your Android account.':'Choose which device’s library and activity to browse.'}</p></div></div><div class="settings-form-row">${accountUser?`<span class="badge">${esc(d.display_name||d.device_name||'Your device')}</span>`:`<div class="settings-field"><label for="settings-device">Active device</label><select id="settings-device" class="settings-device-select">${state.devices.map(x=>`<option value="${esc(x.device_id)}" ${x.device_id===state.device?'selected':''}>${esc(x.display_name||x.device_name||x.device_id)}</option>`).join('')}</select></div>`}</div><div class="settings-form-row"><div class="settings-field"><label for="username">Display name</label><div class="toolbar settings-name-toolbar"><input id="username" placeholder="Display name" value="${esc(d.username||'')}"><button class="button primary" data-action="save-username">Save name</button></div></div></div></div><div class="settings-card panel"><div class="settings-card-header"><div class="settings-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="20" height="8" rx="2"/><rect x="2" y="14" width="20" height="8" rx="2"/><line x1="6" y1="6" x2="6.01" y2="6"/><line x1="6" y1="18" x2="6.01" y2="18"/></svg></div><div><h3>Server connection</h3><p class="muted">Connected to the Phone Backup server running at this address.</p></div></div><div class="settings-server-row"><div class="status-indicator-pill"><span class="device-status-dot"></span><span>Online</span></div><span class="badge server-host-badge">${esc(location.host)}</span></div>${accountUser?'':`<div class="settings-admin-link-row"><a class="button" href="/admin">Open server admin ↗</a></div>`}</div><div class="settings-card panel"><div class="settings-card-header"><div class="settings-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"/><path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"/></svg></div><div class="appearance-copy"><h3>Appearance</h3><p class="muted">Applies to this browser and the admin console.</p></div></div><div class="appearance-setting"><div class="appearance-control"><label for="settings-theme">Theme</label><select id="settings-theme" aria-label="Theme"><option value="light">Light</option><option value="dark">Dark</option></select></div></div></div></div>`;$('#settings-theme').value=document.documentElement.dataset.theme||'dark'}
+  function applyViewerZoom(z=1){
+    state.viewerZoom=Math.max(1,Math.min(4,Number(z)||1));
+    const img=$('#viewer-body img');
+    if(img){
+      img.style.transform=state.viewerZoom>1?`scale(${state.viewerZoom})`:'';
+      img.style.cursor=state.viewerZoom>1?'zoom-out':'zoom-in';
+    }
+    const resetBtn=$('[data-viewer-zoom-reset]');
+    if(resetBtn)resetBtn.textContent=`${Math.round(state.viewerZoom*100)}%`;
+  }
+
   async function openItem(it,items=[it],index=0){
     pauseAllVideos();
-    state.viewerItems=items;state.viewerIndex=index;
+    state.viewerItems=items;state.viewerIndex=index;state.viewerZoom=1;
     const item=state.viewerItems[state.viewerIndex]||it;
     const name=itemName(item);
     const isVid=!!item.video||!!item.is_video||isVideo(item);
@@ -942,8 +1198,30 @@
     preview?.addEventListener('error',()=>{
       body.innerHTML=`<div class="preview-error"><span class="preview-error-icon" aria-hidden="true">!</span><b>Preview unavailable</b><p>This file could not be opened here. You can still download the original.</p><a class="button primary" href="${esc(download)}" download>Download file</a></div>`;
     },{once:true});
+    if(!isVid&&preview){
+      preview.addEventListener('click',()=>applyViewerZoom(state.viewerZoom>1?1:2));
+    }
+    const strip=$('#viewer-filmstrip');
+    if(strip){
+      if(state.viewerItems.length>1){
+        const start=Math.max(0,index-10), end=Math.min(state.viewerItems.length,index+11);
+        strip.classList.remove('hidden');
+        strip.innerHTML=state.viewerItems.slice(start,end).map((entry,relIdx)=>{
+          const realIdx=start+relIdx;
+          const t=thumbPath(entry,!!entry.shared||(entry.source_type&&entry.source_type!=='phone'));
+          return `<button type="button" class="viewer-film-thumb ${realIdx===index?'is-active':''}" data-viewer-jump="${realIdx}" aria-label="View item ${realIdx+1}"><img loading="lazy" src="${esc(t)}" alt=""></button>`;
+        }).join('');
+        strip.querySelector('.is-active')?.scrollIntoView({inline:'center',block:'nearest'});
+      }else{
+        strip.classList.add('hidden');
+        strip.innerHTML='';
+      }
+    }
     $$('.viewer-nav').forEach(b=>b.classList.toggle('hidden',state.viewerItems.length<2));
-    $('[data-viewer-fullscreen]').classList.toggle('hidden',isVid);
+    $('[data-viewer-fullscreen]')?.classList.toggle('hidden',isVid);
+    $$('[data-viewer-zoom-in],[data-viewer-zoom-out],[data-viewer-zoom-reset]').forEach(b=>b.classList.toggle('hidden',isVid));
+    $('[data-viewer-share]')?.classList.toggle('hidden',!item.path);
+    applyViewerZoom(1);
     if(!view.open)view.showModal();
     const metaPanel=$('#viewer-metadata');
     if(metaPanel&&!metaPanel.classList.contains('hidden')){loadViewerMetadata().catch(()=>{});}
@@ -1003,6 +1281,35 @@
     if(storyPrev){advanceStory(-1);return}
     const storyNext=e.target.closest('[data-story-next]');
     if(storyNext){advanceStory(1);return}
+    const storyMute=e.target.closest('[data-story-mute]');
+    if(storyMute){
+      state.storyMuted=!state.storyMuted;
+      const vid=$('#story-media-container video');
+      if(vid)vid.muted=state.storyMuted;
+      storyMute.textContent=state.storyMuted?'🔇':'🔊';
+      return;
+    }
+    const viewerZoomIn=e.target.closest('[data-viewer-zoom-in]');
+    if(viewerZoomIn){applyViewerZoom(state.viewerZoom+0.5);return}
+    const viewerZoomOut=e.target.closest('[data-viewer-zoom-out]');
+    if(viewerZoomOut){applyViewerZoom(state.viewerZoom-0.5);return}
+    const viewerZoomReset=e.target.closest('[data-viewer-zoom-reset]');
+    if(viewerZoomReset){applyViewerZoom(1);return}
+    const viewerJump=e.target.closest('[data-viewer-jump]');
+    if(viewerJump){
+      const idx=Number(viewerJump.dataset.viewerJump);
+      if(state.viewerItems[idx])openItem(state.viewerItems[idx],state.viewerItems,idx).catch(fail);
+      return;
+    }
+    const viewerShare=e.target.closest('[data-viewer-share]');
+    if(viewerShare){
+      const current=state.viewerItems[state.viewerIndex];
+      if(!current?.path)return;
+      state.selectedFiles=[{path:current.path,source_type:current.shared?'shared':'phone',source_key:current.source_id||state.device,size:0,modified_time:0,is_video:!!current.video}];
+      $('#viewer')?.close();
+      openLibraryShareDialog().catch(fail);
+      return;
+    }
     const viewerInfo=e.target.closest('[data-viewer-info]');
     if(viewerInfo){toggleViewerMetadata().catch(fail);return}
     const closeMeta=e.target.closest('[data-close-viewer-metadata]');
@@ -1021,7 +1328,7 @@ const clear=e.target.closest('[data-action="clear-search"]');if(clear){state.lib
   document.addEventListener('submit',async e=>{const form=e.target.closest('[data-comment-form]');if(!form)return;e.preventDefault();const input=$('input[name="text"]',form),text=input.value.trim();if(!text)return;const card=form.closest('.feed-post,.reel-card');try{await api(`/api/media/${form.dataset.mediaId}/comments`,{method:'POST',body:{source_id:state.device,text,scope:form.dataset.scope||'post'}});await loadComments(form.dataset.mediaId,form.dataset.scope||'post',card,{toggle:false});const reel=state.reels.find(r=>String(r.media_id)===String(form.dataset.mediaId));if(reel)reel.comment_count=Number(reel.comment_count||0)+1;card.querySelectorAll('[data-comment]').forEach(b=>{const small=b.querySelector('small');if(small&&reel)small.textContent=`${reel.comment_count} comments`;else if(!small&&b.closest('.post-stats'))b.textContent=`${Number(b.textContent.match(/^\d+/)?.[0]||0)+1} comments`});showToast('Comment posted')}catch(err){fail(err)}});
   document.addEventListener('click',e=>{const retry=e.target.closest('[data-comment-retry]');if(!retry)return;e.preventDefault();e.stopImmediatePropagation();const card=retry.closest('.feed-post,.reel-card');void loadComments(retry.dataset.commentRetry,'post',card,{toggle:false})});
   document.addEventListener('click',async e=>{const del=e.target.closest('[data-delete-comment]');if(del){e.preventDefault();e.stopImmediatePropagation();if(!confirm('Delete this comment?'))return;try{await api(`/api/comments/${del.dataset.deleteComment}/delete`,{method:'POST',body:{source_id:state.device}});const card=del.closest('.feed-post,.reel-card');const mediaId=card?.dataset.postId||card?.dataset.mediaId;if(mediaId)await loadComments(mediaId,card.classList.contains('reel-card')?'reel':'post',card,{toggle:false})}catch(err){fail(err)}return}const play=e.target.closest('[data-play-toggle]')||(e.target.closest('video[data-video-src]')?e.target.closest('video[data-video-src]'):null);if(play){e.preventDefault();e.stopImmediatePropagation();const card=play.closest('.reel-card'),video=play.tagName==='VIDEO'?play:$('video',card);if(video.paused){card.classList.remove('user-paused');if(!video.src){video.src=video.dataset.videoSrc;video.load()}document.querySelectorAll('.reel-card video').forEach(other=>{if(other!==video){other.pause();other.closest('.reel-card')?.classList.remove('is-playing')}});state.activeVideo=video;video.muted=state.reelMuted;video.play().then(()=>card.classList.add('is-playing')).catch(()=>card.classList.add('needs-tap'))}else{card.classList.add('user-paused');video.pause()}return}const like=e.target.closest('[data-reaction]');if(like){e.preventDefault();e.stopImmediatePropagation();const mediaId=like.dataset.reaction;if(!mediaId)return;const emoji=like.dataset.emoji||'❤️';const tray=like.closest('.reaction-tray')||document.querySelector(`[data-reaction-tray="${CSS.escape(String(mediaId))}"]`);if(tray)tray.classList.add('hidden');try{const res=await api(`/api/media/${mediaId}/react`,{method:'POST',body:{source_id:state.device,emoji,scope:'post'}});const counts=res.counts||{},userRx=res.user_reactions||[],myEmoji=userRx[0]||'';const post=like.closest('.feed-post')||document.querySelector(`[data-post-id="${CSS.escape(String(mediaId))}"]`);if(post){const rxBtn=post.querySelector('[data-reaction-tray-toggle]');if(rxBtn){rxBtn.classList.toggle('active',!!myEmoji);rxBtn.innerHTML=`${myEmoji?`<span class="post-active-emoji">${myEmoji}</span>`:'<svg class="post-action-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.8 10.3c0 5.5-8.8 10.7-8.8 10.7S3.2 15.8 3.2 10.3A4.3 4.3 0 0 1 12 8a4.3 4.3 0 0 1 8.8 2.3z"/></svg>'} <span>React</span>`}const pillsWrap=post.querySelector('.post-rx-pills');if(pillsWrap){pillsWrap.innerHTML=Object.entries(counts).filter(([_,c])=>Number(c)>0).map(([em,c])=>`<span class="post-reaction-pill ${userRx.includes(em)?'active':''}" data-reaction="${esc(mediaId)}" data-emoji="${esc(em)}" title="${userRx.includes(em)?'Remove reaction':'React with '+em}">${em} ${c}</span>`).join('')}const postTray=post.querySelector('.reaction-tray');if(postTray){postTray.querySelectorAll('.reaction-tray-emoji').forEach(btn=>{btn.classList.toggle('active',userRx.includes(btn.dataset.emoji))})}}}catch(err){fail(err)}return}const comment=e.target.closest('[data-comment]');if(comment){e.preventDefault();e.stopImmediatePropagation();const card=comment.closest('.feed-post,.reel-card');const mediaId=comment.dataset.comment||card?.dataset.mediaId;if(mediaId)await loadComments(mediaId,card?.classList.contains('reel-card')?'reel':'post',card);return}const action=e.target.closest('[data-reel-action]');if(action){e.preventDefault();e.stopImmediatePropagation();const unit=action.closest('.reel-unit'),card=unit?.querySelector('.reel-card'),idx=Number(card?.dataset.reelCard),r=state.reels[idx];if(!r)return;try{if(action.dataset.reelAction==='history-remove'){await api(`/api/reels/history/${encodeURIComponent(r.reel_id||r.share_id)}?${dqs({share_id:r.share_id})}`,{method:'DELETE'});removeReelFromCurrentShelf(r,card);showToast('Removed from watch history');return}if(action.dataset.reelAction==='comments'){if(r.media_id)await openReelComments(r,card);else showToast('Comments are unavailable for this reel');return}if(action.dataset.reelAction==='like'){if(!r.media_id)return;const res=await api(`/api/media/${r.media_id}/react`,{method:'POST',body:{source_id:state.device,emoji:'❤️',scope:'reel'}});r.user_reactions=res.user_reactions||[];r.reaction_counts=res.counts||{};const active=r.user_reactions.includes('❤️'),count=Object.values(r.reaction_counts).reduce((n,x)=>n+Number(x||0),0);action.classList.toggle('active',active);action.querySelector('.reel-icon').innerHTML=reelActionIcon('like',active);action.querySelector('[data-reel-like-count]').textContent=count||'';if(state.reelShelf==='liked'&&!active)removeReelFromCurrentShelf(r,card);return}if(action.dataset.reelAction==='save'){const res=await api('/api/reels/save',{method:'POST',body:{device_id:state.device,reel_id:String(r.reel_id||r.share_id),share_id:Number(r.share_id),media_id:r.media_id??null}});r.is_saved=!!res.saved;action.classList.toggle('active',r.is_saved);action.querySelector('.reel-icon').innerHTML=reelActionIcon('save',r.is_saved);action.title=r.is_saved?'Remove from saved reels':'Save reel';action.setAttribute('aria-label',action.title);action.setAttribute('aria-pressed',String(r.is_saved));showToast(r.is_saved?'Saved to your reels':'Removed from saved reels');if(state.reelShelf==='saved'&&!r.is_saved)removeReelFromCurrentShelf(r,card);return}if(action.dataset.reelAction==='repost'){if(!reelIsReposted(r)&&(r.original_shared_by_device_id===state.device||r.original_author?.device_id===state.device||r.shared_by_device_id===state.device)){showToast('You cannot repost your own reel');return}if(reelIsReposted(r)){const res=await api('/api/reels/repost/cancel',{method:'POST',body:{device_id:state.device,share_id:Number(r.share_id)}});if(res.ok){r.user_has_reposted=false;setLocalRepostState(r,false);r.repost_count=Math.max(0,Number(r.repost_count||0)-1);action.classList.remove('active');action.querySelector('small').textContent=r.repost_count||'';showToast('Repost removed');if(state.reelShelf==='reposts')removeReelFromCurrentShelf(r,card)}return}await openRepostDialog(r,card)}}catch(err){fail(err)}return}},true);
-  document.addEventListener('click',async e=>{const a=e.target.closest('[data-page]');if(a){e.preventDefault();setPage(a.dataset.page);return}const go=e.target.closest('[data-go]');if(go){setPage(go.dataset.go);return}const mem=e.target.closest('[data-memory]');if(mem){state.memoryMode=mem.dataset.memory;await renderPage();return}const src=e.target.closest('.source-tabs [data-source]');if(src){state.librarySearchQuery='';state.selectedFiles=[];state.selecting=false;await showShared(src.dataset.source).catch(fail);return}const folder=e.target.closest('[data-folder]');if(folder){const name=folder.dataset.folder.replace(/\\/g,'/');state.prefix=[state.prefix,name].filter(Boolean).join('/');await libraryPage().catch(fail);return}const pref=e.target.closest('[data-prefix]');if(pref){state.prefix=pref.dataset.prefix;state.librarySearchQuery='';await libraryPage().catch(fail);return}if(e.target.closest('[data-libtab]')){state.source='';state.prefix='';state.librarySearchQuery='';state.selectedFiles=[];state.selecting=false;await libraryPage().catch(fail);return}if(e.target.closest('[data-select-path]'))return;const card=e.target.closest('[data-open-item]');if(card){if(state.selecting)return;try{const item=JSON.parse(card.dataset.openItem);let gallery=state.galleries.get(card.dataset.galleryId);if(!gallery){const group=card.closest('.grid');gallery=group?[...group.querySelectorAll('[data-open-item]')].map(x=>{try{return JSON.parse(x.dataset.openItem)}catch{return null}}).filter(Boolean):[item]}const index=card.dataset.galleryIndex!==undefined?Number(card.dataset.galleryIndex):Math.max(0,[...gallery].findIndex(x=>x.path===item.path&&x.source_id===item.source_id));await openItem(item,gallery.length?gallery:[item],index)}catch(err){fail(err)}return}const first=e.target.closest('[data-open-first]');if(first){try{await openItem(JSON.parse(first.dataset.openFirst))}catch(err){fail(err)}return}const ract=e.target.closest('[data-reel-action]');if(ract){const r=state.reels[state.reelIndex];try{if(ract.dataset.reelAction==='save'){await api('/api/reels/save',{method:'POST',body:{device_id:state.device,reel_id:String(r.reel_id||r.share_id),share_id:Number(r.share_id),media_id:r.media_id??null}});showToast('Reel saved')}else if(ract.dataset.reelAction==='like'){if(r.media_id)await api(`/api/media/${r.media_id}/react`,{method:'POST',body:{source_id:state.device,emoji:'❤️',scope:'reel'}});showToast('Liked')}else{const ds=await api(`/api/share/devices?${dqs({})}`);const targets=(ds.devices||[]).filter(x=>x.device_id!==state.device);const ids=targets.map(x=>x.device_id);if(ids.length)await api('/api/reels/repost',{method:'POST',body:{device_id:state.device,shared_by_device_id:state.device,share_id:Number(r.share_id),target_device_ids:ids,caption:r.caption||null}});else showToast('Pair another device to repost')}}catch(err){fail(err)}return}const action=e.target.closest('[data-action]')?.dataset.action;if(action==='reload'){await refresh().catch(fail)}else if(action==='next-reel'){state.reelIndex=(state.reelIndex+1)%state.reels.length;renderReel()}else if(action==='prev-reel'){state.reelIndex=(state.reelIndex-1+state.reels.length)%state.reels.length;renderReel()}else if(action==='reindex'){await api(`/api/memories/reindex?${dqs({})}`,{method:'POST'}).then(()=>showToast('Memory index refreshed')).catch(fail)}else if(action==='roulette'){state.memoryMode='roulette';await renderPage().catch(fail)}else if(action==='recluster'){await api(`/api/trips/recluster?${dqs({})}`,{method:'POST'}).then(()=>showToast('Trip clustering started')).catch(fail)}else if(action==='search-files'){const q=$('#file-search')?.value||'';const r=await api(`/api/files/search?${dqs({q,limit:100})}`).catch(fail);if(r)$('#library-list').innerHTML=galleryCards(r.files||[],{select:state.selecting})}else if(action==='toggle-select'){state.selecting=!state.selecting;if(!state.selecting)state.selectedFiles=[];const source=state.source,prefix=state.prefix;if(source)await showShared(source,prefix).catch(fail);else await libraryPage().catch(fail)}else if(action==='reindex'){await api(`/api/memories/reindex?${dqs({})}`,{method:'POST'}).then(()=>showToast('Memory index refreshed')).catch(fail)}else if(action==='roulette'){state.memoryMode='roulette';await renderPage().catch(fail)}else if(action==='recluster'){await api(`/api/trips/recluster?${dqs({})}`,{method:'POST'}).then(()=>showToast('Trip clustering started')).catch(fail)}else if(action==='save-username'){const username=$('#username').value.trim();await api(`/api/devices/${encodeURIComponent(state.device)}/username`,{method:'POST',body:{username}}).then(()=>showToast('Device name updated')).catch(fail)}else if(action==='share-from-library'){setPage('library')}});
+  document.addEventListener('click',async e=>{const a=e.target.closest('[data-page]');if(a){e.preventDefault();setPage(a.dataset.page);return}const go=e.target.closest('[data-go]');if(go){setPage(go.dataset.go);return}const mem=e.target.closest('[data-memory]');if(mem){state.memoryMode=mem.dataset.memory;await renderPage();return}const src=e.target.closest('.source-tabs [data-source]');if(src){state.librarySearchQuery='';state.selectedFiles=[];state.selecting=false;await showShared(src.dataset.source).catch(fail);return}const folder=e.target.closest('[data-folder]');if(folder){const name=folder.dataset.folder.replace(/\\/g,'/');state.prefix=[state.prefix,name].filter(Boolean).join('/');await libraryPage().catch(fail);return}const pref=e.target.closest('[data-prefix]');if(pref){state.prefix=pref.dataset.prefix;state.librarySearchQuery='';await libraryPage().catch(fail);return}if(e.target.closest('[data-libtab]')){state.source='';state.prefix='';state.librarySearchQuery='';state.selectedFiles=[];state.selecting=false;await libraryPage().catch(fail);return}if(e.target.closest('[data-select-path]'))return;const card=e.target.closest('[data-open-item]');if(card){if(state.selecting)return;try{const item=JSON.parse(card.dataset.openItem);let gallery=state.galleries.get(card.dataset.galleryId);if(!gallery){const group=card.closest('.grid');gallery=group?[...group.querySelectorAll('[data-open-item]')].map(x=>{try{return JSON.parse(x.dataset.openItem)}catch{return null}}).filter(Boolean):[item]}const index=card.dataset.galleryIndex!==undefined?Number(card.dataset.galleryIndex):Math.max(0,[...gallery].findIndex(x=>x.path===item.path&&x.source_id===item.source_id));await openItem(item,gallery.length?gallery:[item],index)}catch(err){fail(err)}return}const first=e.target.closest('[data-open-first]');if(first){try{await openItem(JSON.parse(first.dataset.openFirst))}catch(err){fail(err)}return}const action=e.target.closest('[data-action]')?.dataset.action;if(action==='reload'){await refresh().catch(fail)}else if(action==='reindex'){await api(`/api/memories/reindex?${dqs({})}`,{method:'POST'}).then(()=>showToast('Memory index refreshed')).catch(fail)}else if(action==='roulette'){state.memoryMode='roulette';await renderPage().catch(fail)}else if(action==='recluster'){await api(`/api/trips/recluster?${dqs({})}`,{method:'POST'}).then(()=>showToast('Trip clustering started')).catch(fail)}else if(action==='search-files'){const q=$('#file-search')?.value||'';const r=await api(`/api/files/search?${dqs({q,limit:100})}`).catch(fail);if(r)$('#library-list').innerHTML=galleryCards(r.files||[],{select:state.selecting})}else if(action==='toggle-select'){state.selecting=!state.selecting;state.lastSelectedIndex=-1;if(!state.selecting)state.selectedFiles=[];const source=state.source,prefix=state.prefix;if(source)await showShared(source,prefix).catch(fail);else await libraryPage().catch(fail)}else if(action==='select-all-visible'){const boxes=$$('[data-select-path]');const allChecked=boxes.length>0&&boxes.every(b=>b.checked);boxes.forEach(box=>{box.checked=!allChecked;box.dispatchEvent(new Event('change',{bubbles:true}))})}else if(action==='open-rewind-for-year'){const yr=Number(e.target.closest('[data-action]')?.dataset.year||new Date().getFullYear());state.rewindYear=yr;state.rewindMonth='';state.memoryMode='rewind';await memoriesPage().catch(fail)}else if(action==='save-username'){const username=$('#username').value.trim();await api(`/api/devices/${encodeURIComponent(state.device)}/username`,{method:'POST',body:{username}}).then(()=>showToast('Device name updated')).catch(fail)}else if(action==='share-from-library'){setPage('library')}});
   document.addEventListener('click',e=>{const fs=e.target.closest('[data-viewer-fullscreen]');if(fs){const viewer=$('#viewer'),active=document.fullscreenElement===viewer||viewer.classList.contains('photo-fullscreen');if(active){if(document.fullscreenElement===viewer)document.exitFullscreen?.();viewer.classList.remove('photo-fullscreen')}else{const fallback=()=>{viewer.classList.add('photo-fullscreen');fs.textContent='⤢';fs.setAttribute('aria-label','Exit photo fullscreen');fs.title='Exit fullscreen'};if(viewer.requestFullscreen)viewer.requestFullscreen().catch(fallback);else fallback()}return}const close=e.target.closest('[data-close]');if(close)$('#viewer').close();const option=e.target.closest('[data-quiz-option]');if(option){if(state.quizAnswered)return;const quiz=option.closest('.quiz-memory');if(!quiz)return;const correct=option.textContent.trim()===quiz.dataset.answer;state.quizAnswered=true;if(correct)state.quizScore++;quiz.querySelectorAll('[data-quiz-option]').forEach(button=>{button.disabled=true;if(button.textContent.trim()===quiz.dataset.answer)button.classList.add('correct')});if(!correct)option.classList.add('wrong');const feedback=$('.quiz-feedback',quiz);if(feedback){feedback.textContent=correct?'That’s right!':`Not quite — the correct year is ${quiz.dataset.answer}.`;feedback.classList.toggle('is-correct',correct);feedback.classList.toggle('is-wrong',!correct)}$('[data-quiz-next]',quiz)?.classList.remove('hidden');return}if(e.target.closest('[data-quiz-next]')){state.quizIndex++;state.quizAnswered=false;const host=$('.memories-body');if(host)host.innerHTML=renderMemoryQuiz();return}});
   document.addEventListener('click',e=>{const control=e.target.closest('[data-memory-load]');if(!control)return;if(control.dataset.memoryLoad==='days'){state.recentDaysLimit=Math.min((state.recentMemoryDays||[]).length,state.recentDaysLimit+3)}else if(control.dataset.memoryLoad==='items'){state.recentExpandedDays.add(Number(control.dataset.memoryDay))}const host=$('.memories-body');if(host)host.innerHTML=renderRecentMemoryDays()});
   document.addEventListener('click',async e=>{
@@ -1063,12 +1370,41 @@ const clear=e.target.closest('[data-action="clear-search"]');if(clear){state.lib
   $('#key-visibility-toggle')?.addEventListener('click',()=>{const input=$('#key'),button=$('#key-visibility-toggle');if(!input||!button)return;const visible=input.type==='password';input.type=visible?'text':'password';const label=visible?'Hide API key':'Show API key';button.setAttribute('aria-label',label);button.setAttribute('aria-pressed',String(visible));button.title=label;const eye=$('.password-eye-icon',button);if(eye)eye.innerHTML=visible?'<path d="m3 3 18 18M10.6 6.2A10.5 10.5 0 0 1 12 6c6.1 0 9.5 6 9.5 6a16 16 0 0 1-3.1 3.7M6.2 6.3C3.8 7.9 2.5 12 2.5 12s3.4 6 9.5 6a10.5 10.5 0 0 0 3.3-.5"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/>':'<path d="M2.5 12s3.4-6 9.5-6 9.5 6 9.5 6-3.4 6-9.5 6-9.5-6-9.5-6Z"/><circle cx="12" cy="12" r="2.7"/>';input.focus({preventScroll:true});const cursor=input.value.length;input.setSelectionRange(cursor,cursor)});
   $('#login-form').addEventListener('submit',async e=>{e.preventDefault();state.webAccountDevice='';localStorage.removeItem('pb_web_session_device_id');state.key=$('#key').value.trim();try{await api('/api/devices');localStorage.setItem('pb_api_key',state.key);localStorage.removeItem('pb_web_session_token');localStorage.removeItem('pb_web_signed_out');$('#login-error').textContent='';await init()}catch(err){$('#login-error').textContent=err.message}});
   $('#device-select').addEventListener('change',async e=>{state.device=e.target.value;localStorage.setItem('pb_selected_device',state.device);state.prefix='';syncDeviceTitle();if($('#avatar'))$('#avatar').textContent=(device().username||device().device_name||'Y').slice(0,1).toUpperCase();await renderPage().catch(fail)});
-  document.addEventListener('change',e=>{if(e.target.id==='settings-device'){state.device=e.target.value;localStorage.setItem('pb_selected_device',state.device);$('#device-select').value=state.device;syncDeviceTitle();renderPage().catch(fail)}else if(e.target.id==='settings-theme'){const theme=e.target.value==='light'?'light':'dark';localStorage.setItem('pb_theme',theme);applyTheme(theme)}});
+  document.addEventListener('change',e=>{
+    if(e.target.id==='settings-device'){state.device=e.target.value;localStorage.setItem('pb_selected_device',state.device);$('#device-select').value=state.device;syncDeviceTitle();renderPage().catch(fail)}
+    else if(e.target.id==='settings-theme'){const theme=e.target.value==='light'?'light':'dark';localStorage.setItem('pb_theme',theme);applyTheme(theme)}
+    else if(e.target.id==='library-view'){state.libraryView=e.target.value;localStorage.setItem('pb_lib_view',state.libraryView);const list=$('#library-list');if(list)list.innerHTML=renderLibraryFiles(!!state.source)}
+    else if(e.target.id==='library-sort'){state.librarySort=e.target.value;localStorage.setItem('pb_lib_sort',state.librarySort);const list=$('#library-list');if(list)list.innerHTML=renderLibraryFiles(!!state.source)}
+    else if(e.target.id==='wrapped-year-select'){state.wrappedYear=Number(e.target.value)||new Date().getFullYear();memoriesPage().catch(fail)}
+    else if(e.target.id==='rewind-year'){state.rewindYear=Number(e.target.value)||new Date().getFullYear();loadRewindStatus().catch(fail)}
+    else if(e.target.id==='rewind-month'){state.rewindMonth=e.target.value;loadRewindStatus().catch(fail)}
+  });
   document.addEventListener('click',e=>{if((e.target.closest('[data-action="toggle-select"]')&&state.selecting)||e.target.closest('.source-tabs [data-source]')||e.target.closest('.source-tabs [data-libtab]'))state.selectedFolders.clear()},true);
-  document.addEventListener('click',e=>{if(!state.selecting)return;const card=e.target.closest('.media-card[data-open-item]');if(!card||e.target.closest('[data-select-path]'))return;const box=card.querySelector('[data-select-path]');if(!box)return;e.preventDefault();e.stopImmediatePropagation();box.checked=!box.checked;box.dispatchEvent(new Event('change',{bubbles:true}))});
+  document.addEventListener('click',e=>{
+    if(!state.selecting)return;
+    const card=e.target.closest('.media-card[data-open-item]');
+    if(!card||e.target.closest('[data-select-path]'))return;
+    const box=card.querySelector('[data-select-path]');
+    if(!box)return;
+    e.preventDefault();e.stopImmediatePropagation();
+    const allBoxes=$$('[data-select-path]');
+    const idx=allBoxes.indexOf(box);
+    if(e.shiftKey&&state.lastSelectedIndex>=0&&idx>=0){
+      const [lo,hi]=idx>=state.lastSelectedIndex?[state.lastSelectedIndex,idx]:[idx,state.lastSelectedIndex];
+      const targetChecked=!box.checked;
+      for(let i=lo;i<=hi;i++){
+        allBoxes[i].checked=targetChecked;
+        allBoxes[i].dispatchEvent(new Event('change',{bubbles:true}));
+      }
+    }else{
+      box.checked=!box.checked;
+      box.dispatchEvent(new Event('change',{bubbles:true}));
+    }
+    state.lastSelectedIndex=idx;
+  });
   document.addEventListener('click',e=>{const open=e.target.closest('[data-action="open-selected-reels"]');if(!open)return;const selectedVideos=state.selectedFiles.filter(file=>isVideo(file)||file.is_video);if(!selectedVideos.length){showToast('Select at least one video to open Reels');return}state.reelAutoScroll=true;state.customReels=selectedVideos.map((file,index)=>({custom_selection:true,share_id:null,reel_id:`selected-${index}`,relative_path:file.path,path:file.path,source_id:file.source_type==='shared'?file.source_key:'',source_type:file.source_type||'phone',shared:file.source_type==='shared',is_video:true,caption:itemName(file),shared_by:file.source_type==='shared'?(state.shared.find(s=>s.id===file.source_key)?.label||'Shared folder'):'Phone backup'}));state.reelShelf='feed';setPage('reels')});
   document.addEventListener('change',async e=>{const box=e.target.closest('[data-select-path]');if(!box)return;const path=box.dataset.selectPath,sourceType=box.dataset.sourceType||'phone',sourceKey=box.dataset.sourceKey||state.device;state.selectedFiles=state.selectedFiles.filter(x=>!(x.path===path&&x.source_type===sourceType&&x.source_key===sourceKey));if(box.checked)state.selectedFiles.push({path,source_type:sourceType,source_key:sourceKey,size:Number(box.dataset.size||0),modified_time:Number(box.dataset.modified||0),is_video:/\.(mp4|mov|m4v|webm|mkv|avi|3gp)$/i.test(path)});syncFolderSelectionCheckboxes();refreshSelectionActions()});
-  document.addEventListener('click',async e=>{const seen=e.target.closest('[data-action="mark-seen"]');if(seen){try{await api('/api/notifications/seen',{method:'POST',body:{device_id:state.device,group_ids:state.notificationGroups||[]}});showToast('Notifications marked seen');await notificationsPage()}catch(err){fail(err)}return}const rewind=e.target.closest('[data-action="generate-rewind"]');if(rewind){try{const year=new Date().getFullYear();const r=await api(`/api/memories/rewind/generate?${dqs({year})}`,{method:'POST'});showToast(r.message||'Rewind generation started')}catch(err){fail(err)}}});
+  document.addEventListener('click',async e=>{const seen=e.target.closest('[data-action="mark-seen"]');if(seen){try{await api('/api/notifications/seen',{method:'POST',body:{device_id:state.device,group_ids:state.notificationGroups||[]}});showToast('Notifications marked seen');await notificationsPage()}catch(err){fail(err)}return}const rewind=e.target.closest('[data-action="generate-rewind"]');if(rewind){try{const year=Number(state.rewindYear||new Date().getFullYear());const params={year,...(state.rewindMonth?{month:Number(state.rewindMonth)}:{})};const r=await api(`/api/memories/rewind/generate?${dqs(params)}`,{method:'POST'});if(r.status==='none'){showToast('No indexed media found for that timeframe')}else{showToast(r.message||'Rewind rendering started');await loadRewindStatus()}}catch(err){fail(err)}}});
   const toggleTheme=()=>{const theme=document.documentElement.dataset.theme==='light'?'dark':'light';localStorage.setItem('pb_theme',theme);applyTheme(theme)};$('#theme-toggle')?.addEventListener('click',toggleTheme);$('#login-theme-toggle')?.addEventListener('click',toggleTheme);$('#signout').addEventListener('click',async()=>{const linkedDevice=state.webAccountDevice;if(linkedDevice){try{await api(`/api/web-login/logout?${qs({device_id:linkedDevice})}`,{method:'POST'})}catch{}localStorage.removeItem('pb_web_session_token');localStorage.removeItem('pb_web_session_device_id');localStorage.setItem('pb_web_signed_out','1')}else{localStorage.removeItem('pb_api_key');localStorage.removeItem('pb_web_session_token');localStorage.removeItem('pb_web_session_device_id');localStorage.removeItem('pb_web_signed_out');localStorage.removeItem('pb_selected_device')}state.key='';state.webAccountDevice='';state.device='';$('#shell').classList.remove('qr-linked-account');$('#shell').classList.add('hidden');$('#login').classList.remove('hidden');setLoginMode('choice')});const closeAppSidebar=()=>{const sidebar=$('.sidebar'),button=$('#mobile-nav-toggle');sidebar?.classList.remove('open');button?.setAttribute('aria-expanded','false');button?.setAttribute('aria-label','Open navigation')};$('#mobile-nav-toggle')?.addEventListener('click',()=>{const sidebar=$('.sidebar'),button=$('#mobile-nav-toggle'),open=sidebar?.classList.toggle('open')||false;button?.setAttribute('aria-expanded',String(open));button?.setAttribute('aria-label',open?'Close navigation':'Open navigation')});$('#nav-backdrop')?.addEventListener('click',closeAppSidebar);$('#nav')?.addEventListener('click',e=>{if(e.target.closest('a[data-page]'))closeAppSidebar()});document.addEventListener('keydown',e=>{if(e.key==='Escape')closeAppSidebar()});
   document.addEventListener('fullscreenchange',()=>{const viewer=$('#viewer'),button=$('[data-viewer-fullscreen]'),active=document.fullscreenElement===viewer||viewer.classList.contains('photo-fullscreen');if(button){button.textContent=active?'⤢':'⛶';button.setAttribute('aria-label',active?'Exit photo fullscreen':'View photo fullscreen');button.title=active?'Exit fullscreen':'Fullscreen'}});
   $('#viewer').addEventListener('cancel',e=>{if($('#viewer').classList.contains('photo-fullscreen')){e.preventDefault();$('#viewer').classList.remove('photo-fullscreen')}});
@@ -1086,8 +1422,83 @@ const clear=e.target.closest('[data-action="clear-search"]');if(clear){state.lib
     $('[data-viewer-info]')?.classList.remove('active');
   });
   document.addEventListener('visibilitychange',()=>{if(document.hidden)pauseAllVideos()});
+  $('#mobile-bottom-menu')?.addEventListener('click',()=>{
+    const sidebar=$('.sidebar'),button=$('#mobile-nav-toggle'),open=sidebar?.classList.toggle('open')||false;
+    button?.setAttribute('aria-expanded',String(open));
+  });
+  function openCommandPalette(){
+    const dialog=$('#command-palette'), input=$('#command-palette-input');
+    if(!dialog||!input)return;
+    input.value='';
+    renderCommandPalette('');
+    if(!dialog.open)dialog.showModal();
+    input.focus();
+  }
+  function renderCommandPalette(q=''){
+    const list=$('#command-palette-list');
+    if(!list)return;
+    const query=q.trim().toLowerCase();
+    const commands=[
+      ...Object.entries(titles)
+        .filter(([id])=>!(state.webAccountDevice&&(id==='backup'||id==='freeup')))
+        .map(([id,label])=>({label:`Go to ${label}`,hint:'Page',run:()=>setPage(id)})),
+      {label:'Create new post',hint:'Action',run:()=>openDirectPostModal().catch(fail)},
+      {label:'Rewind Studio',hint:'Memories',run:()=>{state.memoryMode='rewind';setPage('memories')}},
+      {label:'Toggle light / dark theme',hint:'Theme',run:()=>$('#theme-toggle')?.click()},
+      ...(!state.webAccountDevice?state.devices.map(d=>({label:`Switch to ${d.display_name||d.device_name||d.device_id}`,hint:'Device',run:()=>{state.device=d.device_id;localStorage.setItem('pb_selected_device',state.device);$('#device-select').value=state.device;syncDeviceTitle();renderPage().catch(fail)}})):[])
+    ];
+    const matched=query?commands.filter(c=>c.label.toLowerCase().includes(query)||c.hint.toLowerCase().includes(query)):commands;
+    window._cmdItems=matched;
+    list.innerHTML=matched.length?matched.slice(0,12).map((c,i)=>`<button type="button" class="cmd-item ${i===0?'is-selected':''}" data-cmd-idx="${i}"><span>${esc(c.label)}</span><small>${esc(c.hint)}</small></button>`).join(''):'<div class="empty" style="padding:20px">No matching commands</div>';
+  }
+  document.addEventListener('click',e=>{
+    if(e.target.closest('[data-open-command-palette]')){openCommandPalette();return}
+    const item=e.target.closest('[data-cmd-idx]');
+    if(item){
+      const cmd=window._cmdItems?.[Number(item.dataset.cmdIdx)];
+      $('#command-palette')?.close();
+      cmd?.run();
+    }
+  });
+  $('#command-palette-input')?.addEventListener('input',e=>renderCommandPalette(e.target.value));
+  $('#command-palette-input')?.addEventListener('keydown',e=>{
+    if(e.key==='Enter'){
+      e.preventDefault();
+      const cmd=window._cmdItems?.[0];
+      $('#command-palette')?.close();
+      cmd?.run();
+    }
+  });
+  $('#command-palette')?.addEventListener('click',e=>{if(e.target===$('#command-palette'))$('#command-palette').close()});
+  document.addEventListener('dblclick',e=>{
+    const card=e.target.closest('.reel-card');
+    if(!card||e.target.closest('.reel-controls,.reel-play-toggle'))return;
+    const unit=card.closest('.reel-unit'), likeBtn=unit?.querySelector('[data-reel-action="like"]');
+    if(likeBtn&&!likeBtn.classList.contains('active'))likeBtn.click();
+    const burst=document.createElement('span');
+    burst.className='reel-heart-burst';
+    burst.textContent='❤️';
+    card.appendChild(burst);
+    setTimeout(()=>burst.remove(),720);
+  });
+  $('#viewer-body')?.addEventListener('wheel',e=>{
+    const img=$('#viewer-body img');
+    if(!img||!$('#viewer')?.open)return;
+    e.preventDefault();
+    applyViewerZoom(state.viewerZoom+(e.deltaY<0?0.25:-0.25));
+  },{passive:false});
   document.addEventListener('keydown',e=>{
+    if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){e.preventDefault();openCommandPalette();return}
     if(['INPUT','TEXTAREA','SELECT'].includes(e.target?.tagName)||e.target?.isContentEditable)return;
+    if(state.page==='reels'&&!$('#viewer')?.open&&!$('#reel-library-viewer')?.open&&!$('#reel-comments-dialog')?.open&&!$('#repost-dialog')?.open){
+      const feed=$('#reels-feed'), activeCard=state.activeVideo?.closest('.reel-card')||feed?.querySelector('.reel-card');
+      if(e.key==='ArrowDown'||e.key==='j'||e.key==='J'){const next=activeCard?.closest('.reel-unit')?.nextElementSibling;if(next?.querySelector('[data-reel-card]')){e.preventDefault();scrollReelUnitIntoView(next);return}}
+      if(e.key==='ArrowUp'||e.key==='k'||e.key==='K'){const prev=activeCard?.closest('.reel-unit')?.previousElementSibling;if(prev?.querySelector('[data-reel-card]')){e.preventDefault();scrollReelUnitIntoView(prev);return}}
+      if(e.key===' '&&activeCard){e.preventDefault();activeCard.querySelector('[data-reel-control="toggle"]')?.click();return}
+      if((e.key==='m'||e.key==='M')&&activeCard){e.preventDefault();activeCard.querySelector('[data-reel-control="mute"]')?.click();return}
+      if((e.key==='l'||e.key==='L')&&activeCard){e.preventDefault();activeCard.closest('.reel-unit')?.querySelector('[data-reel-action="like"]')?.click();return}
+      if((e.key==='f'||e.key==='F')&&activeCard){e.preventDefault();activeCard.querySelector('[data-reel-control="fullscreen"]')?.click();return}
+    }
     const storyDialog=$('#story-viewer');
     if(storyDialog?.open){
       if(e.key==='ArrowLeft'||e.key==='j'||e.key==='J'){e.preventDefault();advanceStory(-1);return}
@@ -1095,6 +1506,7 @@ const clear=e.target.closest('[data-action="clear-search"]');if(clear){state.lib
       if(e.key==='Escape'){storyDialog.close();return}
       if(e.key===' '){
         e.preventDefault();state.storyPaused=!state.storyPaused;
+        $('#story-paused-pill')?.classList.toggle('hidden',!state.storyPaused);
         const v=$('#story-media-container video');
         if(v){if(state.storyPaused)v.pause();else v.play().catch(()=>{});}
         return;

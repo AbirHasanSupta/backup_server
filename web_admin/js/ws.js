@@ -2,18 +2,8 @@
  * ws.js — WebSocket manager for real-time server events.
  *
  * Connects to /ws/admin-panel with the API key as query param.
- * Dispatches custom DOM events that any module can listen to.
- *
- * Events dispatched on `window`:
- *   - ws:log         { message, time }
- *   - ws:upload      { device_id, filename, progress, done }
- *   - ws:new_share   { group_id, caption, shared_by, target_device_ids }
- *   - ws:reaction    { media_id, reaction, device_id }
- *   - ws:comment     { media_id, comment, device_id }
- *   - ws:typing      { media_id, device_id, username, is_typing }
- *   - ws:pairing_approved { device_id, token }
- *   - ws:connected
- *   - ws:disconnected
+ * Unwraps `data.data` payloads emitted by services/ws_service.py while
+ * remaining backward-compatible with flat event payloads.
  */
 
 import { getApiKey } from './api.js';
@@ -44,26 +34,42 @@ function connect() {
   };
 
   _ws.onmessage = (evt) => {
-    let data;
-    try { data = JSON.parse(evt.data); } catch (_) { return; }
-    const event = data.event || data.type || '';
+    let raw;
+    try { raw = JSON.parse(evt.data); } catch (_) { return; }
+    const event = raw.event || raw.type || '';
+    const data = (raw.data && typeof raw.data === 'object') ? raw.data : raw;
+
     switch (event) {
       case 'log':
-        dispatch('ws:log', { message: data.message, time: data.timestamp || Date.now() / 1000 });
+        dispatch('ws:log', {
+          message: data.message || '',
+          time: data.time || data.timestamp || Date.now() / 1000,
+        });
         break;
+      case 'file_uploaded':
+        dispatch('ws:upload', {
+          device_id: data.device_id,
+          filename: data.relative_path || data.filename || 'file',
+          batched_count: data.batched_count || 1,
+          progress: 100,
+          done: true,
+        });
+        break;
+      case 'sync_progress':
       case 'upload_progress':
         dispatch('ws:upload', {
           device_id: data.device_id,
-          filename: data.filename,
-          progress: data.progress,
-          done: data.done,
+          filename: data.current_file || data.filename || '',
+          progress: data.total ? Math.round((data.current / data.total) * 100) : (data.progress || 0),
+          done: !!data.done,
         });
         break;
       case 'new_share':
+      case 'new_post':
         dispatch('ws:new_share', {
-          group_id: data.group_id,
+          group_id: data.group_id || data.id,
           caption: data.caption,
-          shared_by: data.shared_by,
+          shared_by: data.shared_by_name || data.shared_by,
           shared_by_device_id: data.shared_by_device_id,
           target_device_ids: data.target_device_ids || [],
           post_kind: data.post_kind,
@@ -85,6 +91,7 @@ function connect() {
         });
         break;
       case 'typing':
+      case 'typing_status':
         dispatch('ws:typing', {
           media_id: data.media_id,
           device_id: data.device_id,
@@ -95,10 +102,15 @@ function connect() {
       case 'pairing_approved':
         dispatch('ws:pairing_approved', { device_id: data.device_id, token: data.token });
         break;
+      case 'pairing_request':
+        dispatch('ws:pairing_request', data);
+        break;
+      case 'pairing_resolved':
+        dispatch('ws:pairing_resolved', data);
+        break;
       case 'pong':
         break;
       default:
-        // Forward as generic event for other consumers
         if (event) dispatch(`ws:${event}`, data);
     }
   };

@@ -463,3 +463,46 @@ def get_global_stats() -> Dict[str, Any]:
             "total_devices": dev_count["cnt"] if dev_count else 0,
         }
     return db_get_stats()
+
+
+def get_cleanup_log(device_id: str | None = None, limit: int = 100, offset: int = 0) -> List[Dict[str, Any]]:
+    """Return phone-side deletion audit entries from cleanup_log."""
+    safe_limit = max(1, min(int(limit or 100), 500))
+    safe_offset = max(0, int(offset or 0))
+    if device_id:
+        sql = """
+            SELECT c.id, c.file_id, c.source_id, c.path, c.size_bytes, c.deleted_at,
+                   d.device_name, d.username, d.device_model
+            FROM cleanup_log c
+            LEFT JOIN devices d ON d.device_id = c.source_id
+            WHERE c.source_id = ?
+            ORDER BY c.deleted_at DESC, c.id DESC
+            LIMIT ? OFFSET ?
+        """
+        return execute_read_query(sql, (device_id, safe_limit, safe_offset))
+    sql = """
+        SELECT c.id, c.file_id, c.source_id, c.path, c.size_bytes, c.deleted_at,
+               d.device_name, d.username, d.device_model
+        FROM cleanup_log c
+        LEFT JOIN devices d ON d.device_id = c.source_id
+        ORDER BY c.deleted_at DESC, c.id DESC
+        LIMIT ? OFFSET ?
+    """
+    return execute_read_query(sql, (safe_limit, safe_offset))
+
+
+def get_cleanup_log_count(device_id: str | None = None) -> Dict[str, int]:
+    """Return total cleanup_log entry count and total freed bytes."""
+    if device_id:
+        row = execute_read_one(
+            "SELECT COUNT(*) AS cnt, COALESCE(SUM(size_bytes), 0) AS total_bytes FROM cleanup_log WHERE source_id = ?",
+            (device_id,),
+        )
+    else:
+        row = execute_read_one(
+            "SELECT COUNT(*) AS cnt, COALESCE(SUM(size_bytes), 0) AS total_bytes FROM cleanup_log"
+        )
+    return {
+        "total": int((row or {}).get("cnt") or 0),
+        "total_bytes": int((row or {}).get("total_bytes") or 0),
+    }
