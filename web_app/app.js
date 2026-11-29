@@ -1027,8 +1027,8 @@
     const isNone=statusText==='none';
     const isFailed=statusText==='failed';
     const mParam=state.rewindMonth?{month:Number(state.rewindMonth)}:{};
-    const streamUrl=`/api/memories/rewind/stream?${dqs({year:selectedYear,...mParam})}`;
-    const downloadUrl=`/api/memories/rewind/download?${dqs({year:selectedYear,...mParam})}`;
+    const streamUrl=`/api/memories/rewind/stream?${dqs({year:selectedYear,...mParam,token:state.key})}`;
+    const downloadUrl=`/api/memories/rewind/download?${dqs({year:selectedYear,...mParam,token:state.key})}`;
     const statusMsg=isReady
       ?'Rewind montage is ready to watch and download.'
       :isBuilding
