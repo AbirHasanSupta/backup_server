@@ -1223,6 +1223,7 @@
     $('[data-viewer-share]')?.classList.toggle('hidden',!item.path);
     applyViewerZoom(1);
     if(!view.open)view.showModal();
+    strip?.querySelector('.is-active')?.scrollIntoView({inline:'center',block:'nearest'});
     const metaPanel=$('#viewer-metadata');
     if(metaPanel&&!metaPanel.classList.contains('hidden')){loadViewerMetadata().catch(()=>{});}
   }
