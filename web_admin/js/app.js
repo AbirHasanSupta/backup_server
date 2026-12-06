@@ -918,7 +918,7 @@ window.renderDeviceFiles = function() {
               📋
             </button>
             ${canPreview ? `
-            <button data-action="preview-media" data-url="${escHtml(f.download_url)}" data-cat="${cat}" title="Preview Media" class="btn-secondary text-[11px] py-1 px-2">
+            <button data-action="preview-media" data-url="${escHtml(f.preview_url || f.download_url)}" data-cat="${cat}" title="Preview Media" class="btn-secondary text-[11px] py-1 px-2">
               👁️
             </button>` : ''}
             <a href="${escHtml(f.download_url)}" download="${name}" title="Download File" class="btn-secondary text-[11px] py-1 px-2">
@@ -1094,7 +1094,7 @@ function renderPostFileList() {
   // Use data-index — File objects can't be stored as strings
   con.innerHTML = _postSelectedFiles.map((f, i) => {
     const isVid = f.type ? (f.type.startsWith('video/') || f.name.match(/\.(mp4|mov|avi|mkv)$/i)) : f.name.match(/\.(mp4|mov|avi|mkv)$/i);
-    const isImg = f.type ? (f.type.startsWith('image/') || f.name.match(/\.(jpg|jpeg|png|heic|webp|gif)$/i)) : f.name.match(/\.(jpg|jpeg|png|heic|webp|gif)$/i);
+    const isImg = f.type ? (f.type.startsWith('image/') || f.name.match(/\.(jpg|jpeg|png|heic|heif|webp|gif|bmp|avif|tiff?)$/i)) : f.name.match(/\.(jpg|jpeg|png|heic|heif|webp|gif|bmp|avif|tiff?)$/i);
     const isAudio = f.type ? (f.type.startsWith('audio/') || f.name.match(/\.(mp3|m4a|wav|flac|aac)$/i)) : f.name.match(/\.(mp3|m4a|wav|flac|aac)$/i);
     const icon = isVid ? '🎥' : isImg ? '🖼️' : isAudio ? '🎵' : '📄';
     const isRef = Boolean(f.is_server_ref || f.path);
@@ -1309,11 +1309,11 @@ function renderPosts() {
       ${previewItems.length ? `
       <div class="flex items-center gap-2 overflow-x-auto py-1">
         ${previewItems.map((it, idx) => {
-          const isVid = it.name.match(/\.(mp4|mov|avi|mkv)$/i);
+          const isVid = it.name.match(/\.(mp4|mov|avi|mkv|webm|m4v)$/i);
           const cat = isVid ? 'videos' : 'photos';
           return `
           <div class="relative w-16 h-16 rounded-lg bg-zinc-800 overflow-hidden shrink-0 cursor-pointer border border-zinc-700/60 group/item"
-               data-action="preview-media" data-url="${escHtml(it.download_url)}" data-cat="${cat}" data-group-id="${gid}" data-preview-index="${idx}" data-post-kind="server">
+               data-action="preview-media" data-url="${escHtml(it.preview_url || it.download_url)}" data-cat="${cat}" data-group-id="${gid}" data-preview-index="${idx}" data-post-kind="server">
             <img src="${escHtml(it.thumbnail_url)}" class="w-full h-full object-cover pointer-events-none" onerror="this.style.display='none'">
             ${isVid ? '<div class="absolute inset-0 bg-black/40 flex items-center justify-center text-white text-xs pointer-events-none">▶</div>' : ''}
           </div>`;
@@ -1420,7 +1420,7 @@ async function openPostFilesGrid(groupId, postKind = 'server') {
     grid.innerHTML = items.map((item, idx) => {
       const isVideo = /\.(mp4|mov|avi|mkv|webm|m4v)$/i.test(item.name || '');
       const category = isVideo ? 'videos' : 'photos';
-      const previewUrl = isVideo ? (item.preview_url || item.download_url) : item.download_url;
+      const previewUrl = item.preview_url || item.download_url;
       return `
         <button type="button" data-action="preview-media" data-url="${escHtml(previewUrl)}" data-cat="${category}" data-gallery-index="${idx}"
                 class="post-gallery-item group min-w-0 flex flex-col text-left rounded-xl overflow-hidden bg-zinc-950 border border-zinc-800 hover:border-blue-500/60 transition">
@@ -1556,7 +1556,7 @@ function renderAllPosts() {
           const isVid = /\.(mp4|mov|avi|mkv|webm|m4v)$/i.test(it.name || '');
           return `
           <div class="relative w-16 h-16 rounded-lg bg-zinc-800 overflow-hidden shrink-0 cursor-pointer border border-zinc-700/60 group/item"
-               data-action="preview-media" data-url="${escHtml(isVid ? it.preview_url : it.download_url)}" data-cat="${isVid ? 'videos' : 'photos'}" data-group-id="${gid}" data-preview-index="${idx}" data-post-kind="all">
+               data-action="preview-media" data-url="${escHtml(it.preview_url || it.download_url)}" data-cat="${isVid ? 'videos' : 'photos'}" data-group-id="${gid}" data-preview-index="${idx}" data-post-kind="all">
             <img src="${escHtml(it.thumbnail_url)}" class="w-full h-full object-cover pointer-events-none" onerror="this.style.display='none'">
             ${isVid ? '<div class="absolute inset-0 bg-black/40 flex items-center justify-center text-white text-xs pointer-events-none">▶</div>' : ''}
           </div>`;
@@ -2807,7 +2807,7 @@ function renderFsDirectoryEntries(dirs, files) {
         ${files.map(f => {
           const isSelected = _fsSelectedFiles.has(f.path);
           const isVid = f.name.match(/\.(mp4|mov|avi|mkv)$/i);
-          const isImg = f.name.match(/\.(jpg|jpeg|png|heic|webp|gif)$/i);
+          const isImg = f.name.match(/\.(jpg|jpeg|png|heic|heif|webp|gif|bmp|avif|tiff?)$/i);
           const isAudio = f.name.match(/\.(mp3|m4a|wav|flac|aac)$/i);
           const icon = isVid ? '🎥' : isImg ? '🖼️' : isAudio ? '🎵' : '📄';
 
@@ -3165,7 +3165,7 @@ function navigateMediaPreview(direction) {
     const item = _activePreviewList[nextIdx];
     const isVideo = /\.(mp4|mov|avi|mkv|webm|m4v)$/i.test(item.name || '');
     const category = isVideo ? 'videos' : 'photos';
-    const previewUrl = isVideo ? (item.preview_url || item.download_url) : item.download_url;
+    const previewUrl = item.preview_url || item.download_url;
     openMediaPreviewUrl(previewUrl, category, false);
     updateMediaModalNavUi();
     return true;

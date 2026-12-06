@@ -273,12 +273,7 @@ async def preview_file(
     storage = get_storage()
     full_path = storage.get_file_path(target_path, device_id=device_id)
 
-    if not preview_service.is_video(full_path):
-        raise HTTPException(status_code=400, detail="Preview is only available for video files")
-
-    cached_preview = preview_service.get_preview_path(full_path, schedule_missing=True)
-    cache_ctrl = "public, max-age=604800, immutable" if cached_preview != full_path else "private, max-age=86400"
-    return preview_service.stream_file_range(cached_preview, request, cache_control=cache_ctrl)
+    return await preview_service.build_media_preview_response(full_path, request)
 
 
 @router.get("/api/files/thumbnail")
@@ -803,21 +798,28 @@ async def preview_shared_file(
             metadata = await asyncio.to_thread(drive_ensure_descendant, root_id, file_id)
         except GoogleDriveError as exc:
             raise HTTPException(status_code=502, detail=str(exc)) from exc
-        if not str(metadata.get("mimeType", "")).startswith("video/"):
-            raise HTTPException(status_code=400, detail="Preview is only available for video files")
-        return await asyncio.to_thread(_drive_media_response, file_id, request, metadata)
+        mime = str(metadata.get("mimeType", "")).lower()
+        if mime.startswith("video/"):
+            return await asyncio.to_thread(_drive_media_response, file_id, request, metadata)
+        if mime.startswith("image/"):
+            if mime in ("image/heic", "image/heif", "image/tiff", "image/x-tiff") or relative_path.lower().endswith((".heic", ".heif", ".tif", ".tiff")):
+                thumbnail = metadata.get("thumbnailLink")
+                if thumbnail:
+                    for candidate in (re.sub(r"=s\d+$", "=s2048", thumbnail), thumbnail):
+                        try:
+                            content, media_type = await asyncio.to_thread(_fetch_drive_thumbnail, candidate)
+                            return StreamingResponse(iter([content]), media_type=media_type, headers={"Cache-Control": "private, max-age=3600"})
+                        except Exception:
+                            continue
+            return await asyncio.to_thread(_drive_media_response, file_id, request, metadata)
+        raise HTTPException(status_code=400, detail="Preview is only available for image and video files")
 
     root = os.path.abspath(normalize_fs_path(entry["path"]))
     safe_rel = os.path.normpath(relative_path.replace("\\", "/"))
     full_path = os.path.abspath(os.path.join(root, safe_rel))
     if os.path.commonpath([root, full_path]) != root or not os.path.isfile(full_path):
         raise HTTPException(status_code=404, detail="File not found")
-    if not preview_service.is_video(full_path):
-        raise HTTPException(status_code=400, detail="Preview is only available for video files")
-
-    cached = preview_service.get_preview_path(full_path, schedule_missing=True)
-    cache_ctrl = "public, max-age=604800, immutable" if cached != full_path else "private, max-age=86400"
-    return preview_service.stream_file_range(cached, request, cache_control=cache_ctrl)
+    return await preview_service.build_media_preview_response(full_path, request)
 
 
 @router.get("/api/shared/{source_id}/thumbnail")

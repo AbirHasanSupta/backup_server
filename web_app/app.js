@@ -70,7 +70,7 @@
   const fail = e => { if(e.status===401 && !e.keepSession){if(state.webAccountDevice){localStorage.removeItem('pb_web_session_token');localStorage.removeItem('pb_web_session_device_id');localStorage.setItem('pb_web_signed_out','1')}else localStorage.removeItem('pb_api_key');state.key='';state.webAccountDevice='';$('#shell').classList.remove('qr-linked-account');$('#shell').classList.add('hidden');$('#login').classList.remove('hidden');$('#login-error').textContent='Your session expired. Sign in again to continue.'} else showToast(e.message||'Something went wrong'); };
   const mediaUrl = async (path, params={}) => {const url=`${path}?${qs(params)}`; if(state.mediaUrls.has(url))return state.mediaUrls.get(url);const blob=await api(url);const object=URL.createObjectURL(await blob.blob());state.mediaUrls.set(url,object);return object};
   const thumbPath = (it, shared=false) => {const p=it.relative_path||it.path||it.file_path||'';if(it.share_id)return `/api/share/${it.share_id}/thumbnail?${qs({device_id:state.device,token:state.key})}`;const isShared=shared||(it.source_type&&it.source_type!=='phone'),sourceId=it.source_id||state.source;if(isShared)return `/api/shared/${encodeURIComponent(sourceId)}/thumbnail?${qs({device_id:state.device,path:p,relative_path:p,token:state.key})}`;return `/api/files/thumbnail?${qs({device_id:it.source_id||state.device,path:p,relative_path:p,token:state.key})}`};
-  const previewUrl = it => {const auth={device_id:state.device,token:state.key};if(it.share_id)return `/api/share/${encodeURIComponent(it.share_id)}/preview?${qs(auth)}`;const p=it.relative_path||it.path||it.file_path||'',shared=!!it.shared||!!(it.source_type&&it.source_type!=='phone'),video=isVideo(it);if(shared){const sourceId=it.source_id||state.source,endpoint=video?'preview':'download';return `/api/shared/${encodeURIComponent(sourceId)}/${endpoint}?${qs({...auth,relative_path:p})}`}const endpoint=video?'preview':'download';return `/api/files/${endpoint}?${qs({...auth,path:p})}`};
+  const previewUrl = it => {const auth={device_id:state.device,token:state.key};if(it.share_id)return `/api/share/${encodeURIComponent(it.share_id)}/preview?${qs(auth)}`;const p=it.relative_path||it.path||it.file_path||'',shared=!!it.shared||!!(it.source_type&&it.source_type!=='phone');if(shared){const sourceId=it.source_id||state.source;return `/api/shared/${encodeURIComponent(sourceId)}/preview?${qs({...auth,relative_path:p})}`}return `/api/files/preview?${qs({...auth,path:p})}`};
   const itemName = it => it.name||it.filename||(it.relative_path||it.path||'').split(/[\\/]/).pop()||'Untitled';
   const isVideo = it => /\.(mp4|mov|m4v|webm|avi|mkv|3gp|wmv)$/i.test(itemName(it)) || String(it.mime_type||it.content_type||'').startsWith('video/');
   const isImage = it => /\.(jpe?g|png|webp|gif|heic|heif|bmp|tiff?|avif|dng|cr2|nef|arw|orf|rw2)$/i.test(itemName(it)) || String(it.mime_type||it.content_type||'').startsWith('image/');
@@ -557,7 +557,8 @@
           const u=URL.createObjectURL(f);
           localUrls.push(u);
           const isVid=f.type?.startsWith('video/')||/\.(mp4|mov|m4v|webm|avi|mkv|3gp)$/i.test(f.name);
-          const media=isVid?`<video src="${u}" muted playsinline preload="metadata"></video>`:`<img src="${u}" alt="${esc(f.name)}">`;
+          const extBadge=(f.name.split('.').pop()||'IMG').toUpperCase().slice(0,5);
+          const media=isVid?`<video src="${u}" muted playsinline preload="metadata"></video>`:`<img src="${u}" alt="${esc(f.name)}" data-ext="${esc(extBadge)}" onerror="const badge=document.createElement('span');badge.className='muted';badge.style.cssText='display:grid;place-items:center;width:100%;height:100%;font-size:11px;font-weight:700';badge.textContent=this.dataset.ext||'IMG';this.replaceWith(badge)">`;
           return `<div class="direct-post-chip">${media}<button type="button" data-remove-post-chip="${idx}" aria-label="Remove ${esc(f.name)}">×</button></div>`;
         }).join('');
       };
@@ -1176,17 +1177,18 @@
     const shared=!!item.shared||(item.source_type&&item.source_type!=='phone');
     const sourceId=item.source_id||item.source_key||(item.shared?state.source:'');
     const auth={device_id:state.device,token:state.key};
+    const itemPath=item.path||item.relative_path||item.file_path||'';
     const download=item.share_id
       ?`/api/share/${encodeURIComponent(item.share_id)}/download?${qs(auth)}`
       :shared
-        ?`/api/shared/${encodeURIComponent(sourceId)}/download?${qs({...auth,relative_path:item.path})}`
-        :`/api/files/download?${qs({...auth,path:item.path})}`;
-    const media=isVid
+        ?`/api/shared/${encodeURIComponent(sourceId)}/download?${qs({...auth,relative_path:itemPath})}`
+        :`/api/files/download?${qs({...auth,path:itemPath})}`;
+    const media=(isVid||isImage(item)||!!item.share_id)
       ?item.share_id
         ?`/api/share/${encodeURIComponent(item.share_id)}/preview?${qs(auth)}`
         :shared
-          ?`/api/shared/${encodeURIComponent(sourceId)}/preview?${qs({...auth,relative_path:item.path})}`
-          :`/api/files/preview?${qs({...auth,path:item.path})}`
+          ?`/api/shared/${encodeURIComponent(sourceId)}/preview?${qs({...auth,relative_path:itemPath})}`
+          :`/api/files/preview?${qs({...auth,path:itemPath})}`
       :download;
     const poster=isVid?thumbPath(item,shared):'';
     const view=$('#viewer'),body=$('#viewer-body');

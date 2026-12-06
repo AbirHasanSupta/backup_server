@@ -734,7 +734,7 @@ async def delete_device(
 
 
 _CATEGORY_EXTS = {
-    "photos": (".jpg", ".jpeg", ".png", ".heic", ".webp", ".gif", ".bmp", ".dng", ".tiff"),
+    "photos": (".jpg", ".jpeg", ".png", ".heic", ".heif", ".webp", ".gif", ".bmp", ".dng", ".tiff", ".tif", ".avif"),
     "videos": (".mp4", ".mov", ".avi", ".mkv", ".webm", ".3gp", ".m4v", ".ts"),
     "audio": (".mp3", ".m4a", ".wav", ".aac", ".flac", ".ogg", ".opus", ".wma"),
     "docs": (".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".txt", ".csv", ".zip", ".rar", ".7z"),
@@ -779,9 +779,13 @@ async def search_device_files(
         mtime = f.get("modified_time", 0) or 0
 
         encoded_path = path.replace("\\", "/")
-        thumb_url = f"/api/files/thumbnail?device_id={device_id}&path={encoded_path}&token={key}" if key else f"/api/files/thumbnail?device_id={device_id}&path={encoded_path}"
-        download_url = f"/api/files/download?device_id={device_id}&path={encoded_path}&token={key}" if key else f"/api/files/download?device_id={device_id}&path={encoded_path}"
-        preview_url = f"/api/files/preview?device_id={device_id}&path={encoded_path}&token={key}" if key else f"/api/files/preview?device_id={device_id}&path={encoded_path}"
+        query_params = {"device_id": device_id, "path": encoded_path}
+        if key:
+            query_params["token"] = key
+        media_query = urlencode(query_params)
+        thumb_url = f"/api/files/thumbnail?{media_query}"
+        download_url = f"/api/files/download?{media_query}"
+        preview_url = f"/api/files/preview?{media_query}"
 
         enriched.append({
             "name": fname,
