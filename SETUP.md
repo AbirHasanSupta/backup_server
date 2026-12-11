@@ -324,7 +324,7 @@ python -m unittest tests.test_api_contract tests.test_websocket_security tests.t
 ## 9. Release versioning from Git tags
 
 The Git tag is the only release-version source. Supported release tags use
-Semantic Versioning: `vMAJOR.MINOR.PATCH` (for example, `v5.3.0` in this checkout) or the same
+Semantic Versioning: `vMAJOR.MINOR.PATCH` (for example, `v5.4.1` in this checkout) or the same
 tag without the leading `v`.
 
 When the running server is a Git checkout, it resolves the nearest semantic tag
@@ -334,13 +334,13 @@ shared value. Android's Expo configuration resolves the same tag when it is
 evaluated and derives Android's numeric `versionCode` as
 `major * 1,000,000 + minor * 1,000 + patch`.
 
-The current checkout resolves to `v5.3.0`. For a new release, commit the
+The current checkout resolves to `v5.4.1`. For a new release, commit the
 release changes and tag that commit with the next intended version (the command
-below uses `v5.4.0` as an example), then rebuild:
+below uses `v5.4.2` as an example), then rebuild:
 
 ```powershell
-git tag -a v5.4.0 -m 'Release v5.4.0'
-git push origin v5.4.0
+git tag -a v5.4.2 -m 'Release v5.4.2'
+git push origin v5.4.2
 python scripts/sync_version.py
 python build.py
 ```

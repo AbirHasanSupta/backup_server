@@ -690,6 +690,7 @@ function SharedFeedCard({
   onManage,
   onHide,
   onOpenDeviceProfile,
+  onOpenReels,
   colors,
 }: {
   item: RemoteFile;
@@ -703,6 +704,7 @@ function SharedFeedCard({
   onManage: (file: RemoteFile) => void;
   onHide: (file: RemoteFile) => void;
   onOpenDeviceProfile: (deviceId: string, deviceName: string) => void;
+  onOpenReels: (items: RemoteFile[]) => void;
   colors: AppColors;
 }) {
   const items = item.group_items && item.group_items.length > 0 ? item.group_items : [item];
@@ -715,9 +717,25 @@ function SharedFeedCard({
   const isOwnPost = Boolean(item.is_own_post || (serverConfig?.deviceId && item.shared_by_device_id === serverConfig.deviceId));
   const lastTapRef = useRef(0);
   const [showHeart, setShowHeart] = useState(false);
+  const [allItemsVisible, setAllItemsVisible] = useState(false);
   const heartScale = useRef(new Animated.Value(0)).current;
   const sharerDisplayName = item.shared_by || item.shared_by_device_id || '';
   const initial = sharerDisplayName.trim().charAt(0).toUpperCase();
+  const videoItems = items.filter((entry) => Boolean(entry.is_video || getFileCategory(entry.path) === 'video'));
+
+  const getThumbnail = (entry: RemoteFile) => {
+    const category = getFileCategory(entry.path);
+    const isVideo = entry.is_video ?? category === 'video';
+    const effectiveSourceId = entry.source_id ?? item.source_id ?? sourceId;
+    const localThumb = entry.thumb_uri || (entry as any).thumbUri || (isVideo ? null : entry.uri);
+    if (localThumb) return localThumb;
+    if (entry.uri && !isVideo) return entry.uri;
+    if (!serverConfig) return entry.uri || '';
+    if (entry.share_id != null) return buildShareThumbnailUrl(serverConfig, entry.share_id);
+    return isVideo
+      ? buildThumbnailUrl(serverConfig, entry.path, 'shared', effectiveSourceId)
+      : buildPreviewUrl(serverConfig, entry.path, 'shared', effectiveSourceId);
+  };
 
   const handleImageLoad = (e: any) => {
     const w = e?.source?.width;
@@ -817,19 +835,7 @@ function SharedFeedCard({
           renderItem={({ item: subItem }) => {
             const category = getFileCategory(subItem.path);
             const isVideo = subItem.is_video ?? category === 'video';
-            const effectiveSourceId = subItem.source_id ?? item.source_id ?? sourceId;
-            const localThumb = subItem.thumb_uri || (subItem as any).thumbUri || (isVideo ? null : (subItem as any).uri);
-            const thumbUrl = localThumb
-              ? localThumb
-              : (subItem as any).uri && !isVideo
-                ? (subItem as any).uri
-                : !serverConfig
-                  ? ((subItem as any).uri || '')
-                  : subItem.share_id != null
-                    ? buildShareThumbnailUrl(serverConfig, subItem.share_id)
-                    : isVideo
-                      ? buildThumbnailUrl(serverConfig, subItem.path, 'shared', effectiveSourceId)
-                      : buildPreviewUrl(serverConfig, subItem.path, 'shared', effectiveSourceId);
+            const thumbUrl = getThumbnail(subItem);
 
             return (
               <TouchableOpacity
@@ -891,6 +897,75 @@ function SharedFeedCard({
           ))}
         </View>
       )}
+
+      {items.length > 1 && (
+        <TouchableOpacity
+          style={[feedCardStyles.viewAllButton, { borderColor: colors.surfaceBorder }]}
+          onPress={() => setAllItemsVisible(true)}
+          accessibilityRole="button"
+          accessibilityLabel={`View all ${items.length} post items`}
+          activeOpacity={0.75}
+        >
+          <AppIcon androidName="grid_view" iosName="square.grid.2x2" color={colors.primary} size={16} />
+          <Text style={[feedCardStyles.viewAllText, { color: colors.primary }]}>View all {items.length} items</Text>
+        </TouchableOpacity>
+      )}
+
+      {allItemsVisible && <Modal visible animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setAllItemsVisible(false)}>
+        <View style={[feedCardStyles.itemsModal, { backgroundColor: colors.bg }]}>
+          <View style={[feedCardStyles.itemsModalHeader, { borderBottomColor: colors.surfaceBorder }]}>
+            <View style={{ flex: 1 }}>
+              <Text style={[feedCardStyles.itemsModalTitle, { color: colors.text }]}>Post items</Text>
+              <Text style={[feedCardStyles.itemsModalSubtitle, { color: colors.textSecondary }]}>{items.length} {items.length === 1 ? 'item' : 'items'}</Text>
+            </View>
+            {videoItems.length > 0 && (
+              <TouchableOpacity
+                style={[feedCardStyles.openReelsButton, { backgroundColor: colors.primarySoft }]}
+                onPress={() => { setAllItemsVisible(false); onOpenReels(videoItems); }}
+                accessibilityRole="button"
+                accessibilityLabel={`Open ${videoItems.length} post videos in Reels`}
+              >
+                <AppIcon androidName="movie" iosName="play.rectangle" color={colors.primary} size={16} />
+                <Text style={[feedCardStyles.openReelsText, { color: colors.primary }]}>Open in Reels</Text>
+              </TouchableOpacity>
+            )}
+            <TouchableOpacity onPress={() => setAllItemsVisible(false)} hitSlop={10} accessibilityLabel="Close post items">
+              <AppIcon androidName="close" iosName="xmark" color={colors.textSecondary} size={23} />
+            </TouchableOpacity>
+          </View>
+          <FlatList
+            data={items}
+            numColumns={3}
+            keyExtractor={(entry, idx) => entry.share_id != null ? `post-item:${entry.share_id}` : `${entry.path}:${idx}`}
+            contentContainerStyle={feedCardStyles.itemsGrid}
+            columnWrapperStyle={feedCardStyles.itemsGridRow}
+            renderItem={({ item: entry }) => {
+              const isVideo = Boolean(entry.is_video || getFileCategory(entry.path) === 'video');
+              const label = entry.path.split(/[/\\]/).pop() || entry.path;
+              const thumbUrl = getThumbnail(entry);
+              return (
+                <TouchableOpacity
+                  style={[feedCardStyles.itemsGridCell, { backgroundColor: colors.surfaceSoft }]}
+                  onPress={() => { setAllItemsVisible(false); onPreview(entry, items); }}
+                  activeOpacity={0.8}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Preview ${label}`}
+                >
+                  {thumbUrl ? (
+                    <Image source={{ uri: thumbUrl }} style={feedCardStyles.itemsGridImage} contentFit="cover" transition={120} />
+                  ) : (
+                    <View style={feedCardStyles.itemsGridPlaceholder}>
+                      <AppIcon androidName={isVideo ? 'videocam' : 'image'} iosName={isVideo ? 'video' : 'photo'} color={colors.textMuted} size={24} />
+                    </View>
+                  )}
+                  {isVideo && <View style={feedCardStyles.itemsGridVideo}><AppIcon androidName="play_arrow" iosName="play.fill" color="#fff" size={16} /></View>}
+                  <Text style={[feedCardStyles.itemsGridName, { color: colors.text }]} numberOfLines={1}>{label}</Text>
+                </TouchableOpacity>
+              );
+            }}
+          />
+        </View>
+      </Modal>}
 
       <View style={feedCardStyles.body}>
         <View style={feedCardStyles.actionRow}>
@@ -1979,6 +2054,21 @@ const feedCardStyles = StyleSheet.create({
     paddingVertical: Spacing.two + 2,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
+  viewAllButton: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, paddingVertical: 9, borderBottomWidth: StyleSheet.hairlineWidth },
+  viewAllText: { fontSize: TextScale.sm, fontWeight: '700' },
+  itemsModal: { flex: 1, paddingTop: Platform.OS === 'android' ? 30 : 10 },
+  itemsModalHeader: { minHeight: 62, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingVertical: 10, gap: 12, borderBottomWidth: StyleSheet.hairlineWidth },
+  itemsModalTitle: { fontSize: 18, fontWeight: '800' },
+  itemsModalSubtitle: { fontSize: 12, marginTop: 2 },
+  openReelsButton: { flexDirection: 'row', alignItems: 'center', gap: 5, borderRadius: Radius.full, paddingHorizontal: 10, paddingVertical: 8 },
+  openReelsText: { fontSize: 12, fontWeight: '700' },
+  itemsGrid: { padding: 10, paddingBottom: 30 },
+  itemsGridRow: { gap: 8, marginBottom: 8 },
+  itemsGridCell: { flex: 1, maxWidth: '33%', aspectRatio: 0.9, borderRadius: Radius.md, overflow: 'hidden', position: 'relative' },
+  itemsGridImage: { width: '100%', aspectRatio: 1 },
+  itemsGridPlaceholder: { width: '100%', aspectRatio: 1, alignItems: 'center', justifyContent: 'center' },
+  itemsGridVideo: { position: 'absolute', top: 7, right: 7, width: 26, height: 26, borderRadius: 13, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(0,0,0,0.65)' },
+  itemsGridName: { fontSize: 10, fontWeight: '600', paddingHorizontal: 6, paddingTop: 4 },
   mediaContainer: {
     position: 'relative',
     width: '100%',
@@ -4215,6 +4305,8 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
   // File list & tree state
   const [files, setFiles] = useState<RemoteFile[]>([]);
   const [tree, setTree] = useState<TreeNode | null>(null);
+  const [libraryViewMode, setLibraryViewMode] = useState<'list' | 'grid'>('list');
+  const [gridPath, setGridPath] = useState<string[]>([]);
   const [expandedKeys, setExpandedKeys] = useState<Set<string>>(() => new Set());
   const [selectedPaths, setSelectedPaths] = useState<Set<string>>(new Set());
   const [isFetching, setIsFetching] = useState(false);
@@ -4262,6 +4354,21 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
       });
     return () => { active = false; };
   }, [variant]);
+
+  useEffect(() => {
+    let active = true;
+    AsyncStorage.getItem('restore_library_view_mode_v1')
+      .then(value => {
+        if (active && (value === 'grid' || value === 'list')) setLibraryViewMode(value);
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, []);
+
+  const handleLibraryViewMode = useCallback((mode: 'list' | 'grid') => {
+    setLibraryViewMode(mode);
+    AsyncStorage.setItem('restore_library_view_mode_v1', mode).catch(() => {});
+  }, []);
 
   // Selection mode state
   const [selectionMode, setSelectionMode] = useState(false);
@@ -4457,6 +4564,7 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
 
   const handleModeChange = useCallback((mode: SourceMode) => {
     if (mode === sourceModeRef.current) return;
+    setGridPath([]);
     setSourceMode(mode);
     setFiles([]);
     setTree(null);
@@ -4482,6 +4590,7 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
 
   const handleSourceSelect = useCallback((source: SharedSource) => {
     setSelectedSourceId(source.id);
+    setGridPath([]);
     setFiles([]);
     setTree(null);
     setExpandedKeys(new Set());
@@ -4598,6 +4707,22 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
       };
     });
   }, [isFiltering, visibleRows, filteredFiles]);
+
+  const gridFolder = useMemo(() => {
+    if (!sortedTree) return null;
+    let current = sortedTree;
+    for (const key of gridPath) {
+      const child = current.children.find(entry => entry.key === key);
+      if (!child || !child.isFolder) return sortedTree;
+      current = child;
+    }
+    return current;
+  }, [sortedTree, gridPath]);
+
+  const gridNodes = useMemo(() => {
+    if (isFiltering) return listRows.map(row => row.node);
+    return gridFolder?.children ?? [];
+  }, [isFiltering, listRows, gridFolder]);
 
   // Reaction handler
   const handleToggleReaction = useCallback(async (file: RemoteFile, emoji: string) => {
@@ -5386,11 +5511,11 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
         next.delete(nodeKey);
         return next;
       });
-      return;
+      return true;
     }
 
     // Prevent duplicate concurrent fetches for the same folder key
-    if (expandingFoldersRef.current.has(nodeKey)) return;
+    if (expandingFoldersRef.current.has(nodeKey)) return false;
 
     let targetNode: TreeNode | null = null;
     function findNode(nodes: TreeNode[]): TreeNode | null {
@@ -5438,11 +5563,11 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
           return next;
         });
         Alert.alert('Load Failed', sanitizeErrorMessage(err, 'Could not load this folder.'));
-        return;
+        return false;
       } finally {
         expandingFoldersRef.current.delete(nodeKey);
       }
-      return;
+      return true;
     }
 
     // Already loaded (or already loading from a previous attempt) — just expand the key
@@ -5451,7 +5576,15 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
       next.add(nodeKey);
       return next;
     });
+    return true;
   }, [expandedKeys, tree, sourceMode, selectedSourceId]);
+
+  const handleGridOpenFolder = useCallback(async (node: TreeNode) => {
+    if (node.isFolder && await handleToggleExpand(node.key)) {
+      setGridPath(prev => [...prev, node.key]);
+      listRef.current?.scrollToOffset({ offset: 0, animated: false });
+    }
+  }, [handleToggleExpand]);
 
   // Loading state for folder selection fetching
   const [loadingNodeKeys, setLoadingNodeKeys] = useState<Set<string>>(new Set());
@@ -5905,6 +6038,49 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
     });
   }, [selectedVideoFiles, sourceMode, selectedSourceId, serverConfig, sharedSources, router]);
 
+  const handleOpenFeedItemsInReels = useCallback(async (postItems: RemoteFile[]) => {
+    const videos = postItems.filter(file => Boolean(file.is_video || getFileCategory(file.path) === 'video'));
+    if (!videos.length) return;
+    hapticSelection();
+    const cfg = serverConfig || await getConfig().catch(() => null);
+    if (!cfg && videos.some(file => !file.uri)) {
+      Alert.alert('Server unavailable', 'Connect to the server to play these shared videos.');
+      return;
+    }
+    const reels: ReelItem[] = videos.map((file, idx) => {
+      const shareId = file.share_id;
+      const filename = file.path.split(/[/\\]/).pop() || 'Shared video';
+      return {
+        reel_id: `feed_post_${file.group_id || file.share_id || 'video'}_${idx}`,
+        share_id: typeof shareId === 'number' ? shareId : idx + 1,
+        media_id: file.media_id ?? null,
+        path: file.path,
+        shared_by: file.shared_by || 'Shared post',
+        shared_by_device_id: file.shared_by_device_id || 'device',
+        caption: file.caption || file.group_caption || filename,
+        created_at: file.created_at || file.uploaded_time || Date.now(),
+        reaction_counts: {},
+        user_reactions: [],
+        comment_count: 0,
+        repost_count: 0,
+        view_count: 0,
+        duration: 0,
+        size: file.size,
+        is_own_post: Boolean(file.is_own_post),
+        is_saved: false,
+        uri: file.uri || (cfg ? (shareId != null ? buildSharePreviewUrl(cfg, shareId) : buildVideoPreviewUrl(cfg, file.path, 'shared', file.source_id ?? selectedSourceId)) : ''),
+        thumb_uri: file.thumb_uri || (cfg ? (shareId != null ? buildShareThumbnailUrl(cfg, shareId) : buildThumbnailUrl(cfg, file.path, 'shared', file.source_id ?? selectedSourceId)) : ''),
+        library_source: 'reel_shared',
+        source_type: 'shared',
+        source_key: file.source_id ?? selectedSourceId ?? '',
+        is_custom_selection: true,
+        download_url: cfg && shareId != null ? buildShareDownloadUrl(cfg, shareId) : file.uri || '',
+      } as ReelItem;
+    });
+    setCustomReelsSession({ reels, title: 'Post videos', sourceMode: 'phone', timestamp: Date.now() });
+    router.push({ pathname: '/reels', params: { custom: String(Date.now()) } });
+  }, [serverConfig, selectedSourceId, router]);
+
 
   const warmPreviewUrl = useMemo(() => {
     if (!warmPreviewFile || !serverConfig || getFileCategory(warmPreviewFile.path) !== 'video') {
@@ -6088,6 +6264,32 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
             colors={colors}
           />
           )}
+          {!isFeedMode && Boolean(tree?.children.length) && (
+            <View style={[styles.viewModeRow, { borderColor: colors.surfaceBorder }]}>
+              <Text style={[styles.viewModeLabel, { color: colors.textSecondary }]}>View</Text>
+              {(['list', 'grid'] as const).map(mode => {
+                const active = libraryViewMode === mode;
+                return (
+                  <TouchableOpacity
+                    key={mode}
+                    onPress={() => handleLibraryViewMode(mode)}
+                    style={[styles.viewModeButton, active && { backgroundColor: colors.primarySoft }]}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: active }}
+                    accessibilityLabel={`${mode === 'grid' ? 'Grid' : 'List'} view`}
+                  >
+                    <AppIcon
+                      androidName={mode === 'grid' ? 'grid_view' : 'view_list'}
+                      iosName={mode === 'grid' ? 'square.grid.2x2' : 'list.bullet'}
+                      color={active ? colors.primary : colors.textMuted}
+                      size={17}
+                    />
+                    <Text style={[styles.viewModeButtonText, { color: active ? colors.primary : colors.textSecondary }]}>{mode === 'grid' ? 'Grid' : 'List'}</Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          )}
           {/* Hint Bar */}
           {files.length > 0 && selectedPaths.size === 0 && !selectionMode && !isDownloading && !isFeedMode && (
             <View style={[styles.hintBar, { borderColor: colors.surfaceBorder }]}>
@@ -6127,11 +6329,30 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
       )}
 
       <View style={scrollAreaStyle}>
+      {!isFeedMode && libraryViewMode === 'grid' && !isFiltering && (
+        <View style={[styles.gridBreadcrumb, { borderBottomColor: colors.surfaceBorder }]}>
+          <TouchableOpacity
+            onPress={() => { setGridPath(prev => prev.slice(0, -1)); listRef.current?.scrollToOffset({ offset: 0, animated: false }); }}
+            disabled={gridPath.length === 0}
+            style={styles.gridBackButton}
+            accessibilityLabel={gridPath.length ? 'Go to parent folder' : 'Library root'}
+          >
+            <AppIcon androidName={gridPath.length ? 'arrow_back' : 'folder_open'} iosName={gridPath.length ? 'chevron.left' : 'folder'} color={gridPath.length ? colors.primary : colors.textMuted} size={18} />
+          </TouchableOpacity>
+          <Text style={[styles.gridBreadcrumbText, { color: colors.text }]} numberOfLines={1}>
+            {gridPath.length ? gridFolder?.name || gridPath[gridPath.length - 1].split(/[/\\]/).pop() : 'All files'}
+          </Text>
+          {!!gridFolder?.children.length && <Text style={[styles.gridBreadcrumbCount, { color: colors.textMuted }]}>{gridFolder.children.length} items</Text>}
+        </View>
+      )}
       {/* File Tree or Shared Feed List */}
       <FlatList
+        key={isFeedMode ? 'feed-list' : libraryViewMode === 'grid' ? 'library-grid' : 'library-list'}
         ref={listRef}
         style={{ flex: 1 }}
-        data={isFeedMode ? (isFiltering ? filteredFiles : baseFeedFiles) : (listRows as unknown as RemoteFile[])}
+        data={isFeedMode ? (isFiltering ? filteredFiles : baseFeedFiles) : libraryViewMode === 'grid' ? (gridNodes as unknown as RemoteFile[]) : (listRows as unknown as RemoteFile[])}
+        numColumns={!isFeedMode && libraryViewMode === 'grid' ? 3 : 1}
+        columnWrapperStyle={!isFeedMode && libraryViewMode === 'grid' ? styles.gridRow : undefined}
         keyExtractor={(item: RemoteFile | FlatRow) =>
           isFeedMode
             ? ((item as RemoteFile).group_id != null
@@ -6139,7 +6360,9 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
                 : (item as RemoteFile).share_id != null
                   ? `share:${(item as RemoteFile).share_id}`
                   : `shared:${(item as RemoteFile).source_id ?? ''}:${(item as RemoteFile).path}`)
-            : (item as FlatRow).node.key
+            : libraryViewMode === 'grid'
+              ? (item as unknown as TreeNode).key
+              : (item as FlatRow).node.key
         }
         renderItem={({ item }: { item: RemoteFile | FlatRow }) =>
           isFeedMode ? (
@@ -6155,9 +6378,58 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
               onManage={setManageGroupItem}
               onHide={handleHidePost}
               onOpenDeviceProfile={openDeviceFeed}
+              onOpenReels={handleOpenFeedItemsInReels}
               colors={colors}
             />
-          ) : (
+          ) : libraryViewMode === 'grid' ? (() => {
+            const node = item as unknown as TreeNode;
+            const isSelected = selectedPaths.has(node.key);
+            const category = node.isFolder ? 'other' : getFileCategory(node.name);
+            const file = node.file;
+            const thumbUrl = file && (category === 'image' || category === 'video') && serverConfig
+              ? buildThumbnailUrl(serverConfig, file.path, sourceMode, sourceMode === 'shared' ? selectedSourceId : undefined)
+              : (file?.uri || '');
+            const press = () => {
+              if (selectionMode) {
+                void handleToggleNode(node);
+              } else if (node.isFolder) {
+                void handleGridOpenFolder(node);
+              } else if (file) {
+                handlePreview(file);
+              }
+            };
+            return (
+              <Pressable
+                style={[styles.gridTile, { backgroundColor: colors.surface, borderColor: isSelected ? colors.primary : colors.surfaceBorder }]}
+                onPress={press}
+                onPressIn={() => file && handleWarmPreview(file)}
+                onLongPress={() => selectionMode ? void handleToggleNode(node) : void handleEnterSelectionMode(node)}
+                delayLongPress={400}
+                android_ripple={{ color: colors.primarySoft }}
+                accessibilityRole="button"
+                accessibilityLabel={node.isFolder ? `Open folder ${node.name}` : `Preview ${node.name}`}
+              >
+                <View style={[styles.gridTileMedia, { backgroundColor: colors.surfaceSoft }]}>
+                  {thumbUrl ? <Image source={{ uri: thumbUrl }} style={styles.gridTileImage} contentFit="cover" transition={120} /> : (
+                    <AppIcon
+                      androidName={node.isFolder ? 'folder' : categoryMeta(category).icon}
+                      iosName={node.isFolder ? 'folder.fill' : categoryMeta(category).iosIcon}
+                      color={node.isFolder ? colors.primary : colors.textMuted}
+                      size={node.isFolder ? 36 : 30}
+                    />
+                  )}
+                  {!node.isFolder && category === 'video' && (
+                    <View style={styles.gridVideoBadge}><AppIcon androidName="play_arrow" iosName="play.fill" color="#fff" size={17} /></View>
+                  )}
+                  {selectionMode && <View style={[styles.gridSelectBadge, isSelected && { backgroundColor: colors.primary, borderColor: colors.primary }]}>{isSelected && <AppIcon androidName="check" iosName="checkmark" color="#fff" size={13} />}</View>}
+                </View>
+                <Text style={[styles.gridTileName, { color: colors.text }]} numberOfLines={2}>{node.name}</Text>
+                <Text style={[styles.gridTileMeta, { color: colors.textMuted }]} numberOfLines={1}>
+                  {node.isFolder ? `${node.fileCount} ${node.fileCount === 1 ? 'file' : 'files'}` : formatSize(file?.size || 0)}
+                </Text>
+              </Pressable>
+            );
+          })() : (
             <TreeNodeView
               node={(item as FlatRow).node}
               depth={(item as FlatRow).depth}
@@ -6182,6 +6454,7 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
             paddingBottom: BottomTabInset + Spacing.eight,
           },
           isFeedMode && { paddingHorizontal: 0 },
+          !isFeedMode && libraryViewMode === 'grid' && styles.gridListContent,
         ]}
         showsVerticalScrollIndicator={false}
         onScroll={isDownloading ? undefined : onListScroll}
@@ -6441,6 +6714,23 @@ const createStyles = (colors: AppColors) =>
   StyleSheet.create({
     root: { flex: 1 },
     listContent: { paddingHorizontal: Spacing.four, paddingTop: Spacing.two, flexGrow: 1 },
+    viewModeRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 6, paddingHorizontal: Spacing.four, paddingVertical: 5, borderBottomWidth: StyleSheet.hairlineWidth },
+    viewModeLabel: { fontSize: TextScale.xs, marginRight: 2 },
+    viewModeButton: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 10, paddingVertical: 6, borderRadius: Radius.full },
+    viewModeButtonText: { fontSize: TextScale.xs, fontWeight: '700' },
+    gridBreadcrumb: { minHeight: 44, flexDirection: 'row', alignItems: 'center', paddingHorizontal: Spacing.four, gap: Spacing.two, borderBottomWidth: StyleSheet.hairlineWidth },
+    gridBackButton: { width: 34, height: 34, alignItems: 'center', justifyContent: 'center' },
+    gridBreadcrumbText: { flex: 1, fontSize: TextScale.sm, fontWeight: '700' },
+    gridBreadcrumbCount: { fontSize: TextScale.xs },
+    gridListContent: { paddingHorizontal: Spacing.two, paddingBottom: BottomTabInset + Spacing.eight },
+    gridRow: { justifyContent: 'flex-start', gap: 8, paddingHorizontal: 4 },
+    gridTile: { width: (SCREEN_W - 32 - 16) / 3, marginBottom: 10, borderRadius: Radius.md, borderWidth: 1, overflow: 'hidden', paddingBottom: 7 },
+    gridTileMedia: { width: '100%', aspectRatio: 1, alignItems: 'center', justifyContent: 'center', position: 'relative' },
+    gridTileImage: { width: '100%', height: '100%' },
+    gridTileName: { fontSize: 11, fontWeight: '600', marginHorizontal: 7, marginTop: 6, minHeight: 28 },
+    gridTileMeta: { fontSize: 10, marginHorizontal: 7, marginTop: 2 },
+    gridVideoBadge: { position: 'absolute', right: 6, bottom: 6, width: 26, height: 26, borderRadius: 13, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(0,0,0,0.62)' },
+    gridSelectBadge: { position: 'absolute', top: 6, right: 6, width: 23, height: 23, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(0,0,0,0.45)', borderWidth: 1.5, borderColor: '#fff' },
     pageHeader: {
       paddingBottom: Spacing.three,
     },
