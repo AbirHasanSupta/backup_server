@@ -488,6 +488,12 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   transition: border-color .16s, box-shadow .16s;
 }
 
+/* The custom input rule overrides Tailwind utilities, so preserve room for
+   the absolutely positioned search icons used by the admin filters. */
+.input.pl-9 {
+  padding-left: 2.25rem !important;
+}
+
 .input::placeholder {
   color: var(--subtle) !important;
   opacity: 1;
