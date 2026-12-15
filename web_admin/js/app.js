@@ -95,6 +95,9 @@ function initTheme() {
   window.addEventListener('storage', event => {
     if (event.key === 'pb_theme' && event.newValue) applyTheme(event.newValue);
   });
+  window.matchMedia('(prefers-color-scheme: light)').addEventListener?.('change', () => {
+    if (localStorage.getItem('pb_theme') === 'system') applyTheme('system');
+  });
 }
 
 const themeIconMarkup = type => type === 'moon'
@@ -103,16 +106,19 @@ const themeIconMarkup = type => type === 'moon'
 
 function applyTheme(theme) {
   const html = document.documentElement;
-  const selected = theme === 'light' ? 'light' : 'dark';
+  const preference = ['light', 'dark', 'system'].includes(theme) ? theme : 'dark';
+  const selected = preference === 'system'
+    ? (window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark')
+    : preference;
   html.style.colorScheme = selected;
   const themeColor = document.querySelector('meta[name="theme-color"]');
-  if (themeColor) themeColor.content = selected === 'light' ? '#f5f5f7' : '#08090d';
+  if (themeColor) themeColor.content = selected === 'light' ? '#f3f5f8' : '#11151c';
   if (selected === 'light') {
     html.classList.remove('dark');
   } else {
     html.classList.add('dark');
   }
-  const label = `Switch to ${selected === 'light' ? 'dark' : 'light'} theme`;
+  const label = `Theme: ${preference}. Activate to change theme`;
   ['theme-toggle', 'login-theme-toggle'].forEach((id, index) => {
     const button = el(id);
     if (!button) return;
@@ -120,18 +126,20 @@ function applyTheme(theme) {
     if (icon) icon.innerHTML = themeIconMarkup(selected === 'light' ? 'moon' : 'sun');
     button.title = label;
     button.setAttribute('aria-label', label);
-    button.setAttribute('aria-pressed', String(selected === 'light'));
+    button.setAttribute('aria-pressed', String(preference === 'light'));
   });
   const loginLabel = el('login-theme-label');
-  if (loginLabel) loginLabel.textContent = selected === 'light' ? 'Dark theme' : 'Light theme';
-  localStorage.setItem('pb_theme', selected);
+  if (loginLabel) loginLabel.textContent = `${preference === 'system' ? 'System' : selected === 'light' ? 'Dark' : 'Light'} theme`;
+  const settingsTheme = el('admin-settings-theme');
+  if (settingsTheme) settingsTheme.value = preference;
+  localStorage.setItem('pb_theme', preference);
 }
 
 initTheme();
 
 window.toggleTheme = function() {
-  const isDark = document.documentElement.classList.contains('dark');
-  applyTheme(isDark ? 'light' : 'dark');
+  const current = localStorage.getItem('pb_theme') || 'dark';
+  applyTheme(current === 'dark' ? 'light' : current === 'light' ? 'system' : 'dark');
 };
 
 // ── Uptime & Status Timer ──────────────────────────────────────────────────────
@@ -250,6 +258,57 @@ export function showTab(tabId) {
   closeMobileSidebar();
 }
 window.showTab = showTab;
+
+const ADMIN_COMMAND_PAGES = TABS.map(id => ({ id, label: ({
+  dashboard: 'Dashboard', devices: 'Devices', post_to_devices: 'Post to Devices',
+  posts: 'Server Posts', all_posts: 'All Posts', shared_folders: 'Shared Folders',
+  settings: 'Settings', logs: 'Live Logs', history: 'Sync History',
+  sessions: 'Browser Sessions', cleanup_audit: 'Cleanup Audit',
+})[id], group: ['dashboard', 'devices'].includes(id) ? 'Overview' : ['post_to_devices', 'posts', 'all_posts', 'shared_folders'].includes(id) ? 'Sharing & moderation' : 'System' }));
+let _adminCommandIndex = 0;
+let _adminCommandReturnFocus = null;
+
+function renderAdminCommandResults() {
+  const host = el('admin-command-results');
+  if (!host) return;
+  const query = (el('admin-command-search')?.value || '').trim().toLocaleLowerCase();
+  const results = ADMIN_COMMAND_PAGES.filter(item => `${item.label} ${item.group}`.toLocaleLowerCase().includes(query));
+  _adminCommandIndex = Math.min(_adminCommandIndex, Math.max(0, results.length - 1));
+  host.innerHTML = results.length ? results.map((item, index) => `
+    <button type="button" class="admin-command-option ${index === _adminCommandIndex ? 'is-active' : ''}" role="option" aria-selected="${index === _adminCommandIndex}" data-admin-command-tab="${item.id}">
+      <span class="admin-command-option-icon" aria-hidden="true">${item.label.slice(0, 1)}</span>
+      <span>${item.label}</span><small>${item.group}</small><kbd>↵</kbd>
+    </button>`).join('') : '<p class="admin-command-empty">No matching admin pages.</p>';
+}
+
+function openAdminCommandPalette() {
+  const palette = el('admin-command-palette');
+  if (!palette || !_authenticated) return;
+  _adminCommandReturnFocus = document.activeElement;
+  el('app-shell')?.setAttribute('inert', '');
+  palette.classList.remove('hidden');
+  el('admin-command-search').value = '';
+  _adminCommandIndex = 0;
+  renderAdminCommandResults();
+  el('admin-command-search').focus();
+}
+
+function closeAdminCommandPalette() {
+  const palette = el('admin-command-palette');
+  if (!palette || palette.classList.contains('hidden')) return;
+  palette.classList.add('hidden');
+  el('app-shell')?.removeAttribute('inert');
+  if (_adminCommandReturnFocus?.isConnected) _adminCommandReturnFocus.focus();
+}
+
+function activateAdminCommand(index = _adminCommandIndex) {
+  const query = (el('admin-command-search')?.value || '').trim().toLocaleLowerCase();
+  const results = ADMIN_COMMAND_PAGES.filter(item => `${item.label} ${item.group}`.toLocaleLowerCase().includes(query));
+  const selected = results[index];
+  if (!selected) return;
+  closeAdminCommandPalette();
+  showTab(selected.id);
+}
 
 function closeMobileSidebar() {
   const shell = el('app-shell');
@@ -2134,6 +2193,28 @@ function renderSettings() {
   el('settings-content').innerHTML = `
     <div class="space-y-6">
 
+      <div class="admin-settings-tools">
+        <label class="sr-only" for="admin-settings-search">Search settings</label>
+        <input id="admin-settings-search" class="input" type="search" placeholder="Search settings…" autocomplete="off">
+        <span id="admin-settings-match-count" class="text-xs text-zinc-400" aria-live="polite"></span>
+      </div>
+      <div id="admin-settings-no-results" class="admin-settings-no-results hidden" role="status">No settings sections match that search. Try another word.</div>
+
+      <div class="card admin-settings-appearance">
+        <div>
+          <div class="section-header">Browser appearance</div>
+          <p class="text-xs text-zinc-400">Choose a light, dark, or system-matched theme for both browser consoles.</p>
+        </div>
+        <label class="admin-settings-theme-control" for="admin-settings-theme">
+          <span class="label">Theme</span>
+          <select id="admin-settings-theme" class="input">
+            <option value="system">System default</option>
+            <option value="light">Light</option>
+            <option value="dark">Dark</option>
+          </select>
+        </label>
+      </div>
+
       <!-- Server & Network -->
       <div class="card space-y-4">
         <div class="section-header">Server Network Configuration</div>
@@ -2144,7 +2225,7 @@ function renderSettings() {
           </div>
           <div>
             <label class="label">Port${envBadge('PORT')}</label>
-            <input id="cfg-port" type="number" class="input font-mono ${isEnvLocked('PORT') ? 'opacity-60 cursor-not-allowed' : ''}" value="${escHtml(String(c.PORT || 8000))}" ${isEnvLocked('PORT') ? 'disabled' : ''}>
+            <input id="cfg-port" type="number" min="1" max="65535" required class="input font-mono ${isEnvLocked('PORT') ? 'opacity-60 cursor-not-allowed' : ''}" value="${escHtml(String(c.PORT || 8000))}" ${isEnvLocked('PORT') ? 'disabled' : ''}>
           </div>
           <div>
             <label class="label">Server Display Name${envBadge('DESKTOP_NAME')}</label>
@@ -2158,7 +2239,7 @@ function renderSettings() {
           </div>
           <div>
             <label class="label">Advertised Discovery Port${envBadge('ADVERTISED_PORT')}</label>
-            <input id="cfg-advertised-port" type="number" class="input font-mono text-xs ${isEnvLocked('ADVERTISED_PORT') ? 'opacity-60 cursor-not-allowed' : ''}" value="${escHtml(String(c.ADVERTISED_PORT || c.PORT || 8000))}" ${isEnvLocked('ADVERTISED_PORT') ? 'disabled' : ''}>
+            <input id="cfg-advertised-port" type="number" min="1" max="65535" required class="input font-mono text-xs ${isEnvLocked('ADVERTISED_PORT') ? 'opacity-60 cursor-not-allowed' : ''}" value="${escHtml(String(c.ADVERTISED_PORT || c.PORT || 8000))}" ${isEnvLocked('ADVERTISED_PORT') ? 'disabled' : ''}>
           </div>
           <div>
             <label class="label">Tailscale IPs (optional)${envBadge('TAILSCALE_IPS')}</label>
@@ -2280,10 +2361,56 @@ function renderSettings() {
         </div>
       </div>
 
-      <button onclick="saveAllSettings()" class="btn-primary w-full py-3.5 text-base font-semibold shadow-lg shadow-blue-600/20">
+      <button data-settings-save onclick="saveAllSettings()" class="btn-primary w-full py-3.5 text-base font-semibold shadow-lg shadow-blue-600/20">
         💾 Save Settings &amp; Reload Configuration
       </button>
     </div>`;
+
+  const themeSelect = el('admin-settings-theme');
+  if (themeSelect) themeSelect.value = localStorage.getItem('pb_theme') || 'dark';
+  const search = el('admin-settings-search');
+  const updateSettingsFilter = () => {
+    const query = (search?.value || '').trim().toLocaleLowerCase();
+    const cards = qsa('#settings-content > .space-y-6 > .card');
+    let visibleCount = 0;
+    cards.forEach(card => {
+      const visible = !query || card.textContent.toLocaleLowerCase().includes(query);
+      card.classList.toggle('hidden', !visible);
+      if (visible) visibleCount++;
+    });
+    const count = el('admin-settings-match-count');
+    if (count) count.textContent = query ? `${visibleCount} of ${cards.length} sections` : `${cards.length} sections`;
+    el('admin-settings-no-results')?.classList.toggle('hidden', !query || visibleCount > 0);
+  };
+  search?.addEventListener('input', updateSettingsFilter);
+  updateSettingsFilter();
+
+  const settingsRoot = el('settings-content');
+  const configFields = qsa('#settings-content [id^="cfg-"]');
+  const snapshot = () => JSON.stringify(configFields.map(field => [field.id, field.type === 'checkbox' ? field.checked : field.value]));
+  let savedSnapshot = snapshot();
+  const saveBar = document.createElement('div');
+  saveBar.className = 'admin-settings-savebar hidden';
+  saveBar.setAttribute('role', 'region');
+  saveBar.setAttribute('aria-label', 'Unsaved settings');
+  saveBar.innerHTML = '<span><strong>Unsaved changes</strong><small>Save to apply your server settings.</small></span><div><button type="button" class="btn-secondary" data-settings-discard>Discard</button><button type="button" class="btn-primary" data-settings-save>Save changes</button></div>';
+  settingsRoot?.append(saveBar);
+  const updateDirtyState = () => saveBar.classList.toggle('hidden', snapshot() === savedSnapshot);
+  configFields.forEach(field => {
+    field.addEventListener('input', updateDirtyState);
+    field.addEventListener('change', updateDirtyState);
+  });
+  saveBar.querySelector('[data-settings-save]')?.addEventListener('click', () => window.saveAllSettings());
+  saveBar.querySelector('[data-settings-discard]')?.addEventListener('click', () => {
+    const values = JSON.parse(savedSnapshot);
+    values.forEach(([id, value]) => {
+      const field = el(id);
+      if (!field) return;
+      if (field.type === 'checkbox') field.checked = value;
+      else field.value = value;
+    });
+    updateDirtyState();
+  });
 }
 
 window.toggleApiKeyVisibility = function() {
@@ -2342,7 +2469,12 @@ window.reindexMemoriesAction = async function() {
   };
 };
 
+let _settingsSaveInFlight = false;
 window.saveAllSettings = async function() {
+  if (_settingsSaveInFlight) return;
+  const portFields = [el('cfg-port'), el('cfg-advertised-port')].filter(field => field && !field.disabled);
+  const invalidPort = portFields.find(field => !field.reportValidity());
+  if (invalidPort) { invalidPort.focus(); return; }
   const payload = { ..._settingsConfig };
   if (!isEnvLocked('HOST')) payload.HOST = el('cfg-host')?.value.trim() || '0.0.0.0';
   if (!isEnvLocked('PORT')) payload.PORT = parseInt(el('cfg-port')?.value || '8000', 10);
@@ -2363,6 +2495,15 @@ window.saveAllSettings = async function() {
   if (!isEnvLocked('CORS_ALLOW_CREDENTIALS')) payload.CORS_ALLOW_CREDENTIALS = el('cfg-cors-creds')?.checked ?? false;
   if (!isEnvLocked('GOOGLE_DRIVE_API_KEY')) payload.GOOGLE_DRIVE_API_KEY = el('cfg-gdrive-key')?.value.trim() || '';
 
+  const settingsRoot = el('settings-content');
+  const settingsFields = qsa('#settings-content [id^="cfg-"]');
+  const disabledBeforeSave = settingsFields.map(field => field.disabled);
+  const saveButtons = qsa('#settings-content [data-settings-save]');
+  const saveButtonLabels = saveButtons.map(button => button.textContent);
+  _settingsSaveInFlight = true;
+  if (settingsRoot) settingsRoot.setAttribute('aria-busy', 'true');
+  settingsFields.forEach(field => { field.disabled = true; });
+  saveButtons.forEach(button => { button.disabled = true; button.textContent = 'Saving…'; });
   try {
     const res = await api.post('/api/config', payload);
     const ignored = res?.ignored_locked_keys || [];
@@ -2373,6 +2514,15 @@ window.saveAllSettings = async function() {
     setTimeout(loadSettings, 800);
   } catch (e) {
     showToast(e.message, 'error');
+  } finally {
+    _settingsSaveInFlight = false;
+    if (settingsRoot?.isConnected) settingsRoot.removeAttribute('aria-busy');
+    settingsFields.forEach((field, index) => { if (field.isConnected) field.disabled = disabledBeforeSave[index]; });
+    saveButtons.forEach((button, index) => {
+      if (!button.isConnected) return;
+      button.disabled = false;
+      button.textContent = saveButtonLabels[index];
+    });
   }
 };
 
@@ -2947,7 +3097,10 @@ window.fsConfirmSelection = function() {
 
   // Folder mode:
   if (_fsTargetInputId && el(_fsTargetInputId)) {
-    el(_fsTargetInputId).value = _fsSelectedPath;
+    const target = el(_fsTargetInputId);
+    target.value = _fsSelectedPath;
+    target.dispatchEvent(new Event('input', { bubbles: true }));
+    target.dispatchEvent(new Event('change', { bubbles: true }));
   }
   closeModal('fs-explorer-modal');
   showToast(`Selected: ${_fsSelectedPath}`);
@@ -3290,9 +3443,10 @@ export function showToast(message, type = 'success') {
 window.showToast = showToast;
 
 function loadingSpinner(extra = '') {
-  return `<div class="flex items-center justify-center py-12 text-zinc-500 gap-2.5 ${extra}">
-    <svg class="animate-spin w-5 h-5 text-blue-500" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/></svg>
-    <span class="text-xs font-semibold text-zinc-400">Loading…</span>
+  return `<div class="admin-skeleton ${extra}" role="status" aria-label="Loading">
+    <span class="sr-only">Loading…</span>
+    <i class="admin-skeleton-line wide"></i><i class="admin-skeleton-line medium"></i>
+    <div class="admin-skeleton-row"><i></i><i></i><i></i></div>
   </div>`;
 }
 
@@ -3315,6 +3469,51 @@ function errorBanner(msg) {
 
 async function boot() {
   initTheme();
+
+  const sidebarCollapsed = localStorage.getItem('pb_admin_sidebar_collapsed') === 'true';
+  el('app-shell')?.classList.toggle('sidebar-collapsed', sidebarCollapsed);
+  el('sidebar-collapse-btn')?.setAttribute('aria-label', sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar');
+  el('sidebar-collapse-btn')?.setAttribute('title', sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar');
+  el('sidebar-collapse-btn')?.addEventListener('click', () => {
+    const collapsed = el('app-shell')?.classList.toggle('sidebar-collapsed') || false;
+    localStorage.setItem('pb_admin_sidebar_collapsed', String(collapsed));
+    el('sidebar-collapse-btn')?.setAttribute('aria-label', collapsed ? 'Expand sidebar' : 'Collapse sidebar');
+    el('sidebar-collapse-btn')?.setAttribute('title', collapsed ? 'Expand sidebar' : 'Collapse sidebar');
+  });
+
+  el('admin-command-trigger')?.addEventListener('click', openAdminCommandPalette);
+  el('admin-command-search')?.addEventListener('input', () => { _adminCommandIndex = 0; renderAdminCommandResults(); });
+  el('admin-command-results')?.addEventListener('click', event => {
+    const option = event.target.closest('[data-admin-command-tab]');
+    if (!option) return;
+    const index = [...event.currentTarget.querySelectorAll('[data-admin-command-tab]')].indexOf(option);
+    activateAdminCommand(index);
+  });
+  el('admin-command-palette')?.addEventListener('click', event => {
+    if (event.target === event.currentTarget) closeAdminCommandPalette();
+  });
+  document.addEventListener('keydown', event => {
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+      event.preventDefault();
+      openAdminCommandPalette();
+      return;
+    }
+    if (el('admin-command-palette')?.classList.contains('hidden')) return;
+    const options = el('admin-command-results')?.querySelectorAll('[data-admin-command-tab]') || [];
+    if (event.key === 'Escape') { closeAdminCommandPalette(); event.preventDefault(); }
+    else if (event.key === 'ArrowDown' && options.length) { _adminCommandIndex = (_adminCommandIndex + 1) % options.length; renderAdminCommandResults(); event.preventDefault(); }
+    else if (event.key === 'ArrowUp' && options.length) { _adminCommandIndex = (_adminCommandIndex - 1 + options.length) % options.length; renderAdminCommandResults(); event.preventDefault(); }
+    else if (event.key === 'Enter') { activateAdminCommand(); event.preventDefault(); }
+    else if (event.key === 'Tab') {
+      const focusable = [el('admin-command-search'), ...options];
+      const current = focusable.indexOf(document.activeElement);
+      const next = event.shiftKey ? (current <= 0 ? focusable.length - 1 : current - 1) : (current + 1) % focusable.length;
+      if (focusable.length) { focusable[next]?.focus(); event.preventDefault(); }
+    }
+  });
+  document.addEventListener('change', event => {
+    if (event.target.id === 'admin-settings-theme') applyTheme(event.target.value);
+  });
 
   el('mobile-menu-btn')?.addEventListener('click', () => {
     const shell = el('app-shell');
