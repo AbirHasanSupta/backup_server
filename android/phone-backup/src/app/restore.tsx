@@ -4304,15 +4304,19 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
 
   // File list & tree state
   const [files, setFiles] = useState<RemoteFile[]>([]);
+  const feedFilesCountRef = useRef(files.length);
+  feedFilesCountRef.current = files.length;
   const [tree, setTree] = useState<TreeNode | null>(null);
   const [libraryViewMode, setLibraryViewMode] = useState<'list' | 'grid'>('list');
   const [gridPath, setGridPath] = useState<string[]>([]);
   const [expandedKeys, setExpandedKeys] = useState<Set<string>>(() => new Set());
   const [selectedPaths, setSelectedPaths] = useState<Set<string>>(new Set());
-  const [isFetching, setIsFetching] = useState(false);
+  const [isFetching, setIsFetching] = useState(isFeedMode);
   const [isDownloading, setIsDownloading] = useState(false);
   const [downloadProgress, setDownloadProgress] = useState<{ current: number; total: number; fileName: string; bytesWritten: number; bytesTotal: number } | null>(null);
   const [serverStatus, setServerStatus] = useState<'connected' | 'disconnected' | 'unknown' | 'checking'>('unknown');
+  const serverStatusRef = useRef(serverStatus);
+  serverStatusRef.current = serverStatus;
   const [pairedPeers, setPairedPeers] = useState<any[]>([]);
   const downloadActiveRef = useRef(false);
   const navigation = useNavigation();
@@ -4899,7 +4903,7 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
   }, [isFeedMode, isFiltering, filteredFiles, files, sortedTree]);
 
   // Fetch files from server
-  const handleFetch = useCallback(async (opts?: { quiet?: boolean; ignoreOffline?: boolean; preserveSelection?: boolean }) => {
+  const handleFetch = useCallback(async (opts?: { quiet?: boolean; ignoreOffline?: boolean; preserveSelection?: boolean; showEmptyFeedSkeleton?: boolean }) => {
     if (fetchingRef.current || isDownloading) return;
     if (!opts?.ignoreOffline && isOffline && !isFeedMode && !isLocalDriveSelection) return;
     if (sourceMode === 'shared' && !selectedSourceId) {
@@ -4942,7 +4946,10 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
       }
     }
 
-    if (!hasCachedData && !opts?.quiet) {
+    // Initial quiet feed loads need a placeholder when nothing can render yet.
+    // Live post events and background refreshes stay quiet even for the first
+    // post, so they never replace the event-driven update with a loading UI.
+    if (!hasCachedData && (!opts?.quiet || (opts?.showEmptyFeedSkeleton && isFeedMode && serverStatusRef.current !== 'disconnected' && feedFilesCountRef.current === 0))) {
       setIsFetching(true);
     }
     try {
@@ -5320,7 +5327,7 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
     // Feed sources from /api/feed (no shared source needed); shared mode requires selectedSourceId.
     if (!isFeedMode && sourceMode === 'shared' && !selectedSourceId) return;
     queueMicrotask(() => {
-      void handleFetch({ quiet: true, preserveSelection: true });
+      void handleFetch({ quiet: true, preserveSelection: true, showEmptyFeedSkeleton: isFeedMode });
     });
   }, [isFeedMode, sourceMode, selectedSourceId, isOffline, isDownloading, handleFetch, isLocalDriveSelection]);
 
@@ -5337,13 +5344,22 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
           void AsyncStorage.removeItem('feed_force_refresh');
           fetchingRef.current = false; // reset guard so handleFetch won't be skipped
         }
-        void handleFetch({ quiet: true, preserveSelection: true });
+        void handleFetch({ quiet: true, preserveSelection: true, showEmptyFeedSkeleton: true });
       });
       return;
     }
 
     void handleFetch({ quiet: true, preserveSelection: true });
   }, [isFeedMode, sourceMode, selectedSourceId, isOffline, isDownloading, handleFetch, isLocalDriveSelection]));
+
+  // If the feed is empty when it loses focus, prepare its loading state before
+  // the next focused render so the empty message cannot flash ahead of fetch.
+  useFocusEffect(useCallback(() => {
+    if (!isFeedMode) return;
+    return () => {
+      if (feedFilesCountRef.current === 0) setIsFetching(true);
+    };
+  }, [isFeedMode]));
 
   // Poll reactions/comments every 45 s while Feed tab is in focus, app is active, and server is online.
   useFocusEffect(useCallback(() => {
@@ -6512,7 +6528,33 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
           ) : null
         }
         ListEmptyComponent={
-          !isFetching && !(isFiltering && isSearching) ? (
+          isFeedMode && isFetching && files.length === 0 && serverStatus !== 'disconnected' ? (
+            <View accessibilityLabel="Loading feed" style={{ paddingHorizontal: Spacing.four, paddingTop: Spacing.three }}>
+              {[0, 1, 2].map((item) => (
+                <View
+                  key={item}
+                  style={{
+                    marginBottom: Spacing.four,
+                    padding: Spacing.three,
+                    borderRadius: Radius.lg,
+                    backgroundColor: colors.surface,
+                    borderWidth: 1,
+                    borderColor: colors.surfaceBorder,
+                  }}
+                >
+                  <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: Spacing.three }}>
+                    <View style={{ width: 38, height: 38, borderRadius: Radius.full, backgroundColor: colors.surfaceSoft }} />
+                    <View style={{ flex: 1, marginLeft: Spacing.two }}>
+                      <View style={{ width: '48%', height: 12, borderRadius: Radius.full, backgroundColor: colors.surfaceSoft, marginBottom: Spacing.one }} />
+                      <View style={{ width: '30%', height: 9, borderRadius: Radius.full, backgroundColor: colors.surfaceSoft }} />
+                    </View>
+                  </View>
+                  <View style={{ width: '100%', height: 220, borderRadius: Radius.md, backgroundColor: colors.surfaceSoft }} />
+                  <View style={{ width: '72%', height: 11, borderRadius: Radius.full, backgroundColor: colors.surfaceSoft, marginTop: Spacing.three }} />
+                </View>
+              ))}
+            </View>
+          ) : (!isFetching || (isFeedMode && serverStatus === 'disconnected')) && !(isFiltering && isSearching) ? (
             <View style={styles.emptyContainer}>
               <View style={[styles.emptyIconWrap, { backgroundColor: colors.primarySoft }]}>
                 <AppIcon
