@@ -17,6 +17,7 @@ from core.google_drive import EXPORT_FORMATS, GoogleDriveError, all_files as dri
 from core.path_utils import normalize_fs_path
 from core.security import verify_api_key_or_device_token
 from repositories import device_repo, file_repo, social_repo
+from services import library_service
 from services.preview_service import preview_service
 from services.thumbnail_service import thumbnail_service
 from storage.manager import get_storage
@@ -101,6 +102,13 @@ class DownloadZipRequest(BaseModel):
     device_id: str | None = None
     source_id: str | None = None
     filename: str | None = "backup_download.zip"
+
+
+class ManageLibraryFilesRequest(BaseModel):
+    device_id: str
+    paths: list[str] = []
+    folders: list[str] = []
+    missing_only: bool = False
 
 
 @router.get("/api/shared/google-drive/api-key")
@@ -198,12 +206,16 @@ def _fetch_drive_thumbnail(url: str) -> tuple[bytes, str]:
 async def list_files(
     device_id: str,
     prefix: str = "",
+    missing_only: bool = False,
     authorization: str = Header(None),
     token: str = Query(None),
 ):
     verify_api_key_or_device_token(authorization, token, device_id, device_repo.verify_device_token)
-    files = await asyncio.to_thread(file_repo.get_files_for_device, device_id, prefix)
-    return {"device_id": device_id, "files": files}
+    files = await asyncio.to_thread(library_service.list_device_files, device_id, prefix, missing_only)
+    resp: dict[str, Any] = {"device_id": device_id, "files": files}
+    if missing_only:
+        resp["missing_only"] = True
+    return resp
 
 
 @router.get("/files/browse")
@@ -212,14 +224,17 @@ async def browse_files(
     device_id: str,
     prefix: str = "",
     folder_path: str = "",
+    missing_only: bool = False,
     authorization: str = Header(None),
     token: str = Query(None),
 ):
     verify_api_key_or_device_token(authorization, token, device_id, device_repo.verify_device_token)
-    norm_prefix = (prefix or folder_path).strip("/")
-    norm_prefix = f"{norm_prefix}/" if norm_prefix else ""
-    folders, files = await asyncio.to_thread(file_repo.get_files_browse, device_id, norm_prefix)
-    return {"folders": folders, "files": files}
+    target_prefix = (prefix or folder_path).strip("/")
+    folders, files = await asyncio.to_thread(library_service.browse_device_files, device_id, target_prefix, missing_only)
+    resp: dict[str, Any] = {"folders": folders, "files": files}
+    if missing_only:
+        resp["missing_only"] = True
+    return resp
 
 
 @router.get("/api/files/search")
@@ -229,12 +244,62 @@ async def search_files(
     q: str = "",
     category: str = "all",
     limit: int = 100,
+    missing_only: bool = False,
     authorization: str = Header(None),
     token: str = Query(None),
 ):
     verify_api_key_or_device_token(authorization, token, device_id, device_repo.verify_device_token)
-    files = await asyncio.to_thread(file_repo.search_files_for_device, device_id, q, category, limit)
-    return {"device_id": device_id, "query": q, "files": files}
+    files = await asyncio.to_thread(library_service.search_device_files, device_id, q, category, limit, missing_only)
+    resp: dict[str, Any] = {"device_id": device_id, "query": q, "files": files}
+    if missing_only:
+        resp["missing_only"] = True
+    return resp
+
+
+@router.post("/api/files/remove")
+@router.post("/files/remove")
+async def remove_library_files(
+    body: ManageLibraryFilesRequest,
+    authorization: str = Header(None),
+    token: str = Query(None),
+):
+    """Soft-remove phone backup records from the database without touching disk files."""
+    if not (body.device_id or "").strip():
+        raise HTTPException(status_code=400, detail="Missing device_id")
+    verify_api_key_or_device_token(authorization, token, body.device_id, device_repo.verify_device_token)
+    if not body.paths and not body.folders:
+        raise HTTPException(status_code=400, detail="No files or folders selected")
+    return await asyncio.to_thread(
+        library_service.remove_or_delete_device_files,
+        body.device_id,
+        body.paths,
+        body.folders,
+        delete_disk=False,
+        missing_only=body.missing_only,
+    )
+
+
+@router.post("/api/files/delete")
+@router.post("/files/delete")
+async def delete_library_files(
+    body: ManageLibraryFilesRequest,
+    authorization: str = Header(None),
+    token: str = Query(None),
+):
+    """Hard-delete phone backup files from both disk and the database."""
+    if not (body.device_id or "").strip():
+        raise HTTPException(status_code=400, detail="Missing device_id")
+    verify_api_key_or_device_token(authorization, token, body.device_id, device_repo.verify_device_token)
+    if not body.paths and not body.folders:
+        raise HTTPException(status_code=400, detail="No files or folders selected")
+    return await asyncio.to_thread(
+        library_service.remove_or_delete_device_files,
+        body.device_id,
+        body.paths,
+        body.folders,
+        delete_disk=True,
+        missing_only=body.missing_only,
+    )
 
 
 @router.get("/api/files/download")
