@@ -336,6 +336,10 @@ export function getCachedBrowseFiles(prefix = '') {
   return _uiMemoryCache.browse[prefix] || null;
 }
 
+export function invalidateBrowseCache() {
+  _uiMemoryCache.browse = {};
+}
+
 export function getCachedBrowseSharedFiles(sourceId, prefix = '') {
   const key = `${sourceId}:${prefix}`;
   return _uiMemoryCache.browseShared[key] || null;
@@ -775,22 +779,24 @@ export async function listSharedFiles(sourceId, prefix = '') {
   return data.files ?? [];
 }
 
-export async function listServerFiles(prefix = '') {
+export async function listServerFiles(prefix = '', options = {}) {
+  const missingOnly = Boolean(options?.missingOnly);
   const data = await fetchJsonWithMeshRetry(async () => {
     const { ip, port, key, deviceId } = await getConfig();
     return {
-      url: `http://${ip}:${port}/files/list?device_id=${encodeURIComponent(deviceId)}${prefix ? `&prefix=${encodeURIComponent(prefix)}` : ''}`,
+      url: `http://${ip}:${port}/files/list?device_id=${encodeURIComponent(deviceId)}${prefix ? `&prefix=${encodeURIComponent(prefix)}` : ''}${missingOnly ? '&missing_only=true' : ''}`,
       options: { headers: { Authorization: `Bearer ${key}` } },
     };
   }, 30000);
   return data.files ?? [];
 }
 
-export async function searchFiles(query) {
+export async function searchFiles(query, options = {}) {
+  const missingOnly = Boolean(options?.missingOnly);
   const data = await fetchJsonWithMeshRetry(async () => {
     const { ip, port, key, deviceId } = await getConfig();
     return {
-      url: `http://${ip}:${port}/files/search?device_id=${encodeURIComponent(deviceId)}&q=${encodeURIComponent(query)}`,
+      url: `http://${ip}:${port}/files/search?device_id=${encodeURIComponent(deviceId)}&q=${encodeURIComponent(query)}${missingOnly ? '&missing_only=true' : ''}`,
       options: { headers: { Authorization: `Bearer ${key}` } },
     };
   }, 15000);
@@ -812,7 +818,8 @@ export async function searchSharedFiles(sourceId, query) {
   return data.files ?? [];
 }
 
-export async function browseFiles(prefix = '') {
+export async function browseFiles(prefix = '', options = {}) {
+  const missingOnly = Boolean(options?.missingOnly);
   const isServer = await isServerMode();
   if (!isServer) {
     return { folders: [], files: [] };
@@ -821,11 +828,12 @@ export async function browseFiles(prefix = '') {
     const res = await fetchJsonWithMeshRetry(async () => {
       const { ip, port, key, deviceId } = await getConfig();
       return {
-        url: `http://${ip}:${port}/files/browse?device_id=${encodeURIComponent(deviceId)}&prefix=${encodeURIComponent(prefix)}`,
+        url: `http://${ip}:${port}/files/browse?device_id=${encodeURIComponent(deviceId)}&prefix=${encodeURIComponent(prefix)}${missingOnly ? '&missing_only=true' : ''}`,
         options: { headers: { Authorization: `Bearer ${key}` } },
       };
     });
-    if (res && (Array.isArray(res.folders) || Array.isArray(res.files))) {
+    // Keep normal browse cache isolated from filtered missing-only views.
+    if (!missingOnly && res && (Array.isArray(res.folders) || Array.isArray(res.files))) {
       _uiMemoryCache.browse[prefix] = res;
     }
     return res;
@@ -835,6 +843,61 @@ export async function browseFiles(prefix = '') {
     }
     throw err;
   }
+}
+
+async function _manageServerFiles(endpoint, paths = [], options = {}) {
+  const isServer = await isServerMode();
+  if (!isServer) {
+    throw new Error('Server is offline. Connect to the backup server to manage backed-up files.');
+  }
+  const normalizedPaths = Array.isArray(paths) ? paths.filter(Boolean) : [];
+  const normalizedFolders = Array.isArray(options?.folders) ? options.folders.filter(Boolean) : [];
+  const missingOnly = Boolean(options?.missingOnly);
+  try {
+    const res = await fetchJsonWithMeshRetry(async () => {
+      const { ip, port, key, deviceId } = await getConfig();
+      return {
+        url: `http://${ip}:${port}${endpoint}`,
+        options: {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${key}`,
+          },
+          body: JSON.stringify({
+            device_id: deviceId,
+            paths: normalizedPaths,
+            folders: normalizedFolders,
+            missing_only: missingOnly,
+          }),
+        },
+      };
+    }, 60000);
+    invalidateBrowseCache();
+    invalidateMemoriesCache();
+    return res;
+  } catch (err) {
+    if (isNetworkFailure(err)) {
+      await setServerAvailable(false);
+    }
+    throw err;
+  }
+}
+
+/**
+ * Remove selected Phone backup entries from the server DB only (keeps disk files intact).
+ * Re-uploading the same file adds it back on the next backup sync.
+ */
+export async function removeServerFiles(paths = [], options = {}) {
+  return _manageServerFiles('/files/remove', paths, options);
+}
+
+/**
+ * Permanently delete selected Phone backup files from both server disk and DB.
+ * Re-uploading the same file adds it back on the next backup sync.
+ */
+export async function deleteServerFiles(paths = [], options = {}) {
+  return _manageServerFiles('/files/delete', paths, options);
 }
 
 export async function browseSharedFiles(sourceId, prefix = '') {
@@ -872,6 +935,16 @@ export async function browseSharedFiles(sourceId, prefix = '') {
 }
 
 
+async function _assertDownloadOk(result, destUri) {
+  if (!result || typeof result.status !== 'number' || result.status < 200 || result.status >= 300) {
+    if (destUri) {
+      await FileSystem.deleteAsync(destUri, { idempotent: true }).catch(() => undefined);
+    }
+    throw new Error(`Download failed (${result?.status ?? 'unknown'})`);
+  }
+  return result;
+}
+
 /**
  * Download a single file from the server.
  * @param {string} relativePath  — the path key as stored in the server DB
@@ -895,7 +968,8 @@ export async function downloadFile(relativePath, destUri, onProgress) {
         onProgress?.(progress.totalBytesWritten, progress.totalBytesExpectedToWrite);
       },
     );
-    return downloadResumable.downloadAsync();
+    const result = await downloadResumable.downloadAsync();
+    return _assertDownloadOk(result, destUri);
   });
 }
 
@@ -1045,7 +1119,8 @@ export async function downloadSharedFile(sourceId, relativePath, destUri, onProg
         onProgress?.(progress.totalBytesWritten, progress.totalBytesExpectedToWrite);
       },
     );
-    return downloadResumable.downloadAsync();
+    const result = await downloadResumable.downloadAsync();
+    return _assertDownloadOk(result, destUri);
   });
 }
 
@@ -1087,7 +1162,8 @@ export async function downloadShareFile(shareId, destUri, onProgress) {
         onProgress?.(progress.totalBytesWritten, progress.totalBytesExpectedToWrite);
       },
     );
-    return downloadResumable.downloadAsync();
+    const result = await downloadResumable.downloadAsync();
+    return _assertDownloadOk(result, destUri);
   });
 }
 

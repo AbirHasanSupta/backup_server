@@ -69,6 +69,8 @@ import {
   searchSharedFiles,
   listServerFiles,
   listSharedFiles,
+  removeServerFiles,
+  deleteServerFiles,
   reactToMedia,
   getFeed,
   getCachedFeed,
@@ -165,6 +167,7 @@ type RemoteFile = {
   reaction_counts?: Record<string, number>;
   user_reactions?: string[];
   is_video?: boolean;
+  missing_on_disk?: boolean;
   // Feed-only fields (device-to-device shares)
   kind?: 'share' | 'shared';
   is_device_share?: boolean;
@@ -2570,6 +2573,10 @@ function LibraryFilterBar({
   sortField,
   sortDir,
   onSortChange,
+  showMissingFilter = false,
+  missingOnly = false,
+  onToggleMissingOnly,
+  missingDisabled = false,
   colors,
 }: {
   query: string;
@@ -2580,6 +2587,10 @@ function LibraryFilterBar({
   sortField: SortField;
   sortDir: SortDir;
   onSortChange: (field: SortField, dir: SortDir) => void;
+  showMissingFilter?: boolean;
+  missingOnly?: boolean;
+  onToggleMissingOnly?: () => void;
+  missingDisabled?: boolean;
   colors: AppColors;
 }) {
   const [showSortMenu, setShowSortMenu] = useState(false);
@@ -2678,6 +2689,49 @@ function LibraryFilterBar({
         </View>
       )}
 
+      {showMissingFilter && onToggleMissingOnly && (
+        <View style={filterStyles.quickFilterRow}>
+          <TouchableOpacity
+            onPress={onToggleMissingOnly}
+            disabled={missingDisabled}
+            activeOpacity={0.75}
+            style={[
+              filterStyles.filterChip,
+              missingOnly
+                ? { backgroundColor: colors.warningSoft, borderColor: colors.warningBorder }
+                : { backgroundColor: colors.surfaceElevated, borderColor: colors.surfaceBorder },
+              missingDisabled && { opacity: 0.45 },
+            ]}
+            accessibilityRole="button"
+            accessibilityState={{ selected: missingOnly }}
+            accessibilityLabel="Filter files not on server disk"
+          >
+            <AppIcon
+              androidName="cloud_off"
+              iosName="icloud.slash"
+              color={missingOnly ? colors.warning : colors.textSecondary}
+              size={14}
+            />
+            <Text
+              style={[
+                filterStyles.filterChipText,
+                { color: missingOnly ? colors.warning : colors.textSecondary },
+              ]}
+            >
+              Not on disk
+            </Text>
+            {missingOnly && (
+              <View style={[filterStyles.filterChipDot, { backgroundColor: colors.warning }]} />
+            )}
+          </TouchableOpacity>
+          {missingOnly && (
+            <Text style={[filterStyles.missingHintText, { color: colors.textMuted }]} numberOfLines={1}>
+              In DB only · missing from disk
+            </Text>
+          )}
+        </View>
+      )}
+
       {isFiltering && (
         <Text style={[filterStyles.matchLabel, { color: colors.textMuted }]}>
           {matchCount.toLocaleString()} of {totalCount.toLocaleString()} {isFeed ? 'posts' : 'files'}
@@ -2745,6 +2799,34 @@ const filterStyles = StyleSheet.create({
   sortMenuItemText: { flex: 1, fontSize: TextScale.sm, fontWeight: '600' },
   sortDirection: { flexDirection: 'row', alignItems: 'center', gap: Spacing.one },
   sortDirectionText: { fontSize: TextScale.sm, fontWeight: '800' },
+  quickFilterRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.two,
+  },
+  filterChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: Spacing.three,
+    paddingVertical: 6,
+    borderRadius: Radius.full,
+    borderWidth: 1,
+  },
+  filterChipText: {
+    fontSize: TextScale.xs,
+    fontWeight: '700',
+  },
+  filterChipDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+  },
+  missingHintText: {
+    flex: 1,
+    fontSize: TextScale.xs,
+    fontWeight: '500',
+  },
   matchLabel: { fontSize: TextScale.xs, fontWeight: '600' },
 });
 
@@ -4070,6 +4152,7 @@ const TreeNodeView = React.memo(function TreeNodeView({
 
   if (!node.isFolder) {
     const isSelected = selectedPaths.has(node.key);
+    const isMissingOnDisk = Boolean(node.file?.missing_on_disk);
     const category = getFileCategory(node.name);
     const catMeta = categoryMeta(category);
 
@@ -4127,8 +4210,13 @@ const TreeNodeView = React.memo(function TreeNodeView({
             </View>
           </TouchableOpacity>
         ) : (
-          <View style={styles.fileIconWrap}>
-            <AppIcon androidName={catMeta.icon} iosName={catMeta.iosIcon} color={colors.primary} size={18} />
+          <View style={[styles.fileIconWrap, isMissingOnDisk && styles.fileIconWrapMissing]}>
+            <AppIcon
+              androidName={isMissingOnDisk ? 'cloud_off' : catMeta.icon}
+              iosName={isMissingOnDisk ? 'icloud.slash' : catMeta.iosIcon}
+              color={isMissingOnDisk ? colors.warning : colors.primary}
+              size={18}
+            />
           </View>
         )}
 
@@ -4138,6 +4226,14 @@ const TreeNodeView = React.memo(function TreeNodeView({
             <Text style={styles.fileSize}>{formatSize(node.file!.size)}</Text>
             <Text style={styles.fileDot}>·</Text>
             <Text style={styles.fileDate}>{formatDate(node.file!.uploaded_time ?? node.file!.modified_time)}</Text>
+            {isMissingOnDisk && (
+              <>
+                <Text style={styles.fileDot}>·</Text>
+                <View style={styles.missingRowBadge}>
+                  <Text style={styles.missingRowBadgeText}>Not on disk</Text>
+                </View>
+              </>
+            )}
           </View>
         </View>
 
@@ -4311,6 +4407,8 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
   const [gridPath, setGridPath] = useState<string[]>([]);
   const [expandedKeys, setExpandedKeys] = useState<Set<string>>(() => new Set());
   const [selectedPaths, setSelectedPaths] = useState<Set<string>>(new Set());
+  const selectedPathsRef = useRef(selectedPaths);
+  selectedPathsRef.current = selectedPaths;
   const [isFetching, setIsFetching] = useState(isFeedMode);
   const [isDownloading, setIsDownloading] = useState(false);
   const [downloadProgress, setDownloadProgress] = useState<{ current: number; total: number; fileName: string; bytesWritten: number; bytesTotal: number } | null>(null);
@@ -4376,11 +4474,21 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
 
   // Selection mode state
   const [selectionMode, setSelectionMode] = useState(false);
+  const [missingOnly, setMissingOnly] = useState(false);
+  const missingOnlyRef = useRef(missingOnly);
+  missingOnlyRef.current = missingOnly;
+  const [manageMenuVisible, setManageMenuVisible] = useState(false);
+  const [menuAnchorTop, setMenuAnchorTop] = useState<number | null>(null);
+  const moreBtnRef = useRef<View>(null);
+  const [isManagingFiles, setIsManagingFiles] = useState(false);
+  const [manageFeedback, setManageFeedback] = useState<string | null>(null);
+  const manageFeedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<RemoteFile[]>([]);
   const [isSearching, setIsSearching] = useState(false);
   const searchDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const searchGenRef = useRef(0);
+  const libraryFetchGenRef = useRef(0);
   const [refreshing, setRefreshing] = useState(false);
 
   // Feed interaction / sharing modals
@@ -4566,10 +4674,19 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
   const isOffline = serverStatus === 'disconnected' || serverStatus === 'unknown';
   const isLocalDriveSelection = sourceMode === 'shared' && String(selectedSourceId || '').startsWith('local_drive_');
 
+  const isPhoneBackupMode = !isFeedMode && sourceMode === 'phone';
+
   const handleModeChange = useCallback((mode: SourceMode) => {
     if (mode === sourceModeRef.current) return;
+    libraryFetchGenRef.current += 1;
+    expandingFoldersRef.current.clear();
     setGridPath([]);
     setSourceMode(mode);
+    if (mode !== 'phone') {
+      setMissingOnly(false);
+      missingOnlyRef.current = false;
+    }
+    setManageMenuVisible(false);
     setFiles([]);
     setTree(null);
     setExpandedKeys(new Set());
@@ -4657,7 +4774,7 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
     return [...searchResults].sort((a, b) => compareRemoteFiles(a, b, sortField, sortDir));
   }, [isFiltering, isFeedMode, searchQuery, baseFeedFiles, sortField, sortDir, searchResults]);
 
-  const runSearch = useCallback((query: string) => {
+  const runSearch = useCallback((query: string, missingOnlyOverride?: boolean) => {
     if (isFeedMode) return;
     const trimmed = query.trim();
     if (searchDebounceRef.current) clearTimeout(searchDebounceRef.current);
@@ -4667,13 +4784,14 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
       setIsSearching(false);
       return;
     }
+    const useMissingOnly = missingOnlyOverride ?? missingOnlyRef.current;
     searchDebounceRef.current = setTimeout(async () => {
       const generation = ++searchGenRef.current;
       setIsSearching(true);
       try {
         const results: RemoteFile[] = sourceMode === 'shared' && selectedSourceId
           ? await searchSharedFiles(selectedSourceId, trimmed)
-          : await searchFiles(trimmed);
+          : await searchFiles(trimmed, { missingOnly: sourceMode === 'phone' && useMissingOnly });
         if (generation !== searchGenRef.current || !restoreMountedRef.current) return;
         setSearchResults(results);
       } catch (err: any) {
@@ -4689,6 +4807,7 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
   useEffect(() => {
     return () => {
       if (searchDebounceRef.current) clearTimeout(searchDebounceRef.current);
+      if (manageFeedbackTimerRef.current) clearTimeout(manageFeedbackTimerRef.current);
     };
   }, []);
 
@@ -4902,8 +5021,22 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
     return result;
   }, [isFeedMode, isFiltering, filteredFiles, files, sortedTree]);
 
+  const filesByPath = useMemo(() => {
+    const map = new Map<string, RemoteFile>();
+    for (const f of files) {
+      if (f?.path) map.set(f.path, f);
+    }
+    for (const f of searchResults) {
+      if (f?.path && !map.has(f.path)) map.set(f.path, f);
+    }
+    for (const f of previewableFiles) {
+      if (f?.path && !map.has(f.path)) map.set(f.path, f);
+    }
+    return map;
+  }, [files, searchResults, previewableFiles]);
+
   // Fetch files from server
-  const handleFetch = useCallback(async (opts?: { quiet?: boolean; ignoreOffline?: boolean; preserveSelection?: boolean; showEmptyFeedSkeleton?: boolean }) => {
+  const handleFetch = useCallback(async (opts?: { quiet?: boolean; ignoreOffline?: boolean; preserveSelection?: boolean; showEmptyFeedSkeleton?: boolean; missingOnly?: boolean }) => {
     if (fetchingRef.current || isDownloading) return;
     if (!opts?.ignoreOffline && isOffline && !isFeedMode && !isLocalDriveSelection) return;
     if (sourceMode === 'shared' && !selectedSourceId) {
@@ -4911,6 +5044,8 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
       return;
     }
     fetchingRef.current = true;
+    const fetchGen = ++libraryFetchGenRef.current;
+    const useMissingOnly = !isFeedMode && sourceMode === 'phone' && (opts?.missingOnly ?? missingOnlyRef.current);
 
     // SWR Fast Rendering: check in-memory cache to render instantly without blocking spinner
     let hasCachedData = false;
@@ -4923,7 +5058,7 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
         setTree(null);
         hasCachedData = true;
       }
-    } else {
+    } else if (!useMissingOnly) {
       const cachedBrowse: any = sourceMode === 'shared'
         ? (selectedSourceId ? getCachedBrowseSharedFiles(selectedSourceId, '') : null)
         : getCachedBrowseFiles('');
@@ -4938,6 +5073,7 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
           reaction_counts: f.reaction_counts,
           user_reactions: f.user_reactions,
           is_video: f.is_video,
+          missing_on_disk: Boolean(f.missing_on_disk),
         }));
         const newRoot = buildRootFromBrowse(cachedBrowse);
         setTree(newRoot);
@@ -4956,7 +5092,7 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
       await loadServerConfig();
       if (isFeedMode) {
         const feedData = await getFeed(0, 50);
-        if (!restoreMountedRef.current) return;
+        if (!restoreMountedRef.current || fetchGen !== libraryFetchGenRef.current) return;
         const feedItems = feedData.items || [];
         setFiles(buildFeedDisplayList(feedItems, sortField, sortDir));
         setFeedOffset(feedItems.length);
@@ -4965,8 +5101,11 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
       } else {
         const data = sourceMode === 'shared'
           ? await browseSharedFiles(selectedSourceId!)
-          : await browseFiles('');
-        if (!restoreMountedRef.current) return;
+          : await browseFiles('', { missingOnly: useMissingOnly });
+        if (!restoreMountedRef.current || fetchGen !== libraryFetchGenRef.current) return;
+        if (!isLocalDriveSelection && serverStatusRef.current !== 'connected') {
+          setServerStatus('connected');
+        }
 
         const rootFiles: RemoteFile[] = (data.files || []).map((f: any) => ({
           path: f.path,
@@ -4978,6 +5117,7 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
           reaction_counts: f.reaction_counts,
           user_reactions: f.user_reactions,
           is_video: f.is_video,
+          missing_on_disk: Boolean(f.missing_on_disk),
         }));
         const newRoot = buildRootFromBrowse(data);
         if (opts?.preserveSelection) {
@@ -5465,6 +5605,28 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
   }, [isFeedMode, previewableFiles]);
 
   const handlePreview = useCallback((file: RemoteFile, postItems?: RemoteFile[]) => {
+    if (!isFeedMode && file.missing_on_disk) {
+      hapticLight();
+      Alert.alert(
+        'Not on server disk',
+        'This entry is still in the Phone backup database, but the file is missing from server disk.',
+        [
+          { text: 'OK', style: 'cancel' },
+          {
+            text: 'Select item',
+            onPress: () => {
+              setSelectionMode(true);
+              setSelectedPaths(prev => {
+                const next = new Set(prev);
+                next.add(file.path);
+                return next;
+              });
+            },
+          },
+        ]
+      );
+      return;
+    }
     setWarmPreviewFile(file);
     if (isFeedMode && postItems && postItems.length > 0) {
       setFeedPreviewItems(postItems);
@@ -5553,15 +5715,27 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
         next.add(nodeKey);
         return next;
       });
+      const missingSnap = missingOnlyRef.current;
+      const sourceSnap = sourceModeRef.current;
+      const expandGen = libraryFetchGenRef.current;
       try {
         const data = sourceMode === 'shared'
           ? await browseSharedFiles(selectedSourceId!, nodeKey)
-          : await browseFiles(nodeKey);
+          : await browseFiles(nodeKey, { missingOnly: sourceMode === 'phone' && missingSnap });
+        if (
+          !restoreMountedRef.current ||
+          missingOnlyRef.current !== missingSnap ||
+          sourceModeRef.current !== sourceSnap ||
+          libraryFetchGenRef.current !== expandGen
+        ) {
+          return false;
+        }
         const childNodes: TreeNode[] = [
           ...(data.folders || []).map(nodeFromBrowseFolder),
           ...(data.files || []).map((f: any) => nodeFromBrowseFile({
             path: f.path, size: f.size, modified_time: f.modified_time,
             sha256: f.sha256, uploaded_time: f.uploaded_time,
+            missing_on_disk: Boolean(f.missing_on_disk),
           })),
         ];
         setTree(prev => prev ? replaceNodeChildren(prev, nodeKey, childNodes) : prev);
@@ -5625,7 +5799,9 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
       if (sourceModeRef.current === 'shared' && selectedSourceId) {
         fetched = await listSharedFiles(selectedSourceId, node.key);
       } else {
-        fetched = await listServerFiles(node.key);
+        fetched = await listServerFiles(node.key, {
+          missingOnly: sourceModeRef.current === 'phone' && missingOnlyRef.current,
+        });
       }
       if (fetched.length > 0) {
         setFiles(prev => {
@@ -5725,7 +5901,9 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
       if (sourceModeRef.current === 'shared' && selectedSourceId) {
         allFiles = await listSharedFiles(selectedSourceId);
       } else {
-        allFiles = await listServerFiles('');
+        allFiles = await listServerFiles('', {
+          missingOnly: sourceModeRef.current === 'phone' && missingOnlyRef.current,
+        });
       }
       if (allFiles.length > 0) {
         setFiles(allFiles);
@@ -5756,18 +5934,25 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
 
   // Download files
   const handleDownloadFiles = useCallback(async (pathSet: Set<string>) => {
-    if (pathSet.size === 0 || downloadActiveRef.current) return;
-    const hasOnlyLocalFiles = Array.from(pathSet).every(path => {
-      const f = previewableFiles.find(x => x.path === path) || files.find(x => x.path === path);
+    const pathsToDownload = Array.from(pathSet).filter(Boolean);
+    if (pathsToDownload.length === 0 || downloadActiveRef.current) return;
+    const hasOnlyLocalFiles = pathsToDownload.every(path => {
+      const f = filesByPath.get(path);
       return Boolean((f as any)?.uri);
     });
     const isDriveSource = sourceMode === 'shared' && String(selectedSourceId || '').startsWith('local_drive_');
-    if (!hasOnlyLocalFiles && !isDriveSource && (serverStatus === 'disconnected' || serverStatus === 'unknown')) {
-      Alert.alert('Offline', 'Connect to a server before downloading files.');
-      return;
+    if (!hasOnlyLocalFiles && !isDriveSource && (serverStatusRef.current === 'disconnected' || serverStatusRef.current === 'unknown')) {
+      const reachableNow = await checkServerReachable({ timeoutMs: 2000 }).catch(() => false);
+      if (!restoreMountedRef.current) return;
+      if (reachableNow) {
+        setServerStatus('connected');
+      } else {
+        Alert.alert('Offline', 'Connect to a server before downloading files.');
+        return;
+      }
     }
     downloadActiveRef.current = true;
-    const total = pathSet.size;
+    const total = pathsToDownload.length;
     // Set progress immediately so the banner mounts with isDownloading and
     // the layout never flips between "downloading chrome" and an empty gap.
     setDownloadProgress({
@@ -5800,10 +5985,10 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
 
       let completed = 0;
 
-      for (const path of pathSet) {
+      for (const path of pathsToDownload) {
         if (!downloadActiveRef.current) return;
 
-        const fileInfo = previewableFiles.find(f => f.path === path) || files.find(f => f.path === path);
+        const fileInfo = filesByPath.get(path);
         const displayName = path.split(/[/\\]/).pop() ?? path;
         const knownSize = fileInfo?.size || 0;
         publishProgress(completed, displayName, 0, knownSize);
@@ -5857,7 +6042,8 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
           };
 
           if (isMedia && canSaveToGallery) {
-            const tmpUri = FileSystem.cacheDirectory + 'restore_tmp_' + getCurrentTimestamp() + '_' + displayName;
+            const safeTmpName = displayName.replace(/[^a-zA-Z0-9._-]/g, '_') || `file_${completed}`;
+            const tmpUri = `${FileSystem.cacheDirectory}restore_tmp_${getCurrentTimestamp()}_${completed}_${safeTmpName}`;
             if (fileInfo?.share_id != null) {
               await downloadShareFile(fileInfo.share_id as any, tmpUri, onFileProgress);
             } else if (sourceMode === 'shared' && selectedSourceId) {
@@ -5943,7 +6129,7 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
         setDownloadProgress(null);
       }
     }
-  }, [files, previewableFiles, sourceMode, selectedSourceId, serverStatus, sharedSources]);
+  }, [filesByPath, sourceMode, selectedSourceId, sharedSources]);
 
   const handleDownloadSingle = useCallback(async (file: RemoteFile) => {
     closePreview();
@@ -5956,10 +6142,131 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
     }, 300);
   }, [closePreview, handleDownloadFiles]);
 
-  const handleDownload = useCallback(
-    () => handleDownloadFiles(selectedPaths),
-    [handleDownloadFiles, selectedPaths],
-  );
+  const handleDownload = useCallback(() => {
+    hapticLight();
+    void handleDownloadFiles(selectedPathsRef.current);
+  }, [handleDownloadFiles]);
+
+  const showManageFeedback = useCallback((message: string) => {
+    if (manageFeedbackTimerRef.current) clearTimeout(manageFeedbackTimerRef.current);
+    setManageFeedback(message);
+    manageFeedbackTimerRef.current = setTimeout(() => {
+      if (restoreMountedRef.current) setManageFeedback(null);
+    }, 3200);
+  }, []);
+
+  const handleToggleMissingOnly = useCallback(async () => {
+    if (!isPhoneBackupMode || isDownloading || isManagingFiles) return;
+    hapticSelection();
+    fetchingRef.current = false;
+    libraryFetchGenRef.current += 1;
+    expandingFoldersRef.current.clear();
+    const next = !missingOnlyRef.current;
+    missingOnlyRef.current = next;
+    setMissingOnly(next);
+    setManageMenuVisible(false);
+    setGridPath([]);
+    setExpandedKeys(new Set());
+    setSelectedPaths(new Set());
+    setSelectionMode(false);
+    setSearchResults([]);
+    await handleFetch({ quiet: false, missingOnly: next });
+    if (searchQuery.trim()) {
+      runSearch(searchQuery, next);
+    }
+  }, [isPhoneBackupMode, isDownloading, isManagingFiles, handleFetch, searchQuery, runSearch]);
+
+  const executeManageSelectedFiles = useCallback(async (deleteDisk: boolean) => {
+    if (!isPhoneBackupMode || isManagingFiles || selectedPaths.size === 0) return;
+    const paths = Array.from(selectedPaths);
+    const useMissingOnly = missingOnlyRef.current;
+    setIsManagingFiles(true);
+    try {
+      const res = deleteDisk
+        ? await deleteServerFiles(paths, { missingOnly: useMissingOnly })
+        : await removeServerFiles(paths, { missingOnly: useMissingOnly });
+
+      if (!restoreMountedRef.current) return;
+
+      const failedDiskPaths: string[] = Array.isArray(res?.failed_disk_paths) ? res.failed_disk_paths : [];
+      const removedDb = Number(res?.removed_from_db ?? 0);
+      const deletedDiskCount = Number(res?.deleted_from_disk ?? 0);
+
+      setSelectedPaths(new Set());
+      setSelectionMode(false);
+      setGridPath([]);
+
+      if (searchQuery.trim()) {
+        const removedSet = new Set(paths);
+        const failedSet = new Set(failedDiskPaths);
+        setSearchResults(prev => prev.filter(item => !removedSet.has(item.path) || failedSet.has(item.path)));
+        try {
+          const freshSearch = await searchFiles(searchQuery.trim(), { missingOnly: useMissingOnly });
+          if (restoreMountedRef.current) setSearchResults(freshSearch);
+        } catch {
+          // Keep optimistically filtered results if immediate re-search fails
+        }
+      }
+
+      fetchingRef.current = false;
+      await handleFetch({ quiet: true, missingOnly: useMissingOnly });
+
+      if (failedDiskPaths.length > 0) {
+        hapticError();
+        Alert.alert(
+          'Completed with warnings',
+          `Removed ${removedDb} database ${removedDb === 1 ? 'entry' : 'entries'} and deleted ${deletedDiskCount} ${deletedDiskCount === 1 ? 'file' : 'files'} from disk, but ${failedDiskPaths.length} ${failedDiskPaths.length === 1 ? 'file' : 'files'} could not be deleted from disk.`
+        );
+      } else {
+        hapticSuccess();
+        const affected = deleteDisk ? (deletedDiskCount || removedDb) : removedDb;
+        showManageFeedback(
+          deleteDisk
+            ? `Deleted ${affected} ${affected === 1 ? 'file' : 'files'} from disk and list`
+            : `Removed ${affected} ${affected === 1 ? 'file' : 'files'} from backup list`
+        );
+      }
+    } catch (err: any) {
+      if (!restoreMountedRef.current) return;
+      hapticError();
+      Alert.alert(
+        deleteDisk ? 'Delete Failed' : 'Remove Failed',
+        sanitizeErrorMessage(err, deleteDisk ? 'Could not delete selected files from disk.' : 'Could not remove selected files from the list.')
+      );
+    } finally {
+      if (restoreMountedRef.current) setIsManagingFiles(false);
+    }
+  }, [isPhoneBackupMode, isManagingFiles, selectedPaths, searchQuery, handleFetch, showManageFeedback]);
+
+  const handleConfirmManageFiles = useCallback((deleteDisk: boolean) => {
+    setManageMenuVisible(false);
+    if (!isPhoneBackupMode || isManagingFiles || selectedPaths.size === 0) return;
+    if (isOffline) {
+      Alert.alert('Server Offline', 'Connect to the backup server to manage Phone backup files.');
+      return;
+    }
+    const count = selectedPaths.size;
+    const noun = count === 1 ? 'file' : 'files';
+    if (deleteDisk) {
+      Alert.alert(
+        'Delete from disk?',
+        `Permanently delete ${count} ${noun} from both the server disk and the Phone backup list? Re-uploading the ${noun} will add ${count === 1 ? 'it' : 'them'} back.`,
+        [
+          { text: 'Cancel', style: 'cancel' },
+          { text: 'Delete from disk', style: 'destructive', onPress: () => { void executeManageSelectedFiles(true); } },
+        ]
+      );
+    } else {
+      Alert.alert(
+        'Remove from backup list?',
+        `Remove ${count} ${noun} from the Phone backup list? The actual ${noun} will stay on server disk and will reappear if uploaded again.`,
+        [
+          { text: 'Cancel', style: 'cancel' },
+          { text: 'Remove', style: 'default', onPress: () => { void executeManageSelectedFiles(false); } },
+        ]
+      );
+    }
+  }, [isPhoneBackupMode, isManagingFiles, selectedPaths.size, isOffline, executeManageSelectedFiles]);
 
   const selectedVideoFiles = useMemo<RemoteFile[]>(() => {
     if (selectedPaths.size === 0) return [];
@@ -6111,8 +6418,15 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
     return buildVideoPreviewUrl(serverConfig, warmPreviewFile.path, sourceMode, selectedSourceId);
   }, [warmPreviewFile, serverConfig, sourceMode, selectedSourceId]);
 
-  const fetchDisabled = isFetching || isDownloading || (isOffline && !isLocalDriveSelection) ||
+  const fetchDisabled = isFetching || isDownloading || isManagingFiles || (isOffline && !isLocalDriveSelection) ||
     (sourceMode === 'shared' && !selectedSourceId);
+
+  const treeTotalCount = useMemo(
+    () => (tree?.children ?? []).reduce((sum, node) => sum + (node.fileCount || (node.isFolder ? 0 : 1)), 0),
+    [tree],
+  );
+  const libraryDisplayTotal = Math.max(files.length, treeTotalCount);
+  const hasLibraryEntries = files.length > 0 || Boolean(tree?.children.length);
 
   // Single overall progress: finished files + current file byte fraction.
   const downloadPercent = useMemo(() => {
@@ -6194,11 +6508,17 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
                       ? `P2P Wi-Fi Active • ${pairedPeers.length} peer${pairedPeers.length === 1 ? '' : 's'} paired`
                       : 'Standalone P2P Mode • Server offline'
                     : 'Connected to Desktop Server'
-                : files.length > 0
+                : isPhoneBackupMode && missingOnly
                   ? isFiltering
-                    ? `${filteredFiles.length.toLocaleString()} matching of ${files.length.toLocaleString()} files`
-                    : `${files.length.toLocaleString()} files on server`
-                  : 'Download files from server'}
+                    ? `${filteredFiles.length.toLocaleString()} matching missing ${filteredFiles.length === 1 ? 'file' : 'files'}`
+                    : libraryDisplayTotal > 0
+                      ? `${libraryDisplayTotal.toLocaleString()} ${libraryDisplayTotal === 1 ? 'file' : 'files'} missing on disk`
+                      : 'No missing files on server disk'
+                  : hasLibraryEntries
+                    ? isFiltering
+                      ? `${filteredFiles.length.toLocaleString()} matching of ${libraryDisplayTotal.toLocaleString()} files`
+                      : `${libraryDisplayTotal.toLocaleString()} files on server`
+                    : 'Download files from server'}
             </Text>
           </View>
           <View style={styles.headerButtons}>
@@ -6238,8 +6558,8 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
                 </>
               )}
             </AnimatedPressable>
-            {files.length > 0 && !isFeedMode && (
-              <AnimatedPressable onPress={selectAll} style={[styles.actionBtn, isOffline && styles.disabledBtn]} disabled={isDownloading || isOffline} scaleDown={0.92} haptic>
+            {hasLibraryEntries && !isFeedMode && (
+              <AnimatedPressable onPress={selectAll} style={[styles.actionBtn, (isOffline || isManagingFiles) && styles.disabledBtn]} disabled={isDownloading || isManagingFiles || isOffline} scaleDown={0.92} haptic>
                 <AppIcon androidName="select_all" iosName="checkmark.circle" color={isOffline ? colors.textMuted : colors.primary} size={16} />
                 <Text style={[styles.actionBtnText, { color: isOffline ? colors.textMuted : colors.primary }]}>
                   {isFiltering
@@ -6272,11 +6592,15 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
             query={searchQuery}
             onQueryChange={(q) => { setSearchQuery(q); runSearch(q); }}
             matchCount={filteredFiles.length}
-            totalCount={files.length}
+            totalCount={libraryDisplayTotal}
             isFeed={isFeedMode}
             sortField={sortField}
             sortDir={sortDir}
             onSortChange={handleSortChange}
+            showMissingFilter={isPhoneBackupMode}
+            missingOnly={missingOnly}
+            onToggleMissingOnly={() => { void handleToggleMissingOnly(); }}
+            missingDisabled={isFetching || isDownloading || isManagingFiles || isOffline}
             colors={colors}
           />
           )}
@@ -6319,26 +6643,87 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
           {/* Selection Info Bar */}
           {selectedPaths.size > 0 && !isDownloading && (
             <View style={[styles.selectionBar, { borderColor: colors.surfaceBorder }]}>
-              <AppIcon androidName="check_circle" iosName="checkmark.circle" color={colors.primary} size={16} />
-              <Text style={[styles.selectionBarText, { color: colors.primary }]}>
-                {selectedPaths.size} {selectedPaths.size === 1 ? 'file' : 'files'} selected
+              {isManagingFiles ? (
+                <ActivityIndicator size="small" color={colors.primary} />
+              ) : (
+                <AppIcon androidName="check_circle" iosName="checkmark.circle" color={colors.primary} size={16} />
+              )}
+              <Text style={[styles.selectionBarText, { color: colors.primary }]} numberOfLines={1}>
+                {isManagingFiles
+                  ? 'Updating…'
+                  : `${selectedPaths.size} ${selectedPaths.size === 1 ? 'file' : 'files'} selected`}
               </Text>
-              {selectedVideoFiles.length > 0 && (
+              {selectedVideoFiles.length > 0 && !isManagingFiles && !(isPhoneBackupMode && (missingOnly || Array.from(selectedPaths).every(p => Boolean(filesByPath.get(p)?.missing_on_disk)))) && (
                 <TouchableOpacity
                   onPress={handleOpenInReels}
                   style={[styles.reelsSelBtn, { backgroundColor: colors.primarySoft }]}
                   activeOpacity={0.75}
                 >
                   <AppIcon androidName="movie" iosName="play.rectangle" color={colors.primary} size={15} />
-                  <Text style={[styles.reelsSelText, { color: colors.primary }]}>Open in Reels</Text>
+                  <Text style={[styles.reelsSelText, { color: colors.primary }]}>Reels</Text>
                 </TouchableOpacity>
               )}
               <TouchableOpacity
-                onPress={() => { setSelectedPaths(new Set()); setSelectionMode(false); }}
-                style={styles.clearSelBtn}
+                onPress={() => { setSelectedPaths(new Set()); setSelectionMode(false); setManageMenuVisible(false); }}
+                disabled={isManagingFiles}
+                style={[styles.clearSelBtn, isManagingFiles && styles.disabledBtn]}
               >
                 <Text style={[styles.clearSelText, { color: colors.textSecondary }]}>Clear</Text>
               </TouchableOpacity>
+              {isPhoneBackupMode && (
+                <View ref={moreBtnRef} collapsable={false}>
+                  <TouchableOpacity
+                    onPress={() => {
+                      hapticLight();
+                      if (manageMenuVisible) {
+                        setManageMenuVisible(false);
+                        return;
+                      }
+                      if (moreBtnRef.current?.measureInWindow) {
+                        moreBtnRef.current.measureInWindow((_x, y, _w, h) => {
+                          if (!restoreMountedRef.current || selectedPathsRef.current.size === 0) return;
+                          const safeY = typeof y === 'number' ? y : insets.top + 130;
+                          const safeH = typeof h === 'number' ? h : 34;
+                          const computedTop = Math.min(Math.max(safeY + safeH + 6, insets.top + 56), SCREEN_H - 250);
+                          setMenuAnchorTop(computedTop);
+                          setManageMenuVisible(true);
+                        });
+                      } else {
+                        setMenuAnchorTop(insets.top + 180);
+                        setManageMenuVisible(true);
+                      }
+                    }}
+                    disabled={isOffline || isManagingFiles}
+                    activeOpacity={0.75}
+                    hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                    style={[
+                      styles.moreMenuBtn,
+                      {
+                        backgroundColor: manageMenuVisible ? colors.primarySoft : colors.surfaceElevated,
+                        borderColor: manageMenuVisible ? colors.primary : colors.surfaceBorder,
+                      },
+                      (isOffline || isManagingFiles) && styles.disabledBtn,
+                    ]}
+                    accessibilityRole="button"
+                    accessibilityLabel="Phone backup selection options"
+                  >
+                    <AppIcon
+                      androidName="more_vert"
+                      iosName="ellipsis"
+                      color={manageMenuVisible ? colors.primary : colors.text}
+                      size={18}
+                    />
+                  </TouchableOpacity>
+                </View>
+              )}
+            </View>
+          )}
+          {manageFeedback && (
+            <View style={[styles.manageFeedbackBanner, { backgroundColor: colors.successSoft, borderColor: colors.surfaceBorder }]}>
+              <AppIcon androidName="check_circle" iosName="checkmark.circle.fill" color={colors.success} size={15} />
+              <Text style={[styles.manageFeedbackText, { color: colors.success }]} numberOfLines={1}>
+                {manageFeedback}
+              </Text>
             </View>
           )}
         </ReAnimated.View>
@@ -6402,9 +6787,10 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
             const isSelected = selectedPaths.has(node.key);
             const category = node.isFolder ? 'other' : getFileCategory(node.name);
             const file = node.file;
-            const thumbUrl = file && (category === 'image' || category === 'video') && serverConfig
+            const isMissingOnDisk = Boolean(file?.missing_on_disk);
+            const thumbUrl = !isMissingOnDisk && file && (category === 'image' || category === 'video') && serverConfig
               ? buildThumbnailUrl(serverConfig, file.path, sourceMode, sourceMode === 'shared' ? selectedSourceId : undefined)
-              : (file?.uri || '');
+              : (isMissingOnDisk ? '' : (file?.uri || ''));
             const press = () => {
               if (selectionMode) {
                 void handleToggleNode(node);
@@ -6425,14 +6811,19 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
                 accessibilityRole="button"
                 accessibilityLabel={node.isFolder ? `Open folder ${node.name}` : `Preview ${node.name}`}
               >
-                <View style={[styles.gridTileMedia, { backgroundColor: colors.surfaceSoft }]}>
+                <View style={[styles.gridTileMedia, { backgroundColor: isMissingOnDisk ? colors.warningSoft : colors.surfaceSoft }]}>
                   {thumbUrl ? <Image source={{ uri: thumbUrl }} style={styles.gridTileImage} contentFit="cover" transition={120} /> : (
                     <AppIcon
-                      androidName={node.isFolder ? 'folder' : categoryMeta(category).icon}
-                      iosName={node.isFolder ? 'folder.fill' : categoryMeta(category).iosIcon}
-                      color={node.isFolder ? colors.primary : colors.textMuted}
+                      androidName={node.isFolder ? 'folder' : (isMissingOnDisk ? 'cloud_off' : categoryMeta(category).icon)}
+                      iosName={node.isFolder ? 'folder.fill' : (isMissingOnDisk ? 'icloud.slash' : categoryMeta(category).iosIcon)}
+                      color={node.isFolder ? colors.primary : (isMissingOnDisk ? colors.warning : colors.textMuted)}
                       size={node.isFolder ? 36 : 30}
                     />
+                  )}
+                  {isMissingOnDisk && (
+                    <View style={[styles.gridMissingBadge, { backgroundColor: colors.warningSoft, borderColor: colors.warningBorder }]}>
+                      <Text style={[styles.gridMissingBadgeText, { color: colors.warning }]}>Missing</Text>
+                    </View>
                   )}
                   {!node.isFolder && category === 'video' && (
                     <View style={styles.gridVideoBadge}><AppIcon androidName="play_arrow" iosName="play.fill" color="#fff" size={17} /></View>
@@ -6480,7 +6871,7 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
         automaticallyAdjustKeyboardInsets={true}
-        extraData={isFeedMode ? undefined : [selectedPaths, expandedKeys]}
+        extraData={isFeedMode ? undefined : [selectedPaths, expandedKeys, loadingNodeKeys, missingOnly]}
         refreshControl={
           isDownloading ? undefined : (
             <RefreshControl
@@ -6556,11 +6947,11 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
             </View>
           ) : (!isFetching || (isFeedMode && serverStatus === 'disconnected')) && !(isFiltering && isSearching) ? (
             <View style={styles.emptyContainer}>
-              <View style={[styles.emptyIconWrap, { backgroundColor: colors.primarySoft }]}>
+              <View style={[styles.emptyIconWrap, { backgroundColor: (!isFeedMode && isPhoneBackupMode && missingOnly && !isFiltering) ? colors.successSoft : colors.primarySoft }]}>
                 <AppIcon
-                  androidName={isFiltering ? 'search' : isFeedMode ? 'dynamic_feed' : 'cloud_download'}
-                  iosName={isFiltering ? 'magnifyingglass' : isFeedMode ? 'rectangle.stack' : 'icloud.and.arrow.down'}
-                  color={colors.primary}
+                  androidName={isFiltering ? 'search' : isFeedMode ? 'dynamic_feed' : (isPhoneBackupMode && missingOnly) ? 'check_circle' : 'cloud_download'}
+                  iosName={isFiltering ? 'magnifyingglass' : isFeedMode ? 'rectangle.stack' : (isPhoneBackupMode && missingOnly) ? 'checkmark.circle.fill' : 'icloud.and.arrow.down'}
+                  color={(!isFeedMode && isPhoneBackupMode && missingOnly && !isFiltering) ? colors.success : colors.primary}
                   size={36}
                   fallback={isFiltering ? '?' : '⬇️'}
                 />
@@ -6569,8 +6960,12 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
                 {feedDeviceFilter
                   ? 'No posts yet'
                   : isFiltering
-                    ? isFeedMode ? 'No matching posts' : 'No matching files'
-                    : isFeedMode ? 'Your feed is empty' : 'No files fetched'}
+                    ? isFeedMode ? 'No matching posts' : (isPhoneBackupMode && missingOnly ? 'No matching missing files' : 'No matching files')
+                    : isFeedMode
+                      ? 'Your feed is empty'
+                      : (isPhoneBackupMode && missingOnly)
+                        ? 'All backed-up files are on disk'
+                        : 'No files fetched'}
               </Text>
               <Text style={styles.emptySubtitle}>
                 {feedDeviceFilter
@@ -6579,10 +6974,22 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
                     ? 'Try a different search term.'
                     : isFeedMode
                       ? 'Shared photos and videos from connected devices will appear here.'
-                      : sourceMode === 'shared' && !selectedSourceId
-                        ? 'Select a shared folder above, then tap Fetch.'
-                        : 'Tap Fetch to see files available on the server.'}
+                      : (isPhoneBackupMode && missingOnly)
+                        ? 'Every file in the Phone backup database is currently present on the server disk.'
+                        : sourceMode === 'shared' && !selectedSourceId
+                          ? 'Select a shared folder above, then tap Fetch.'
+                          : 'Tap Fetch to see files available on the server.'}
               </Text>
+              {!isFeedMode && isPhoneBackupMode && missingOnly && !isFiltering && (
+                <TouchableOpacity
+                  style={[styles.emptyCtaBtn, { backgroundColor: colors.primary }]}
+                  onPress={() => { void handleToggleMissingOnly(); }}
+                  activeOpacity={0.85}
+                >
+                  <AppIcon androidName="folder_open" iosName="folder" color="#fff" size={16} />
+                  <Text style={styles.emptyCtaBtnText}>Show all files</Text>
+                </TouchableOpacity>
+              )}
               {isFeedMode && !isFiltering && !feedDeviceFilter && (
                 <TouchableOpacity
                   style={[styles.emptyCtaBtn, { backgroundColor: colors.primary }]}
@@ -6599,16 +7006,21 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
       />
       </View>
 
-      {/* Bottom Action Bar (Share & Download) */}
-      {selectedPaths.size > 0 && !isDownloading && (() => {
+      {/* Bottom Action Bar (Share & Download, or Remove & Delete when selected items are missing on disk) */}
+      {selectedPaths.size > 0 && !isDownloading && !isManagingFiles && (() => {
         const hasOnlyLocalFiles = Array.from(selectedPaths).every(p => {
-          const f = previewableFiles.find(x => x.path === p) || files.find(x => x.path === p);
+          const f = filesByPath.get(p);
           return Boolean((f as any)?.uri);
         });
-        const isDownloadDisabled = isOffline && !hasOnlyLocalFiles;
+        const allSelectedMissing = isPhoneBackupMode && (
+          missingOnly ||
+          Array.from(selectedPaths).every(p => Boolean(filesByPath.get(p)?.missing_on_disk))
+        );
+        const isDownloadDisabled = isOffline && !hasOnlyLocalFiles && !isLocalDriveSelection;
         const isShareDisabled = isOffline;
 
         const onSharePress = () => {
+          hapticLight();
           if (selectedPaths.size > MAX_SHARE_POST_FILES) {
             Alert.alert('Too many files', `You can share up to ${MAX_SHARE_POST_FILES} files in a single post.`);
             return;
@@ -6616,27 +7028,60 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
           setShareModalVisible(true);
         };
 
+        if (allSelectedMissing) {
+          return (
+            <View collapsable={false} style={[styles.fabContainer, { bottom: BottomTabInset + Spacing.four }]}>
+              <TouchableOpacity
+                activeOpacity={0.82}
+                style={[styles.fabBtn, { backgroundColor: colors.surface, borderWidth: 1.5, borderColor: colors.warningBorder }, isOffline && styles.disabledBtn]}
+                onPress={() => { hapticLight(); handleConfirmManageFiles(false); }}
+                disabled={isOffline}
+                accessibilityRole="button"
+                accessibilityLabel="Remove selected missing files from backup list"
+              >
+                <AppIcon androidName="delete_sweep" iosName="minus.circle" color={colors.warning} size={18} />
+                <Text style={[styles.fabShareText, { color: colors.warning }]}>Remove</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                activeOpacity={0.82}
+                style={[styles.fabBtn, { backgroundColor: colors.error }, isOffline && styles.disabledBtn]}
+                onPress={() => { hapticLight(); handleConfirmManageFiles(true); }}
+                disabled={isOffline}
+                accessibilityRole="button"
+                accessibilityLabel="Delete selected files from server disk and backup list"
+              >
+                <AppIcon androidName="delete_forever" iosName="trash.fill" color={colors.white} size={18} />
+                <Text style={styles.fabDownloadText}>Delete</Text>
+              </TouchableOpacity>
+            </View>
+          );
+        }
+
         return (
-          <View style={[styles.fabContainer, { bottom: BottomTabInset + Spacing.four }]}>
-            <AnimatedPressable
+          <View collapsable={false} style={[styles.fabContainer, { bottom: BottomTabInset + Spacing.four }]}>
+            <TouchableOpacity
+              activeOpacity={0.82}
               style={[styles.fabBtn, styles.fabShareBtn, isShareDisabled && styles.disabledBtn]}
               onPress={onSharePress}
               disabled={isShareDisabled}
-              scaleDown={0.94}
+              accessibilityRole="button"
+              accessibilityLabel="Share selected files"
             >
               <AppIcon androidName="share" iosName="square.and.arrow.up" color={colors.primary} size={18} />
               <Text style={[styles.fabShareText, { color: colors.primary }]}>Share</Text>
-            </AnimatedPressable>
+            </TouchableOpacity>
 
-            <AnimatedPressable
+            <TouchableOpacity
+              activeOpacity={0.85}
               style={[styles.fabBtn, styles.fabDownloadBtn, isDownloadDisabled && styles.disabledBtn]}
               onPress={handleDownload}
-              disabled={isDownloadDisabled}
-              scaleDown={0.94}
+              accessibilityRole="button"
+              accessibilityLabel="Download selected files"
             >
               <AppIcon androidName="download" iosName="arrow.down.circle" color={colors.white} size={18} />
               <Text style={styles.fabDownloadText}>Download</Text>
-            </AnimatedPressable>
+            </TouchableOpacity>
           </View>
         );
       })()}
@@ -6737,6 +7182,73 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
         onSubmit={handleDirectPostSubmit}
       />
 
+      {/* Phone Backup Selection Actions Dropdown (vertical 3-dot menu) */}
+      <Modal
+        visible={manageMenuVisible && isPhoneBackupMode && selectedPaths.size > 0}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setManageMenuVisible(false)}
+      >
+        <Pressable
+          style={styles.manageMenuOverlay}
+          onPress={() => setManageMenuVisible(false)}
+        >
+          <Pressable
+            onPress={() => {}}
+            style={[
+              styles.manageMenuCard,
+              {
+                top: menuAnchorTop ?? (insets.top + 180),
+                backgroundColor: colors.surfaceElevated,
+                borderColor: colors.surfaceBorder,
+              },
+            ]}
+          >
+            <Text style={[styles.manageMenuHeader, { color: colors.textMuted }]}>
+              PHONE BACKUP · {selectedPaths.size} {selectedPaths.size === 1 ? 'FILE' : 'FILES'} SELECTED
+            </Text>
+
+            <TouchableOpacity
+              onPress={() => handleConfirmManageFiles(false)}
+              activeOpacity={0.75}
+              style={styles.manageMenuItem}
+              accessibilityRole="menuitem"
+              accessibilityLabel="Remove selected files from backup list"
+            >
+              <View style={[styles.manageMenuIconWrap, { backgroundColor: colors.warningSoft }]}>
+                <AppIcon androidName="delete_sweep" iosName="minus.circle" color={colors.warning} size={20} />
+              </View>
+              <View style={styles.manageMenuTextWrap}>
+                <Text style={[styles.manageMenuTitle, { color: colors.text }]}>Remove</Text>
+                <Text style={[styles.manageMenuDesc, { color: colors.textSecondary }]}>
+                  Remove from backup list (DB only). Keeps files on server disk; re-upload brings them back.
+                </Text>
+              </View>
+            </TouchableOpacity>
+
+            <View style={[styles.manageMenuDivider, { backgroundColor: colors.surfaceBorder }]} />
+
+            <TouchableOpacity
+              onPress={() => handleConfirmManageFiles(true)}
+              activeOpacity={0.75}
+              style={styles.manageMenuItem}
+              accessibilityRole="menuitem"
+              accessibilityLabel="Delete selected files from disk and backup list"
+            >
+              <View style={[styles.manageMenuIconWrap, { backgroundColor: colors.errorSoft }]}>
+                <AppIcon androidName="delete_forever" iosName="trash.fill" color={colors.error} size={20} />
+              </View>
+              <View style={styles.manageMenuTextWrap}>
+                <Text style={[styles.manageMenuTitle, { color: colors.error }]}>Delete from disk</Text>
+                <Text style={[styles.manageMenuDesc, { color: colors.textSecondary }]}>
+                  Permanently delete from both server disk and backup list.
+                </Text>
+              </View>
+            </TouchableOpacity>
+          </Pressable>
+        </Pressable>
+      </Modal>
+
       {/* Reactors list on a feed item */}
       <ReactorsListSheet
         visible={reactorsItem !== null}
@@ -6771,6 +7283,16 @@ const createStyles = (colors: AppColors) =>
     gridTileImage: { width: '100%', height: '100%' },
     gridTileName: { fontSize: 11, fontWeight: '600', marginHorizontal: 7, marginTop: 6, minHeight: 28 },
     gridTileMeta: { fontSize: 10, marginHorizontal: 7, marginTop: 2 },
+    gridMissingBadge: {
+      position: 'absolute',
+      top: 6,
+      left: 6,
+      paddingHorizontal: 6,
+      paddingVertical: 2,
+      borderRadius: Radius.sm,
+      borderWidth: 1,
+    },
+    gridMissingBadgeText: { fontSize: 9, fontWeight: '800' },
     gridVideoBadge: { position: 'absolute', right: 6, bottom: 6, width: 26, height: 26, borderRadius: 13, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(0,0,0,0.62)' },
     gridSelectBadge: { position: 'absolute', top: 6, right: 6, width: 23, height: 23, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(0,0,0,0.45)', borderWidth: 1.5, borderColor: '#fff' },
     pageHeader: {
@@ -6823,6 +7345,66 @@ const createStyles = (colors: AppColors) =>
     selectionBarText: { fontSize: TextScale.sm, fontWeight: '600', flex: 1 },
     clearSelBtn: { paddingHorizontal: Spacing.two, paddingVertical: Spacing.one },
     clearSelText: { fontSize: TextScale.sm, fontWeight: '500' },
+    moreMenuBtn: {
+      width: 34,
+      height: 34,
+      borderRadius: Radius.md,
+      borderWidth: 1,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    manageFeedbackBanner: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      paddingHorizontal: Spacing.five,
+      paddingVertical: 7,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+    },
+    manageFeedbackText: { fontSize: TextScale.xs, fontWeight: '700', flex: 1 },
+    manageMenuOverlay: {
+      flex: 1,
+      backgroundColor: 'rgba(0, 0, 0, 0.28)',
+    },
+    manageMenuCard: {
+      position: 'absolute',
+      right: Spacing.four,
+      width: Math.min(SCREEN_W - Spacing.eight, 316),
+      borderRadius: Radius.lg,
+      borderWidth: 1,
+      paddingVertical: Spacing.two,
+      ...Shadows.soft,
+    },
+    manageMenuHeader: {
+      fontSize: 10,
+      fontWeight: '800',
+      letterSpacing: 0.6,
+      paddingHorizontal: Spacing.four,
+      paddingTop: Spacing.one,
+      paddingBottom: Spacing.two,
+    },
+    manageMenuItem: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      gap: Spacing.three,
+      paddingHorizontal: Spacing.four,
+      paddingVertical: Spacing.three,
+    },
+    manageMenuIconWrap: {
+      width: 36,
+      height: 36,
+      borderRadius: Radius.md,
+      alignItems: 'center',
+      justifyContent: 'center',
+      marginTop: 1,
+    },
+    manageMenuTextWrap: { flex: 1, gap: 2 },
+    manageMenuTitle: { fontSize: TextScale.sm, fontWeight: '800' },
+    manageMenuDesc: { fontSize: TextScale.xs, lineHeight: 16, fontWeight: '500' },
+    manageMenuDivider: {
+      height: StyleSheet.hairlineWidth,
+      marginHorizontal: Spacing.four,
+    },
     shareSelBtn: {
       flexDirection: 'row', alignItems: 'center', gap: Spacing.one,
       paddingHorizontal: Spacing.three, paddingVertical: Spacing.one,
@@ -6855,9 +7437,23 @@ const createStyles = (colors: AppColors) =>
       backgroundColor: colors.surfaceSoft,
       alignItems: 'center', justifyContent: 'center',
     },
+    fileIconWrapMissing: {
+      backgroundColor: colors.warningSoft,
+    },
     fileInfo: { flex: 1 },
     fileName: { fontSize: TextScale.sm, color: colors.text, fontWeight: '500' },
-    fileMetaRow: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 2 },
+    fileMetaRow: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 2, flexWrap: 'wrap' },
+    missingRowBadge: {
+      paddingHorizontal: 6,
+      paddingVertical: 1,
+      borderRadius: Radius.full,
+      backgroundColor: colors.warningSoft,
+    },
+    missingRowBadgeText: {
+      fontSize: 10,
+      fontWeight: '700',
+      color: colors.warning,
+    },
     fileSize: { fontSize: TextScale.xs, color: colors.textMuted },
     fileDot: { fontSize: TextScale.xs, color: colors.textMuted },
     fileDate: { fontSize: TextScale.xs, color: colors.textMuted },
@@ -6882,7 +7478,8 @@ const createStyles = (colors: AppColors) =>
       flexDirection: 'row',
       alignItems: 'center',
       gap: Spacing.three,
-      zIndex: 10,
+      zIndex: 30,
+      elevation: 8,
     },
     fabBtn: {
       flexDirection: 'row',
