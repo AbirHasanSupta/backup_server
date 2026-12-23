@@ -338,7 +338,7 @@ export async function syncFeedWithPeer(peerIp, peerPort) {
         DeviceEventEmitter.emit('feed_updated', null);
       }
     }
-  } catch (err) {
+  } catch (_err) {
     // Non-blocking sync
   }
 }

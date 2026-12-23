@@ -186,7 +186,7 @@ export async function connectWebSocket() {
         }
 
         _emitEvent(eventType || 'message', data);
-      } catch (parseErr) {
+      } catch (_parseErr) {
         // Non-JSON message
         _emitEvent('raw_message', event.data);
       }
