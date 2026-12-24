@@ -1,6 +1,5 @@
 import React, { useRef, useState } from 'react';
 import {
-  Alert,
   KeyboardAvoidingView,
   Linking,
   Platform,
@@ -19,7 +18,7 @@ import { getConfig } from '../../downloader';
 import { formatHostForUrl, getDeviceToken } from '../../settings';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { AppIcon } from '@/components/AppIcon';
-import { useToast } from '@/components/ui/Toast';
+import { ConfirmDialog, useToast } from '@/components/ui';
 import { Radius, Spacing, TextScale } from '@/constants/theme';
 
 export default function LinkBrowserScreen() {
@@ -30,6 +29,7 @@ export default function LinkBrowserScreen() {
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [scanned, setScanned] = useState(false);
+  const [pendingCode, setPendingCode] = useState<string | null>(null);
   const scannedRef = useRef(false);
   const approvingRef = useRef(false);
 
@@ -38,7 +38,7 @@ export default function LinkBrowserScreen() {
     approvingRef.current = true;
     const normalized = rawCode.toUpperCase().replace(/[^A-Z0-9]/g, '');
     if (normalized.length !== 8) {
-      Alert.alert('Check the code', 'Enter the 8-character code shown in the browser.');
+      showToast({ type: 'warning', message: 'Enter the 8-character code shown in the browser.' });
       setScanned(false);
       scannedRef.current = false;
       approvingRef.current = false;
@@ -76,7 +76,10 @@ export default function LinkBrowserScreen() {
       });
       router.back();
     } catch (error) {
-      Alert.alert('Could not link browser', error instanceof Error ? error.message : 'Try again.');
+      showToast({
+        type: 'error',
+        message: error instanceof Error ? error.message : 'Could not link browser. Try again.',
+      });
       setScanned(false);
       scannedRef.current = false;
     } finally {
@@ -86,14 +89,7 @@ export default function LinkBrowserScreen() {
   };
 
   const confirmAndApprove = (targetCode: string) => {
-    Alert.alert(
-      'Link this browser?',
-      'The browser will be able to use this phone’s Phone Backup account until you sign out there.',
-      [
-        { text: 'Cancel', style: 'cancel', onPress: () => { setScanned(false); scannedRef.current = false; } },
-        { text: 'Link browser', onPress: () => { void approve(targetCode); } },
-      ],
-    );
+    setPendingCode(targetCode);
   };
 
   const handleScan = (data: string) => {
@@ -206,6 +202,27 @@ export default function LinkBrowserScreen() {
           </View>
         </ScrollView>
       </KeyboardAvoidingView>
+
+      <ConfirmDialog
+        visible={pendingCode !== null}
+        title="Link this browser?"
+        message="The browser will be able to use this phone's Phone Backup account until you sign out there."
+        confirmLabel="Link browser"
+        tone="primary"
+        icon="devices"
+        iosIcon="laptopcomputer.and.iphone"
+        busy={busy}
+        onCancel={() => {
+          setPendingCode(null);
+          setScanned(false);
+          scannedRef.current = false;
+        }}
+        onConfirm={() => {
+          const target = pendingCode;
+          setPendingCode(null);
+          if (target) void approve(target);
+        }}
+      />
     </SafeAreaView>
   );
 }

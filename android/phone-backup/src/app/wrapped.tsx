@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator, StatusBar, ScrollView, Alert, BackHandler } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator, StatusBar, ScrollView, BackHandler } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import ViewShot, { captureRef } from 'react-native-view-shot';
@@ -7,6 +7,7 @@ import * as Sharing from 'expo-sharing';
 
 import { AppColors, Spacing, Radius, TextScale, BottomTabInset } from '@/constants/theme';
 import { AppIcon } from '@/components/AppIcon';
+import { useToast } from '@/components/ui';
 import { StatCard } from '@/components/StatCard';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { sanitizeErrorMessage } from '@/utils/errorUtils';
@@ -40,6 +41,7 @@ export default function WrappedScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { colors, isDark } = useAppTheme();
+  const { showToast } = useToast();
   const styles = useMemo(() => createStyles(colors, insets), [colors, insets]);
 
   const currentYear = new Date().getFullYear();
@@ -97,10 +99,10 @@ export default function WrappedScreen() {
       if (canShare) {
         await Sharing.shareAsync(uri, { mimeType: 'image/png', dialogTitle: `My ${year} Wrapped` });
       } else {
-        Alert.alert('Sharing Unavailable', 'Sharing is not available on this device.');
+        showToast({ type: 'warning', message: 'Sharing is not available on this device.' });
       }
     } catch (err: any) {
-      Alert.alert('Share Failed', sanitizeErrorMessage(err, 'Could not export the wrapped card.'));
+      showToast({ type: 'error', message: sanitizeErrorMessage(err, 'Could not export the wrapped card.') });
     } finally {
       setSharing(false);
     }
@@ -140,6 +142,8 @@ export default function WrappedScreen() {
           style={styles.yearArrowBtn}
           onPress={() => setYear(y => Math.max(MIN_WRAPPED_YEAR, y - 1))}
           disabled={loading || year <= MIN_WRAPPED_YEAR}
+          accessibilityRole="button"
+          accessibilityLabel="Previous year"
         >
           <AppIcon
             androidName="chevron_left"
@@ -153,6 +157,8 @@ export default function WrappedScreen() {
           style={styles.yearArrowBtn}
           onPress={() => setYear(y => y + 1)}
           disabled={loading || year >= currentYear}
+          accessibilityRole="button"
+          accessibilityLabel="Next year"
         >
           <AppIcon
             androidName="chevron_right"

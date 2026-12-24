@@ -6,7 +6,6 @@ import {
   ScrollView,
   StyleSheet,
   StatusBar,
-  Alert,
   Switch,
   TouchableOpacity,
   RefreshControl,
@@ -380,12 +379,13 @@ export default function SettingsScreen() {
       const updatedSaved = await getSavedServers();
       setSavedServers(updatedSaved);
 
-      Alert.alert(
-        'Saved',
-        selectedMode === 'private-network'
-          ? 'Private-network server saved. Connecting through Tailscale or WireGuard…'
-          : 'Server settings saved. Connecting…'
-      );
+      showToast({
+        type: 'info',
+        message:
+          selectedMode === 'private-network'
+            ? 'Server saved — connecting over Tailscale/WireGuard…'
+            : 'Server saved — connecting…',
+      });
 
       connectToServer(cleanIp, portNum, key)
         .then(async (result) => {
@@ -394,25 +394,29 @@ export default function SettingsScreen() {
             if (result.username) {
               setUsernameState(result.username);
             }
-            Alert.alert('Connected', 'This device was accepted by the server and is ready to back up.');
+            hapticSuccess();
+            showToast({ type: 'success', message: 'Connected and ready to back up.' });
           } else if (result.status === 'rejected') {
-            Alert.alert('Rejected', 'The server rejected this device. Ask the server owner to approve it.');
+            hapticError();
+            showToast({ type: 'error', message: 'Server rejected this device — ask owner to approve.' });
           } else if (result.status === 'error') {
-            Alert.alert('Connection Error', result.reason || 'Could not connect to the server. Check that it is running.');
+            hapticError();
+            showToast({ type: 'error', message: result.reason || 'Could not connect to server.' });
           }
           setSavedServers(await getSavedServers());
           checkServer();
         })
         .catch((err: any) => {
-          Alert.alert(
-            'Connection Failed',
-            sanitizeErrorMessage(
+          hapticError();
+          showToast({
+            type: 'error',
+            message: sanitizeErrorMessage(
               err,
               selectedMode === 'private-network'
-                ? 'Could not reach the desktop server. Check Tailscale/WireGuard connection and server status.'
-                : 'Could not reach the desktop server. Check Wi-Fi and server status.'
-            )
-          );
+                ? 'Could not reach server. Check Tailscale/WireGuard.'
+                : 'Could not reach server. Check Wi-Fi.'
+            ),
+          });
           checkServer();
         });
     } finally {
@@ -480,10 +484,10 @@ export default function SettingsScreen() {
 
     setSavedServers(await getSavedServers());
 
-    Alert.alert(
-      'Server found',
-      `"${server.name}" (${cleanIp}:${port}) was saved. Sending connection request.`
-    );
+    showToast({
+      type: 'info',
+      message: `Found "${server.name}" (${cleanIp}:${port}) — connecting…`,
+    });
 
     connectToServer(cleanIp, port, key)
       .then(async (result) => {
@@ -492,25 +496,29 @@ export default function SettingsScreen() {
           if (result.username) {
             setUsernameState(result.username);
           }
-          Alert.alert('Connected', `"${server.name}" accepted this device. You are ready to back up.`);
+          hapticSuccess();
+          showToast({ type: 'success', message: `Connected to "${server.name}".` });
         } else if (result.status === 'rejected') {
-          Alert.alert('Rejected', 'The server rejected this device. Check the API key or ask for approval.');
+          hapticError();
+          showToast({ type: 'error', message: 'Rejected — check API key or ask for approval.' });
         } else if (result.status === 'error') {
-          Alert.alert('Connection Error', result.reason || 'Could not connect to the server.');
+          hapticError();
+          showToast({ type: 'error', message: result.reason || 'Could not connect to server.' });
         }
         setSavedServers(await getSavedServers());
         checkServer();
       })
       .catch((err: any) => {
-        Alert.alert(
-          'Connection Failed',
-          sanitizeErrorMessage(
+        hapticError();
+        showToast({
+          type: 'error',
+          message: sanitizeErrorMessage(
             err,
             selectedMode === 'private-network'
-              ? 'Could not reach the desktop server. Check Tailscale/WireGuard connection and server status.'
-              : 'Could not reach the desktop server. Check Wi-Fi and server status.'
-          )
-        );
+              ? 'Could not reach server. Check Tailscale/WireGuard.'
+              : 'Could not reach server. Check Wi-Fi.'
+          ),
+        });
         checkServer();
       });
   };
