@@ -21,6 +21,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Animated, { FadeInDown } from 'react-native-reanimated';
 import { AppColors, Spacing, Radius, TextScale, Shadows } from '@/constants/theme';
 import { AppIcon } from '@/components/AppIcon';
+import { AppBottomSheet } from '@/components/ui';
 import { MediaLightbox, LightboxMediaItem } from '@/components/MediaLightbox';
 import { AnimatedPressable } from '@/components/AnimatedPressable';
 import { AnimatedListItem } from '@/components/AnimatedListItem';
@@ -1036,8 +1037,14 @@ export default function FreeUpScreen() {
 
       {/* Confirmation Dialog Modal */}
       <Modal visible={confirmVisible} transparent animationType="fade" onRequestClose={() => setConfirmVisible(false)}>
-        <View style={styles.modalOverlay}>
-          <View style={[styles.modalCard, { backgroundColor: colors.surface }]}>
+        <TouchableOpacity
+          style={styles.modalOverlay}
+          activeOpacity={1}
+          onPress={() => setConfirmVisible(false)}
+          accessibilityRole="button"
+          accessibilityLabel="Cancel deletion"
+        >
+          <TouchableOpacity activeOpacity={1} onPress={() => {}} style={[styles.modalCard, { backgroundColor: colors.surface }]}>
             <View style={[styles.modalIconWrap, { backgroundColor: colors.errorSoft }]}>
               <AppIcon androidName="delete_forever" iosName="trash.fill" color={colors.error} size={28} fallback="🗑" />
             </View>
@@ -1048,61 +1055,88 @@ export default function FreeUpScreen() {
               This will permanently remove {selectedFiles.length === 1 ? 'this file' : `these ${selectedFiles.length} files`} from your phone to free{' '}
               <Text style={{ fontWeight: '800', color: colors.text }}>{formatFreeUpBytes(selectedBytes)}</Text>.
               {'\n\n'}
-              <Text style={{ color: colors.success, fontWeight: '700' }}>✓ Safe to delete:</Text> Your backup copies on your server remain 100% intact and unaffected.
+              <Text style={{ color: colors.success, fontWeight: '700' }}>Safe to delete:</Text> Your backup copies on your server remain 100% intact and unaffected.
             </Text>
             <View style={styles.modalActions}>
               <TouchableOpacity
                 style={[styles.modalBtn, styles.modalBtnCancel, { borderColor: colors.surfaceBorder }]}
                 onPress={() => { hapticLight(); setConfirmVisible(false); }}
+                accessibilityRole="button"
+                accessibilityLabel="Cancel"
               >
                 <Text style={[styles.modalBtnText, { color: colors.textSecondary }]}>Cancel</Text>
               </TouchableOpacity>
               <TouchableOpacity
                 style={[styles.modalBtn, styles.modalBtnDelete, { backgroundColor: colors.error }]}
                 onPress={handleConfirmDelete}
+                accessibilityRole="button"
+                accessibilityLabel={`Free up ${formatFreeUpBytes(selectedBytes)}`}
               >
                 <Text style={[styles.modalBtnText, { color: colors.white }]}>
                   Free up {formatFreeUpBytes(selectedBytes)}
                 </Text>
               </TouchableOpacity>
             </View>
-          </View>
-        </View>
+          </TouchableOpacity>
+        </TouchableOpacity>
       </Modal>
 
-      {/* Sort Option Modal */}
-      <Modal visible={sortModalVisible} transparent animationType="fade" onRequestClose={() => setSortModalVisible(false)}>
-        <TouchableOpacity style={styles.modalOverlay} activeOpacity={1} onPress={() => setSortModalVisible(false)}>
-          <View style={[styles.sortCard, { backgroundColor: colors.surface }]}>
-            <Text style={styles.sortTitle}>Sort files by</Text>
-            {(
-              [
-                { id: 'largest', label: 'Largest size first', icon: 'swap_vert' },
-                { id: 'smallest', label: 'Smallest size first', icon: 'swap_vert' },
-                { id: 'newest', label: 'Newest date first', icon: 'event' },
-                { id: 'oldest', label: 'Oldest date first', icon: 'history' },
-              ] as const
-            ).map((opt) => (
+      {/* Sort Option Sheet */}
+      <AppBottomSheet
+        visible={sortModalVisible}
+        onClose={() => setSortModalVisible(false)}
+        title="Sort Files"
+        maxHeightRatio={0.5}
+      >
+        <View style={{ gap: Spacing.two, paddingBottom: Spacing.three }}>
+          {(
+            [
+              { id: 'largest', label: 'Largest size first', icon: 'arrow_downward', ios: 'arrow.down' },
+              { id: 'smallest', label: 'Smallest size first', icon: 'arrow_upward', ios: 'arrow.up' },
+              { id: 'newest', label: 'Newest date first', icon: 'schedule', ios: 'clock' },
+              { id: 'oldest', label: 'Oldest date first', icon: 'history', ios: 'clock.arrow.circlepath' },
+            ] as const
+          ).map((opt) => {
+            const active = sortOption === opt.id;
+            return (
               <TouchableOpacity
                 key={opt.id}
-                style={[styles.sortOptionRow, sortOption === opt.id && { backgroundColor: colors.primarySoft }]}
+                style={[
+                  styles.sortOptionRow,
+                  {
+                    borderWidth: 1,
+                    borderColor: active ? colors.primary : colors.surfaceBorder,
+                    backgroundColor: active ? colors.primarySoft : colors.surfaceSoft,
+                  },
+                ]}
                 onPress={() => {
-                  hapticLight();
+                  hapticSelection();
                   setSortOption(opt.id);
                   setSortModalVisible(false);
                 }}
+                accessibilityRole="button"
+                accessibilityState={{ selected: active }}
+                accessibilityLabel={opt.label}
               >
-                <Text style={[styles.sortOptionLabel, sortOption === opt.id && { color: colors.primary, fontWeight: '800' }]}>
-                  {opt.label}
-                </Text>
-                {sortOption === opt.id && (
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: Spacing.three }}>
+                  <AppIcon
+                    androidName={opt.icon}
+                    iosName={opt.ios}
+                    color={active ? colors.primary : colors.textSecondary}
+                    size={18}
+                  />
+                  <Text style={[styles.sortOptionLabel, active && { color: colors.primary, fontWeight: '800' }]}>
+                    {opt.label}
+                  </Text>
+                </View>
+                {active && (
                   <AppIcon androidName="check" iosName="checkmark" color={colors.primary} size={18} fallback="✓" />
                 )}
               </TouchableOpacity>
-            ))}
-          </View>
-        </TouchableOpacity>
-      </Modal>
+            );
+          })}
+        </View>
+      </AppBottomSheet>
 
       {/* Full-Screen Zero-Blink Gesture Media Preview (no nav arrows, dynamic pinch/double-tap zoom) */}
       {previewFile && (() => {
@@ -1686,27 +1720,13 @@ const createStyles = (colors: AppColors) => StyleSheet.create({
   },
   modalBtnDelete: {},
   modalBtnText: { fontSize: TextScale.sm, fontWeight: '800' },
-  sortCard: {
-    width: '100%',
-    maxWidth: 300,
-    borderRadius: Radius.xl,
-    padding: Spacing.four,
-    gap: Spacing.one,
-    ...Shadows.card,
-  },
-  sortTitle: {
-    fontSize: TextScale.sm,
-    fontWeight: '800',
-    color: colors.text,
-    marginBottom: Spacing.two,
-  },
   sortOptionRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: Spacing.three,
+    paddingHorizontal: Spacing.three + 2,
     paddingVertical: Spacing.three,
-    borderRadius: Radius.md,
+    borderRadius: Radius.lg,
   },
   sortOptionLabel: {
     fontSize: TextScale.sm,

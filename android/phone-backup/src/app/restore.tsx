@@ -5048,6 +5048,8 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
         <Pressable
           style={styles.manageMenuOverlay}
           onPress={() => setManageMenuVisible(false)}
+          accessibilityRole="button"
+          accessibilityLabel="Close actions menu"
         >
           <Pressable
             onPress={() => {}}

@@ -8,7 +8,6 @@ import {
   Alert,
   DeviceEventEmitter,
   RefreshControl,
-  Modal,
   TouchableOpacity,
   AppState,
 } from 'react-native';
@@ -46,6 +45,7 @@ import { AppColors, Spacing, Radius, TextScale, BottomTabInset, Shadows } from '
 import { SyncProgressRing, SyncPhase } from '@/components/SyncProgressRing';
 import { StatCard } from '@/components/StatCard';
 import { AppIcon } from '@/components/AppIcon';
+import { AppBottomSheet } from '@/components/ui';
 import { AnimatedPressable } from '@/components/AnimatedPressable';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { useCollapsibleHeader } from '@/hooks/useCollapsibleHeader';
@@ -1032,58 +1032,49 @@ export default function HomeScreen() {
       </ScrollView>
       </Animated.View>
 
-      <Modal
+      <AppBottomSheet
         visible={streakModalVisible}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setStreakModalVisible(false)}
+        onClose={() => setStreakModalVisible(false)}
+        title={`${streakData.currentStreak} day${streakData.currentStreak === 1 ? '' : 's'} streak`}
+        maxHeightRatio={0.62}
       >
-        <TouchableOpacity
-          style={styles.modalOverlay}
-          activeOpacity={1}
-          onPress={() => setStreakModalVisible(false)}
-        >
-          <TouchableOpacity activeOpacity={1} onPress={() => {}} style={[styles.modalCard, { backgroundColor: colors.surface }]}>
-            <View style={[styles.streakModalIconWrap, { backgroundColor: streakData.atRisk ? colors.errorSoft : colors.warningSoft }]}>
-              <AppIcon
-                androidName="local_fire_department"
-                iosName="flame.fill"
-                color={streakData.atRisk ? colors.error : colors.warning}
-                size={28}
-                fallback="*"
-              />
+        <View style={styles.streakSheetBody}>
+          <View style={[styles.streakModalIconWrap, { backgroundColor: streakData.atRisk ? colors.errorSoft : colors.warningSoft }]}>
+            <AppIcon
+              androidName="local_fire_department"
+              iosName="flame.fill"
+              color={streakData.atRisk ? colors.error : colors.warning}
+              size={28}
+              fallback="*"
+            />
+          </View>
+          <Text style={styles.modalDesc}>
+            Your streak counts consecutive days you&apos;ve backed up at least one file. Sync at least once a day to keep it going — miss a full day and it resets to zero.
+          </Text>
+          <View style={styles.streakStatsRow}>
+            <View style={styles.streakStatItem}>
+              <Text style={styles.streakStatValue}>{streakData.currentStreak}</Text>
+              <Text style={styles.streakStatLabel}>Current</Text>
             </View>
-            <Text style={styles.modalTitle}>
-              {streakData.currentStreak} day{streakData.currentStreak === 1 ? '' : 's'} streak
-            </Text>
-            <Text style={styles.modalDesc}>
-              Your streak counts consecutive days you&apos;ve backed up at least one file. Sync at least once a day to keep it going — miss a full day and it resets to zero.
-            </Text>
-            <View style={styles.streakStatsRow}>
-              <View style={styles.streakStatItem}>
-                <Text style={styles.streakStatValue}>{streakData.currentStreak}</Text>
-                <Text style={styles.streakStatLabel}>Current</Text>
-              </View>
-              <View style={styles.streakStatDivider} />
-              <View style={styles.streakStatItem}>
-                <Text style={styles.streakStatValue}>{streakData.longestStreak}</Text>
-                <Text style={styles.streakStatLabel}>Longest</Text>
-              </View>
+            <View style={styles.streakStatDivider} />
+            <View style={styles.streakStatItem}>
+              <Text style={styles.streakStatValue}>{streakData.longestStreak}</Text>
+              <Text style={styles.streakStatLabel}>Longest</Text>
             </View>
-            {streakData.atRisk && (
-              <Text style={styles.modalWarning}>Sync today to keep your streak alive.</Text>
-            )}
-            <TouchableOpacity
-              style={[styles.modalConfirmBtn, { backgroundColor: colors.primary, marginTop: Spacing.four }]}
-              onPress={() => setStreakModalVisible(false)}
-              accessibilityRole="button"
-              accessibilityLabel="Close streak details"
-            >
-              <Text style={styles.modalConfirmText}>Got it</Text>
-            </TouchableOpacity>
+          </View>
+          {streakData.atRisk && (
+            <Text style={styles.modalWarning}>Sync today to keep your streak alive.</Text>
+          )}
+          <TouchableOpacity
+            style={[styles.modalConfirmBtn, { backgroundColor: colors.primary, marginTop: Spacing.four }]}
+            onPress={() => setStreakModalVisible(false)}
+            accessibilityRole="button"
+            accessibilityLabel="Close streak details"
+          >
+            <Text style={styles.modalConfirmText}>Got it</Text>
           </TouchableOpacity>
-        </TouchableOpacity>
-      </Modal>
+        </View>
+      </AppBottomSheet>
     </View>
   );
 }
@@ -1365,20 +1356,9 @@ const createStyles = (colors: AppColors) => StyleSheet.create({
     color: colors.text,
     flexShrink: 1,
   },
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.5)',
+  streakSheetBody: {
     alignItems: 'center',
-    justifyContent: 'center',
-    padding: Spacing.five,
-  },
-  modalCard: {
-    width: '100%',
-    maxWidth: 340,
-    borderRadius: Radius.xl,
-    padding: Spacing.five,
-    alignItems: 'center',
-    ...Shadows.card,
+    paddingBottom: Spacing.three,
   },
   streakModalIconWrap: {
     width: 56,
