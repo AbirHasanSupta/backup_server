@@ -218,6 +218,30 @@ export function LibraryFilterBar({
         </View>
       </AppBottomSheet>
 
+      {showMissingFilter && onToggleMissingOnly && missingOnly && (
+        <View style={styles.activeChipRow}>
+          <TouchableOpacity
+            onPress={() => {
+              hapticSelection();
+              onToggleMissingOnly();
+            }}
+            style={[
+              styles.activeFilterChip,
+              { backgroundColor: colors.warningSoft, borderColor: colors.warningBorder },
+            ]}
+            activeOpacity={0.75}
+            accessibilityRole="button"
+            accessibilityLabel="Remove Missing on disk filter"
+          >
+            <AppIcon androidName="cloud_off" iosName="icloud.slash" color={colors.warning} size={13} />
+            <Text style={[styles.activeFilterChipText, { color: colors.warning }]}>
+              Missing on disk
+            </Text>
+            <AppIcon androidName="close" iosName="xmark" color={colors.warning} size={13} />
+          </TouchableOpacity>
+        </View>
+      )}
+
       {isFiltering && (
         <Text style={[styles.matchLabel, { color: colors.textMuted }]}>
           {matchCount.toLocaleString()} of {totalCount.toLocaleString()} {isFeed ? 'posts' : 'files'}
@@ -301,5 +325,24 @@ const styles = StyleSheet.create({
   sortMenuItemText: { flex: 1, fontSize: TextScale.sm, fontWeight: '700' },
   sortDirection: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   sortDirectionText: { fontSize: TextScale.xs, fontWeight: '800' },
+  activeChipRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: Spacing.two,
+  },
+  activeFilterChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: Spacing.two + 2,
+    paddingVertical: 5,
+    borderRadius: Radius.full,
+    borderWidth: 1,
+  },
+  activeFilterChipText: {
+    fontSize: TextScale.xs,
+    fontWeight: '700',
+  },
   matchLabel: { fontSize: TextScale.xs, fontWeight: '600' },
 });

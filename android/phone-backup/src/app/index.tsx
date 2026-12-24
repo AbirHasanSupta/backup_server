@@ -867,67 +867,73 @@ export default function HomeScreen() {
           </AnimatedPressable>
         </Animated.View>
 
-        {!syncing && (
-          <Animated.View entering={FadeInDown.duration(400).delay(250)} style={styles.pendingSection}>
-            <Text style={styles.sectionKicker}>New files</Text>
-            <AnimatedPressable
-              style={styles.pendingCard}
-              onPress={() => { hapticMedium(); router.push('/pending'); }}
-              scaleDown={0.98}
-              accessibilityLabel="Open new files"
-            >
-              <View style={[styles.pendingIconWrap, { backgroundColor: colors.warningSoft }]}>
-                <AppIcon androidName="note_add" iosName="doc.badge.plus" color={colors.warning} size={18} />
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.pendingTitle}>
-                  {pendingFilesCount === null
+        <Animated.View entering={FadeInDown.duration(400).delay(250)} style={styles.pendingSection}>
+          <Text style={styles.sectionKicker}>New files</Text>
+          <AnimatedPressable
+            style={styles.pendingCard}
+            onPress={() => { hapticMedium(); router.push('/pending'); }}
+            disabled={syncing}
+            scaleDown={0.98}
+            accessibilityRole="button"
+            accessibilityLabel="Open new files"
+          >
+            <View style={[styles.pendingIconWrap, { backgroundColor: colors.warningSoft }]}>
+              <AppIcon androidName="note_add" iosName="doc.badge.plus" color={colors.warning} size={18} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.pendingTitle}>
+                {syncing
+                  ? 'Syncing new files…'
+                  : pendingFilesCount === null
                     ? 'Check for new files'
                     : pendingFilesCount === 0
                       ? '0 new files'
                       : `${pendingFilesCount} new file${pendingFilesCount === 1 ? '' : 's'}`}
-                </Text>
-                <Text style={styles.pendingSubtitle}>
-                  {pendingFilesCount === null
+              </Text>
+              <Text style={styles.pendingSubtitle}>
+                {syncing
+                  ? 'Available to review once the current sync finishes'
+                  : pendingFilesCount === null
                     ? 'Refresh on the page to scan'
                     : pendingFilesCount === 0
                       ? 'Everything in your folders is backed up'
                       : 'Tap to review and back up'}
-                </Text>
-              </View>
-              <AppIcon androidName="chevron_right" iosName="chevron.right" color={colors.textMuted} size={18} />
-            </AnimatedPressable>
-          </Animated.View>
-        )}
+              </Text>
+            </View>
+            <AppIcon androidName="chevron_right" iosName="chevron.right" color={colors.textMuted} size={18} />
+          </AnimatedPressable>
+        </Animated.View>
 
-        {!syncing && (
-          <Animated.View entering={FadeInDown.duration(400).delay(270)} style={styles.pendingSection}>
-            <Text style={styles.sectionKicker}>Storage</Text>
-            <AnimatedPressable
-              style={styles.pendingCard}
-              onPress={() => { hapticMedium(); router.push('/free-up'); }}
-              scaleDown={0.98}
-              accessibilityLabel="Free up storage"
-            >
-              <View style={[styles.pendingIconWrap, { backgroundColor: colors.successSoft }]}>
-                <AppIcon androidName="delete_sweep" iosName="trash.circle.fill" color={colors.success} size={18} />
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.pendingTitle}>
-                  {cleanupSummary && cleanupSummary.totalBytes > 0
-                    ? `Free up ${formatFreeUpBytes(cleanupSummary.totalBytes)}`
-                    : 'Free up storage'}
-                </Text>
-                <Text style={styles.pendingSubtitle}>
-                  {cleanupSummary && cleanupSummary.totalBytes > 0
+        <Animated.View entering={FadeInDown.duration(400).delay(270)} style={styles.pendingSection}>
+          <Text style={styles.sectionKicker}>Storage</Text>
+          <AnimatedPressable
+            style={styles.pendingCard}
+            onPress={() => { hapticMedium(); router.push('/free-up'); }}
+            disabled={syncing}
+            scaleDown={0.98}
+            accessibilityRole="button"
+            accessibilityLabel="Free up storage"
+          >
+            <View style={[styles.pendingIconWrap, { backgroundColor: colors.successSoft }]}>
+              <AppIcon androidName="delete_sweep" iosName="trash.circle.fill" color={colors.success} size={18} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.pendingTitle}>
+                {cleanupSummary && cleanupSummary.totalBytes > 0
+                  ? `Free up ${formatFreeUpBytes(cleanupSummary.totalBytes)}`
+                  : 'Free up storage'}
+              </Text>
+              <Text style={styles.pendingSubtitle}>
+                {syncing
+                  ? 'Cleanup stays paused while sync is active'
+                  : cleanupSummary && cleanupSummary.totalBytes > 0
                     ? `${cleanupSummary.count} backed-up file${cleanupSummary.count === 1 ? '' : 's'} can be safely removed from your phone`
                     : 'Find backed-up files you can safely remove from your phone'}
-                </Text>
-              </View>
-              <AppIcon androidName="chevron_right" iosName="chevron.right" color={colors.textMuted} size={18} />
-            </AnimatedPressable>
-          </Animated.View>
-        )}
+              </Text>
+            </View>
+            <AppIcon androidName="chevron_right" iosName="chevron.right" color={colors.textMuted} size={18} />
+          </AnimatedPressable>
+        </Animated.View>
 
         <Animated.View entering={FadeInDown.duration(400).delay(285)} style={styles.pendingSection}>
           <Text style={styles.sectionKicker}>Explore & Manage</Text>
@@ -1061,6 +1067,44 @@ export default function HomeScreen() {
               <Text style={styles.streakStatValue}>{streakData.longestStreak}</Text>
               <Text style={styles.streakStatLabel}>Longest</Text>
             </View>
+          </View>
+          <View style={styles.streakWeekRow} accessible accessibilityLabel={`Last 7 days backup streak, ${Math.min(7, streakData.currentStreak)} active days`}>
+            {Array.from({ length: 7 }).map((_, idx) => {
+              const daysAgo = 6 - idx;
+              const d = new Date();
+              d.setDate(d.getDate() - daysAgo);
+              const label = d.toLocaleDateString('en-US', { weekday: 'narrow' });
+              const isToday = daysAgo === 0;
+              const active =
+                streakData.currentStreak > 0 &&
+                (streakData.atRisk
+                  ? daysAgo >= 1 && daysAgo <= streakData.currentStreak
+                  : daysAgo < streakData.currentStreak);
+              return (
+                <View key={daysAgo} style={styles.streakDayCol}>
+                  <View
+                    style={[
+                      styles.streakDayDot,
+                      active
+                        ? { backgroundColor: colors.warning, borderColor: colors.warning }
+                        : isToday && streakData.atRisk
+                          ? { backgroundColor: colors.errorSoft, borderColor: colors.error, borderStyle: 'dashed' }
+                          : { backgroundColor: colors.surfaceSoft, borderColor: colors.surfaceBorder },
+                    ]}
+                  >
+                    {active && <AppIcon androidName="check" iosName="checkmark" color="#fff" size={12} />}
+                  </View>
+                  <Text
+                    style={[
+                      styles.streakDayLabel,
+                      { color: isToday ? colors.text : colors.textMuted, fontWeight: isToday ? '800' : '600' },
+                    ]}
+                  >
+                    {isToday ? 'Today' : label}
+                  </Text>
+                </View>
+              );
+            })}
           </View>
           {streakData.atRisk && (
             <Text style={styles.modalWarning}>Sync today to keep your streak alive.</Text>
@@ -1396,6 +1440,30 @@ const createStyles = (colors: AppColors) => StyleSheet.create({
     width: StyleSheet.hairlineWidth,
     alignSelf: 'stretch',
     backgroundColor: colors.surfaceBorder,
+  },
+  streakWeekRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    width: '100%',
+    marginTop: Spacing.four,
+    paddingHorizontal: Spacing.one,
+  },
+  streakDayCol: {
+    alignItems: 'center',
+    gap: 5,
+    minWidth: 36,
+  },
+  streakDayDot: {
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    borderWidth: 1.5,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  streakDayLabel: {
+    fontSize: 10,
   },
   modalWarning: {
     fontSize: TextScale.xs,
