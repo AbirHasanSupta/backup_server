@@ -427,14 +427,15 @@ function isSubtreeFullyLoaded(node: TreeNode): boolean {
 
 function folderSelectionState(node: TreeNode, selectedPaths: Set<string>): 'none' | 'partial' | 'all' {
   if (selectedPaths.size === 0) return 'none';
-  const loadedPaths = collectSubtreePaths(node);
-  if (loadedPaths.length > 0) {
+  if (isSubtreeFullyLoaded(node)) {
+    const loadedPaths = collectSubtreePaths(node);
+    if (loadedPaths.length === 0) return 'none';
     let selected = 0;
     for (const p of loadedPaths) {
       if (selectedPaths.has(p)) selected++;
     }
     if (selected === 0) return 'none';
-    if (selected === loadedPaths.length && (node.fileCount <= 0 || selected >= node.fileCount)) return 'all';
+    if (selected === loadedPaths.length) return 'all';
     return 'partial';
   }
   const prefix = node.key.endsWith('/') ? node.key : `${node.key}/`;
@@ -5927,6 +5928,8 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
 
   // Loading state for folder selection fetching
   const [loadingNodeKeys, setLoadingNodeKeys] = useState<Set<string>>(new Set());
+  const loadingNodeKeysRef = useRef<Set<string>>(loadingNodeKeys);
+  loadingNodeKeysRef.current = loadingNodeKeys;
 
   const getOrFetchNodeFiles = useCallback(async (node: TreeNode): Promise<{ files: RemoteFile[]; paths: string[] }> => {
     if (!node.isFolder) {
@@ -5971,16 +5974,21 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
 
   // Selection mode handlers
   const handleEnterSelectionMode = useCallback(async (node: TreeNode) => {
+    if (loadingNodeKeysRef.current.has(node.key)) return;
     hapticLongPress();
     setSelectionMode(true);
 
     if (node.isFolder && !isSubtreeFullyLoaded(node)) {
-      setLoadingNodeKeys(prev => new Set(prev).add(node.key));
+      loadingNodeKeysRef.current = new Set(loadingNodeKeysRef.current).add(node.key);
+      setLoadingNodeKeys(loadingNodeKeysRef.current);
     }
 
     try {
       const { paths } = await getOrFetchNodeFiles(node);
-      if (paths.length === 0) return;
+      if (paths.length === 0) {
+        if (selectedPathsRef.current.size === 0) setSelectionMode(false);
+        return;
+      }
 
       setSelectedPaths(prev => {
         const next = new Set(prev);
@@ -5990,19 +5998,22 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
         return next;
       });
     } finally {
-      setLoadingNodeKeys(prev => {
-        const next = new Set(prev);
+      if (loadingNodeKeysRef.current.has(node.key)) {
+        const next = new Set(loadingNodeKeysRef.current);
         next.delete(node.key);
-        return next;
-      });
+        loadingNodeKeysRef.current = next;
+        setLoadingNodeKeys(next);
+      }
     }
   }, [getOrFetchNodeFiles]);
 
   const handleToggleNode = useCallback(async (node: TreeNode) => {
+    if (loadingNodeKeysRef.current.has(node.key)) return;
     hapticSelection();
 
     if (node.isFolder && !isSubtreeFullyLoaded(node)) {
-      setLoadingNodeKeys(prev => new Set(prev).add(node.key));
+      loadingNodeKeysRef.current = new Set(loadingNodeKeysRef.current).add(node.key);
+      setLoadingNodeKeys(loadingNodeKeysRef.current);
     }
 
     try {
@@ -6018,11 +6029,12 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
         return next;
       });
     } finally {
-      setLoadingNodeKeys(prev => {
-        const next = new Set(prev);
+      if (loadingNodeKeysRef.current.has(node.key)) {
+        const next = new Set(loadingNodeKeysRef.current);
         next.delete(node.key);
-        return next;
-      });
+        loadingNodeKeysRef.current = next;
+        setLoadingNodeKeys(next);
+      }
     }
   }, [getOrFetchNodeFiles]);
 
@@ -7034,7 +7046,12 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
             />
           ) : libraryViewMode === 'grid' ? (() => {
             const node = item as unknown as TreeNode;
-            const isSelected = selectedPaths.has(node.key);
+            const selState: 'none' | 'partial' | 'all' = node.isFolder
+              ? folderSelectionState(node, selectedPaths)
+              : (selectedPaths.has(node.key) ? 'all' : 'none');
+            const isSelected = selState === 'all';
+            const isPartial = selState === 'partial';
+            const isLoadingSelection = loadingNodeKeys.has(node.key);
             const category = node.isFolder ? 'other' : getFileCategory(node.name);
             const file = node.file;
             const isMissingOnDisk = Boolean(file?.missing_on_disk);
@@ -7052,14 +7069,15 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
             };
             return (
               <Pressable
-                style={[styles.gridTile, { backgroundColor: colors.surface, borderColor: isSelected ? colors.primary : colors.surfaceBorder }]}
+                style={[styles.gridTile, { backgroundColor: colors.surface, borderColor: (isSelected || isPartial) ? colors.primary : colors.surfaceBorder }]}
                 onPress={press}
                 onPressIn={() => file && handleWarmPreview(file)}
                 onLongPress={() => selectionMode ? void handleToggleNode(node) : void handleEnterSelectionMode(node)}
                 delayLongPress={400}
                 android_ripple={{ color: colors.primarySoft }}
                 accessibilityRole="button"
-                accessibilityLabel={node.isFolder ? `Open folder ${node.name}` : `Preview ${node.name}`}
+                accessibilityState={selectionMode ? { selected: isSelected, busy: isLoadingSelection } : undefined}
+                accessibilityLabel={node.isFolder ? (selectionMode ? `Toggle folder ${node.name}` : `Open folder ${node.name}`) : `Preview ${node.name}`}
               >
                 <View style={[styles.gridTileMedia, { backgroundColor: isMissingOnDisk ? colors.warningSoft : colors.surfaceSoft }]}>
                   {thumbUrl ? <Image source={{ uri: thumbUrl }} style={styles.gridTileImage} contentFit="cover" transition={120} /> : (
@@ -7078,7 +7096,27 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
                   {!node.isFolder && category === 'video' && (
                     <View style={styles.gridVideoBadge}><AppIcon androidName="play_arrow" iosName="play.fill" color="#fff" size={17} /></View>
                   )}
-                  {selectionMode && <View style={[styles.gridSelectBadge, isSelected && { backgroundColor: colors.primary, borderColor: colors.primary }]}>{isSelected && <AppIcon androidName="check" iosName="checkmark" color="#fff" size={13} />}</View>}
+                  {selectionMode && (
+                    <View
+                      style={[
+                        styles.gridSelectBadge,
+                        isSelected && { backgroundColor: colors.primary, borderColor: colors.primary },
+                        isPartial && { backgroundColor: colors.primarySoft, borderColor: colors.primary },
+                      ]}
+                    >
+                      {isLoadingSelection ? (
+                        <ActivityIndicator
+                          size="small"
+                          color={isPartial ? colors.primary : colors.white}
+                          style={styles.gridSelectSpinner}
+                        />
+                      ) : isSelected ? (
+                        <AppIcon androidName="check" iosName="checkmark" color="#fff" size={13} />
+                      ) : isPartial ? (
+                        <View style={styles.gridPartialDash} />
+                      ) : null}
+                    </View>
+                  )}
                 </View>
                 <Text style={[styles.gridTileName, { color: colors.text }]} numberOfLines={2}>{node.name}</Text>
                 <Text style={[styles.gridTileMeta, { color: colors.textMuted }]} numberOfLines={1}>
@@ -7121,7 +7159,7 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
         automaticallyAdjustKeyboardInsets={true}
-        extraData={isFeedMode ? undefined : [selectedPaths, expandedKeys, loadingNodeKeys, missingOnly]}
+        extraData={isFeedMode ? undefined : [selectedPaths, selectionMode, expandedKeys, loadingNodeKeys, missingOnly]}
         refreshControl={
           isDownloading ? undefined : (
             <RefreshControl
@@ -7598,6 +7636,8 @@ const createStyles = (colors: AppColors) =>
     gridMissingBadgeText: { fontSize: 9, fontWeight: '800' },
     gridVideoBadge: { position: 'absolute', right: 6, bottom: 6, width: 26, height: 26, borderRadius: 13, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(0,0,0,0.62)' },
     gridSelectBadge: { position: 'absolute', top: 6, right: 6, width: 23, height: 23, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(0,0,0,0.45)', borderWidth: 1.5, borderColor: '#fff' },
+    gridSelectSpinner: { transform: [{ scale: 0.72 }] },
+    gridPartialDash: { width: 10, height: 2.5, borderRadius: 1.5, backgroundColor: colors.primary },
     pageHeader: {
       paddingBottom: 0,
       borderBottomWidth: StyleSheet.hairlineWidth,
