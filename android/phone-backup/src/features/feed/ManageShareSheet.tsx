@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   ScrollView,
   StyleSheet,
   Text,
@@ -12,7 +11,7 @@ import {
 import { Image } from 'expo-image';
 import { AppColors, Radius, Spacing, TextScale } from '@/constants/theme';
 import { AppIcon } from '@/components/AppIcon';
-import { AppBottomSheet, useToast } from '@/components/ui';
+import { AppBottomSheet, ConfirmDialog, useToast } from '@/components/ui';
 import { hapticError, hapticSuccess } from '@/utils/haptics';
 import {
   addShareGroupTarget,
@@ -94,6 +93,8 @@ export function ManageShareSheet({
   const [deleting, setDeleting] = useState(false);
   const [togglingId, setTogglingId] = useState<string | null>(null);
   const [removingFileId, setRemovingFileId] = useState<number | string | null>(null);
+  const [confirmRemoveFile, setConfirmRemoveFile] = useState<ManageableShareFile | null>(null);
+  const [confirmDeletePost, setConfirmDeletePost] = useState(false);
   const [files, setFiles] = useState<ManageableShareFile[]>([]);
 
   useEffect(() => {
@@ -185,98 +186,84 @@ export function ManageShareSheet({
     [isP2PPost, p2pPostId, groupId, targets, serverConfig, showToast]
   );
 
-  const handleRemoveFile = useCallback(
-    (file: ManageableShareFile) => {
+  const handleRemoveFile = useCallback((file: ManageableShareFile) => {
+    if (file.share_id == null) return;
+    setConfirmRemoveFile(file);
+  }, []);
+
+  const executeRemoveFile = useCallback(
+    async (file: ManageableShareFile) => {
       if (file.share_id == null) return;
-      const fileName = (file.path ? file.path.split(/[\\/]/).pop() : '') || 'this file';
-      Alert.alert('Remove File', `Remove "${fileName}" from this post?`, [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Remove',
-          style: 'destructive',
-          onPress: async () => {
-            const isLastFile = files.length <= 1;
-            setRemovingFileId(file.share_id!);
-            try {
-              const isP2P =
-                isP2PPost ||
-                (typeof file.share_id === 'string' && file.share_id.startsWith('p2p_')) ||
-                (typeof groupId === 'string' && groupId.startsWith('p2p_'));
-              if (isP2P) {
-                const p2pId = p2pPostId || (typeof groupId === 'string' ? groupId : null) || String(file.share_id);
-                if (isLastFile) {
-                  await deleteShareGroup(p2pId);
-                } else {
-                  const feed = await getLocalP2PFeed();
-                  const targetPost = (feed || []).find(
-                    (p: any) => String(p.id) === String(p2pId) || String(p.id) === String(item?.group_id)
-                  );
-                  if (targetPost && Array.isArray(targetPost.files)) {
-                    targetPost.files = targetPost.files.filter((f: any, idx: number) => {
-                      const fId = `${targetPost.id}_${idx}`;
-                      return fId !== String(file.share_id) && f.name !== file.path;
-                    });
-                    await saveP2PFeedItem(targetPost);
-                  }
-                }
-              } else {
-                await deleteShare(file.share_id!);
-              }
-              hapticSuccess();
-              if (isLastFile) {
-                onClose();
-                onDeleted();
-              } else {
-                setFiles((prev) => prev.filter((f) => f.share_id !== file.share_id));
-                onUpdated?.({ removedShareId: file.share_id! });
-                showToast({ message: 'Removed from post', type: 'info' });
-              }
-            } catch {
-              hapticError();
-              showToast({ message: 'Could not remove file', type: 'error' });
-            } finally {
-              setRemovingFileId(null);
+      const isLastFile = files.length <= 1;
+      setRemovingFileId(file.share_id);
+      try {
+        const isP2P =
+          isP2PPost ||
+          (typeof file.share_id === 'string' && file.share_id.startsWith('p2p_')) ||
+          (typeof groupId === 'string' && groupId.startsWith('p2p_'));
+        if (isP2P) {
+          const p2pId = p2pPostId || (typeof groupId === 'string' ? groupId : null) || String(file.share_id);
+          if (isLastFile) {
+            await deleteShareGroup(p2pId);
+          } else {
+            const feed = await getLocalP2PFeed();
+            const targetPost = (feed || []).find(
+              (p: any) => String(p.id) === String(p2pId) || String(p.id) === String(item?.group_id)
+            );
+            if (targetPost && Array.isArray(targetPost.files)) {
+              targetPost.files = targetPost.files.filter((f: any, idx: number) => {
+                const fId = `${targetPost.id}_${idx}`;
+                return fId !== String(file.share_id) && f.name !== file.path;
+              });
+              await saveP2PFeedItem(targetPost);
             }
-          },
-        },
-      ]);
+          }
+        } else {
+          await deleteShare(file.share_id);
+        }
+        hapticSuccess();
+        if (isLastFile) {
+          onClose();
+          onDeleted();
+        } else {
+          setFiles((prev) => prev.filter((f) => f.share_id !== file.share_id));
+          onUpdated?.({ removedShareId: file.share_id });
+          showToast({ message: 'Removed from post', type: 'info' });
+        }
+      } catch {
+        hapticError();
+        showToast({ message: 'Could not remove file', type: 'error' });
+      } finally {
+        setRemovingFileId(null);
+      }
     },
     [files.length, onClose, onDeleted, onUpdated, isP2PPost, p2pPostId, groupId, item?.group_id, showToast]
   );
 
   const handleDeletePost = useCallback(() => {
     if (deleting) return;
-    Alert.alert(
-      'Delete post',
-      'Are you sure you want to delete this shared post? It will be removed for all recipients.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Delete',
-          style: 'destructive',
-          onPress: async () => {
-            setDeleting(true);
-            try {
-              const deleteId = isP2PPost ? p2pPostId : groupId;
-              if (deleteId) {
-                await deleteShareGroup(deleteId);
-              } else if (!isP2PPost && item?.share_id != null) {
-                await deleteShare(item.share_id);
-              }
-              hapticSuccess();
-              onClose();
-              onDeleted();
-            } catch {
-              hapticError();
-              showToast({ message: 'Could not delete the post', type: 'error' });
-            } finally {
-              setDeleting(false);
-            }
-          },
-        },
-      ]
-    );
-  }, [isP2PPost, p2pPostId, groupId, item, deleting, onClose, onDeleted, showToast]);
+    setConfirmDeletePost(true);
+  }, [deleting]);
+
+  const executeDeletePost = useCallback(async () => {
+    setDeleting(true);
+    try {
+      const deleteId = isP2PPost ? p2pPostId : groupId;
+      if (deleteId) {
+        await deleteShareGroup(deleteId);
+      } else if (!isP2PPost && item?.share_id != null) {
+        await deleteShare(item.share_id);
+      }
+      hapticSuccess();
+      onClose();
+      onDeleted();
+    } catch {
+      hapticError();
+      showToast({ message: 'Could not delete the post', type: 'error' });
+    } finally {
+      setDeleting(false);
+    }
+  }, [isP2PPost, p2pPostId, groupId, item, onClose, onDeleted, showToast]);
 
   const captionChanged = caption !== initialCaption;
 
@@ -551,6 +538,38 @@ export function ManageShareSheet({
           )}
         </TouchableOpacity>
       </ScrollView>
+
+      <ConfirmDialog
+        visible={confirmRemoveFile !== null}
+        title="Remove file?"
+        message={`Remove "${(confirmRemoveFile?.path ? confirmRemoveFile.path.split(/[\\/]/).pop() : '') || 'this file'}" from this post?`}
+        confirmLabel="Remove"
+        tone="danger"
+        icon="delete_outline"
+        iosIcon="trash"
+        onCancel={() => setConfirmRemoveFile(null)}
+        onConfirm={() => {
+          const target = confirmRemoveFile;
+          setConfirmRemoveFile(null);
+          if (target) void executeRemoveFile(target);
+        }}
+      />
+
+      <ConfirmDialog
+        visible={confirmDeletePost}
+        title="Delete post?"
+        message="This shared post will be removed for all recipients."
+        confirmLabel="Delete"
+        tone="danger"
+        icon="delete_forever"
+        iosIcon="trash.fill"
+        busy={deleting}
+        onCancel={() => setConfirmDeletePost(false)}
+        onConfirm={() => {
+          setConfirmDeletePost(false);
+          void executeDeletePost();
+        }}
+      />
     </AppBottomSheet>
   );
 }
