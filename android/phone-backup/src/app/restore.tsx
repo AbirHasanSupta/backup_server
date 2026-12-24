@@ -44,7 +44,7 @@ import {
   SortDir,
 } from '@/features/library';
 import { AppIcon } from '@/components/AppIcon';
-import { ConfirmDialog, useToast } from '@/components/ui';
+import { ConfirmDialog, FeedSkeletonCard, useToast } from '@/components/ui';
 import { ShareModal } from '@/components/ShareModal';
 import { CommentsSheet } from '@/components/CommentsSheet';
 import { MediaLightbox, LightboxMediaItem } from '@/components/MediaLightbox';
@@ -4740,27 +4740,7 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
           isFeedMode && isFetching && files.length === 0 && serverStatus !== 'disconnected' ? (
             <View accessibilityLabel="Loading feed" style={{ paddingHorizontal: Spacing.four, paddingTop: Spacing.three }}>
               {[0, 1, 2].map((item) => (
-                <View
-                  key={item}
-                  style={{
-                    marginBottom: Spacing.four,
-                    padding: Spacing.three,
-                    borderRadius: Radius.lg,
-                    backgroundColor: colors.surface,
-                    borderWidth: 1,
-                    borderColor: colors.surfaceBorder,
-                  }}
-                >
-                  <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: Spacing.three }}>
-                    <View style={{ width: 38, height: 38, borderRadius: Radius.full, backgroundColor: colors.surfaceSoft }} />
-                    <View style={{ flex: 1, marginLeft: Spacing.two }}>
-                      <View style={{ width: '48%', height: 12, borderRadius: Radius.full, backgroundColor: colors.surfaceSoft, marginBottom: Spacing.one }} />
-                      <View style={{ width: '30%', height: 9, borderRadius: Radius.full, backgroundColor: colors.surfaceSoft }} />
-                    </View>
-                  </View>
-                  <View style={{ width: '100%', height: 220, borderRadius: Radius.md, backgroundColor: colors.surfaceSoft }} />
-                  <View style={{ width: '72%', height: 11, borderRadius: Radius.full, backgroundColor: colors.surfaceSoft, marginTop: Spacing.three }} />
-                </View>
+                <FeedSkeletonCard key={item} />
               ))}
             </View>
           ) : (!isFetching || (isFeedMode && serverStatus === 'disconnected')) && !(isFiltering && isSearching) ? (

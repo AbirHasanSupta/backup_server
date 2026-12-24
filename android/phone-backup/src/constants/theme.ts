@@ -202,5 +202,35 @@ export const Shadows = {
   },
 } as const;
 
+export const TouchTarget = 48;
+
+export const ZIndex = {
+  base: 1,
+  sticky: 10,
+  fab: 25,
+  overlay: 40,
+  modal: 60,
+  toast: 100,
+} as const;
+
+export function getShadows(isDark: boolean) {
+  return {
+    card: {
+      shadowColor: isDark ? '#000000' : '#718096',
+      shadowOffset: { width: 0, height: 10 },
+      shadowOpacity: isDark ? 0.36 : 0.1,
+      shadowRadius: 24,
+      elevation: isDark ? 6 : 3,
+    },
+    soft: {
+      shadowColor: isDark ? '#000000' : '#2563EB',
+      shadowOffset: { width: 0, height: 12 },
+      shadowOpacity: isDark ? 0.42 : 0.14,
+      shadowRadius: 24,
+      elevation: isDark ? 7 : 4,
+    },
+  };
+}
+
 export const BottomTabInset = Platform.select({ ios: 88, android: 82 }) ?? 0;
 export const MaxContentWidth = 800;
