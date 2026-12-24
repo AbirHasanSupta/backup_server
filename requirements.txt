@@ -1,6 +1,8 @@
 fastapi
 uvicorn
+websockets>=12.0
 python-multipart
+qrcode>=7.4,<9
 customtkinter
 pyinstaller
 pillow

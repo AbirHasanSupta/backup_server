@@ -5,6 +5,13 @@
     "scheme": "phonebackup",
     "icon": "./assets/images/icon.png",
     "plugins": [
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Allow Phone Backup to scan browser login QR codes",
+          "barcodeScannerEnabled": true
+        }
+      ],
       "expo-media-library",
       "expo-task-manager",
       "expo-background-fetch",
@@ -34,7 +41,13 @@
       "expo-video",
       "expo-sensors",
       "expo-sharing",
-      "expo-audio"
+      "expo-audio",
+      [
+        "./plugins/withGradleWrapperVersion",
+        {
+          "version": "8.14.9"
+        }
+      ]
     ],
     "android": {
       "icon": "./assets/images/icon.png",
@@ -60,17 +73,18 @@
         "android.permission.FOREGROUND_SERVICE_DATA_SYNC",
         "android.permission.CHANGE_WIFI_MULTICAST_STATE"
       ],
-      "package": "com.abirsupta.phonebackup"
+      "package": "com.aabirshupto.phonebackup"
     },
     "ios": {
-      "bundleIdentifier": "com.abirsupta.phonebackup"
+      "bundleIdentifier": "com.aabirshupto.phonebackup"
     },
     "extra": {
       "router": {},
+      "googleDriveApiKey": "",
       "eas": {
-        "projectId": "34a3ecdc-92d8-4a6c-a350-87e39a6a636e"
+        "projectId": "990a1b5f-68cb-48fe-a071-9b85b5c5d195"
       }
     },
-    "owner": "abirsupta"
+    "owner": "aabirshupto"
   }
 }

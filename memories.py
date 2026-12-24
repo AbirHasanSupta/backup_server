@@ -37,6 +37,7 @@ from core.timeutil import (
 )
 from repositories.device_repo import get_devices, get_device_display_name
 from repositories.file_repo import get_files_for_device
+from repositories.trips_repo import get_cached_geocode
 from repositories.media_repo import (
     batch_upsert_media_index_rows,
     clear_media_index,
@@ -58,7 +59,7 @@ from repositories.media_repo import (
 from state import add_log
 from storage import full_path_in_root, resolve_backup_root
 from video_preview import _ffprobe_path
-from trips import trigger_background_clustering
+from trips import coord_place_label, trigger_background_clustering
 
 IMAGE_EXTS = {
     ".jpg", ".jpeg", ".png", ".gif", ".webp", ".heic", ".heif",
@@ -1295,6 +1296,8 @@ def get_place_clusters(device_id: str) -> dict:
     for (lat, lon), items in clusters.items():
         if len(items) < PLACE_MIN_ITEMS:
             continue
+        cached_name = get_cached_geocode(lat, lon)
+        place_name = cached_name or coord_place_label(lat, lon)
         items.sort(key=lambda it: it.get("capture_time") or 0, reverse=True)
         cover = items[0]
         ext = os.path.splitext(cover["relative_path"])[1].lower()
@@ -1302,6 +1305,8 @@ def get_place_clusters(device_id: str) -> dict:
         photo_count = len(items) - video_count
         results.append({
             "cluster_key": f"{lat}:{lon}",
+            "name": place_name,
+            "name_pending": cached_name is None,
             "lat": lat,
             "lon": lon,
             "count": len(items),

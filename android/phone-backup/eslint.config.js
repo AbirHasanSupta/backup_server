@@ -12,6 +12,17 @@ module.exports = defineConfig([
     },
   },
   {
-    ignores: ["dist/*"],
+    files: ["version.js", "app.config.js", "eslint.config.js", "plugins/**/*.js"],
+    languageOptions: {
+      globals: {
+        __dirname: "readonly",
+        process: "readonly",
+        module: "readonly",
+        require: "readonly",
+      },
+    },
+  },
+  {
+    ignores: ["dist/*", "android/*"],
   }
 ]);

@@ -11,14 +11,17 @@ from pydantic import BaseModel
 from fastapi import APIRouter, Header, HTTPException, Query, Request, status
 
 from core.config import load_config
-from core.security import verify_api_key_or_device_token
+from core.security import extract_bearer_token, verify_api_key_or_device_token
 from repositories import device_repo
 from state import (
     add_log,
     clear_logs,
     get_logs,
     pending_connections,
+    register_pending_connection,
+    remove_pending_connection,
     resolve_connection,
+    wait_for_pending_decision,
 )
 from network_info import get_all_local_ips, get_client_ip, get_tailscale_network_info
 from version import APP_VERSION
@@ -75,7 +78,7 @@ async def connect_device(
         req_id = str(uuid.uuid4())
         loop = asyncio.get_running_loop()
         future = loop.create_future()
-        pending_connections[req_id] = {
+        register_pending_connection(req_id, {
             "name": device_name,
             "ip": device_ip,
             "device_id": device_id,
@@ -85,12 +88,13 @@ async def connect_device(
             "future": future,
             "loop": loop,
             "_shown": False,
-        }
+        })
         try:
-            accepted = await asyncio.wait_for(future, timeout=30.0)
+            accepted = await wait_for_pending_decision(req_id, future, timeout=30.0)
         except asyncio.TimeoutError:
-            pending_connections.pop(req_id, None)
             raise HTTPException(status_code=403, detail="Connection request timed out or was rejected.")
+        finally:
+            remove_pending_connection(req_id)
 
         if not accepted:
             raise HTTPException(status_code=403, detail="Connection request rejected by user.")
@@ -138,7 +142,13 @@ async def list_devices(
     token: str = Query(None),
 ):
     verify_api_key_or_device_token(authorization, token, device_id, device_repo.verify_device_token)
+    bearer = extract_bearer_token(authorization) or token
+    is_browser_session = bool(device_id and bearer and device_repo.is_web_session_token(device_id, bearer))
     devices = device_repo.get_devices()
+    if is_browser_session:
+        devices = [d for d in devices if d.get("device_id") == device_id]
+        for device in devices:
+            device.pop("token", None)
     for d in devices:
         d["display_name"] = device_repo.format_device_display_name(d.get("username"), d.get("device_name"))
         # Normalize column names: PostgreSQL uses files_backed_up/total_bytes,

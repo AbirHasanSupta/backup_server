@@ -5,7 +5,9 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import os
+import re
 import time
+from typing import Any
 from pydantic import BaseModel
 from fastapi import APIRouter, Header, HTTPException, Query, Request, Response, status
 from fastapi.responses import FileResponse, StreamingResponse
@@ -15,6 +17,7 @@ from core.google_drive import EXPORT_FORMATS, GoogleDriveError, all_files as dri
 from core.path_utils import normalize_fs_path
 from core.security import verify_api_key_or_device_token
 from repositories import device_repo, file_repo, social_repo
+from services import library_service
 from services.preview_service import preview_service
 from services.thumbnail_service import thumbnail_service
 from storage.manager import get_storage
@@ -92,6 +95,20 @@ class WarmPreviewsRequest(BaseModel):
 class AddGoogleDriveFolderRequest(BaseModel):
     link: str
     label: str | None = None
+
+
+class DownloadZipRequest(BaseModel):
+    paths: list[str]
+    device_id: str | None = None
+    source_id: str | None = None
+    filename: str | None = "backup_download.zip"
+
+
+class ManageLibraryFilesRequest(BaseModel):
+    device_id: str
+    paths: list[str] = []
+    folders: list[str] = []
+    missing_only: bool = False
 
 
 @router.get("/api/shared/google-drive/api-key")
@@ -189,12 +206,16 @@ def _fetch_drive_thumbnail(url: str) -> tuple[bytes, str]:
 async def list_files(
     device_id: str,
     prefix: str = "",
+    missing_only: bool = False,
     authorization: str = Header(None),
     token: str = Query(None),
 ):
     verify_api_key_or_device_token(authorization, token, device_id, device_repo.verify_device_token)
-    files = await asyncio.to_thread(file_repo.get_files_for_device, device_id, prefix)
-    return {"device_id": device_id, "files": files}
+    files = await asyncio.to_thread(library_service.list_device_files, device_id, prefix, missing_only)
+    resp: dict[str, Any] = {"device_id": device_id, "files": files}
+    if missing_only:
+        resp["missing_only"] = True
+    return resp
 
 
 @router.get("/files/browse")
@@ -203,14 +224,17 @@ async def browse_files(
     device_id: str,
     prefix: str = "",
     folder_path: str = "",
+    missing_only: bool = False,
     authorization: str = Header(None),
     token: str = Query(None),
 ):
     verify_api_key_or_device_token(authorization, token, device_id, device_repo.verify_device_token)
-    norm_prefix = (prefix or folder_path).strip("/")
-    norm_prefix = f"{norm_prefix}/" if norm_prefix else ""
-    folders, files = await asyncio.to_thread(file_repo.get_files_browse, device_id, norm_prefix)
-    return {"folders": folders, "files": files}
+    target_prefix = (prefix or folder_path).strip("/")
+    folders, files = await asyncio.to_thread(library_service.browse_device_files, device_id, target_prefix, missing_only)
+    resp: dict[str, Any] = {"folders": folders, "files": files}
+    if missing_only:
+        resp["missing_only"] = True
+    return resp
 
 
 @router.get("/api/files/search")
@@ -220,12 +244,62 @@ async def search_files(
     q: str = "",
     category: str = "all",
     limit: int = 100,
+    missing_only: bool = False,
     authorization: str = Header(None),
     token: str = Query(None),
 ):
     verify_api_key_or_device_token(authorization, token, device_id, device_repo.verify_device_token)
-    files = await asyncio.to_thread(file_repo.search_files_for_device, device_id, q, category, limit)
-    return {"device_id": device_id, "query": q, "files": files}
+    files = await asyncio.to_thread(library_service.search_device_files, device_id, q, category, limit, missing_only)
+    resp: dict[str, Any] = {"device_id": device_id, "query": q, "files": files}
+    if missing_only:
+        resp["missing_only"] = True
+    return resp
+
+
+@router.post("/api/files/remove")
+@router.post("/files/remove")
+async def remove_library_files(
+    body: ManageLibraryFilesRequest,
+    authorization: str = Header(None),
+    token: str = Query(None),
+):
+    """Soft-remove phone backup records from the database without touching disk files."""
+    if not (body.device_id or "").strip():
+        raise HTTPException(status_code=400, detail="Missing device_id")
+    verify_api_key_or_device_token(authorization, token, body.device_id, device_repo.verify_device_token)
+    if not body.paths and not body.folders:
+        raise HTTPException(status_code=400, detail="No files or folders selected")
+    return await asyncio.to_thread(
+        library_service.remove_or_delete_device_files,
+        body.device_id,
+        body.paths,
+        body.folders,
+        delete_disk=False,
+        missing_only=body.missing_only,
+    )
+
+
+@router.post("/api/files/delete")
+@router.post("/files/delete")
+async def delete_library_files(
+    body: ManageLibraryFilesRequest,
+    authorization: str = Header(None),
+    token: str = Query(None),
+):
+    """Hard-delete phone backup files from both disk and the database."""
+    if not (body.device_id or "").strip():
+        raise HTTPException(status_code=400, detail="Missing device_id")
+    verify_api_key_or_device_token(authorization, token, body.device_id, device_repo.verify_device_token)
+    if not body.paths and not body.folders:
+        raise HTTPException(status_code=400, detail="No files or folders selected")
+    return await asyncio.to_thread(
+        library_service.remove_or_delete_device_files,
+        body.device_id,
+        body.paths,
+        body.folders,
+        delete_disk=True,
+        missing_only=body.missing_only,
+    )
 
 
 @router.get("/api/files/download")
@@ -264,12 +338,7 @@ async def preview_file(
     storage = get_storage()
     full_path = storage.get_file_path(target_path, device_id=device_id)
 
-    if not preview_service.is_video(full_path):
-        raise HTTPException(status_code=400, detail="Preview is only available for video files")
-
-    cached_preview = preview_service.get_preview_path(full_path, schedule_missing=True)
-    cache_ctrl = "public, max-age=604800, immutable" if cached_preview != full_path else "private, max-age=86400"
-    return preview_service.stream_file_range(cached_preview, request, cache_control=cache_ctrl)
+    return await preview_service.build_media_preview_response(full_path, request)
 
 
 @router.get("/api/files/thumbnail")
@@ -308,6 +377,245 @@ async def warm_previews(
         except Exception:
             pass
     return {"ok": True}
+
+
+def _clean_str(val: Any) -> str | None:
+    if val is None:
+        return None
+    if isinstance(val, (bytes, bytearray)):
+        try:
+            val = val.decode("utf-8", errors="replace")
+        except Exception:
+            val = str(val)
+    s = str(val).strip().rstrip("\x00")
+    return s if s else None
+
+
+def _extract_media_metadata(full_path: str) -> dict:
+    if not os.path.exists(full_path) or not os.path.isfile(full_path):
+        return {}
+    stat = os.stat(full_path)
+    res = {
+        "size": stat.st_size,
+        "modified_time": int(stat.st_mtime),
+        "filename": os.path.basename(full_path),
+        "extension": os.path.splitext(full_path)[1].lower(),
+    }
+    ext = res["extension"]
+    if ext in {".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif", ".tiff", ".bmp", ".gif"}:
+        try:
+            from PIL import Image, ExifTags
+            try:
+                import pillow_heif
+                pillow_heif.register_heif_opener()
+            except Exception:
+                pass
+            with Image.open(full_path) as img:
+                res["width"] = img.width
+                res["height"] = img.height
+                if img.width and img.height:
+                    res["megapixels"] = round((img.width * img.height) / 1_000_000, 1)
+                exif = img.getexif()
+                if exif:
+                    tags = {ExifTags.TAGS.get(k, k): v for k, v in exif.items()}
+                    try:
+                        sub_ifd = exif.get_ifd(0x8769)
+                        if sub_ifd:
+                            tags.update({ExifTags.TAGS.get(k, k): v for k, v in sub_ifd.items()})
+                    except Exception:
+                        pass
+                    try:
+                        gps_ifd = exif.get_ifd(0x8825)
+                        if gps_ifd:
+                            gps_tags = {ExifTags.GPSTAGS.get(k, k): v for k, v in gps_ifd.items()}
+                            lat = gps_tags.get("GPSLatitude")
+                            lat_ref = gps_tags.get("GPSLatitudeRef")
+                            lon = gps_tags.get("GPSLongitude")
+                            lon_ref = gps_tags.get("GPSLongitudeRef")
+                            if lat and lat_ref and lon and lon_ref:
+                                def _to_deg(v):
+                                    try:
+                                        return float(v[0]) + float(v[1]) / 60.0 + float(v[2]) / 3600.0
+                                    except Exception:
+                                        return 0.0
+                                dec_lat = _to_deg(lat)
+                                dec_lon = _to_deg(lon)
+                                if dec_lat != 0.0 or dec_lon != 0.0:
+                                    if str(_clean_str(lat_ref) or "").upper() == "S":
+                                        dec_lat = -dec_lat
+                                    if str(_clean_str(lon_ref) or "").upper() == "W":
+                                        dec_lon = -dec_lon
+                                    res["latitude"] = round(dec_lat, 6)
+                                    res["longitude"] = round(dec_lon, 6)
+                    except Exception:
+                        pass
+
+                    res["make"] = _clean_str(tags.get("Make"))
+                    res["model"] = _clean_str(tags.get("Model"))
+                    res["lens_model"] = _clean_str(tags.get("LensModel"))
+                    f_num = tags.get("FNumber")
+                    if f_num:
+                        try:
+                            res["f_number"] = round(float(f_num), 1)
+                        except Exception:
+                            pass
+                    exp = tags.get("ExposureTime")
+                    if exp:
+                        try:
+                            fexp = float(exp)
+                            if 0 < fexp < 1.0:
+                                res["exposure_time"] = f"1/{round(1.0 / fexp)}"
+                            else:
+                                res["exposure_time"] = f"{round(fexp, 2)}s"
+                        except Exception:
+                            res["exposure_time"] = _clean_str(exp)
+                    iso = tags.get("ISOSpeedRatings") or tags.get("PhotographicSensitivity")
+                    if iso:
+                        try:
+                            res["iso"] = int(iso)
+                        except Exception:
+                            res["iso"] = _clean_str(iso)
+                    fl = tags.get("FocalLength")
+                    if fl:
+                        try:
+                            res["focal_length"] = round(float(fl), 1)
+                        except Exception:
+                            pass
+                    dt = tags.get("DateTimeOriginal") or tags.get("DateTime")
+                    if dt:
+                        res["datetime_original"] = _clean_str(dt)
+        except Exception:
+            pass
+    elif ext in {".mp4", ".mov", ".m4v", ".webm", ".avi", ".mkv", ".3gp"}:
+        try:
+            import json
+            import subprocess
+            from video_preview import _ffprobe_path
+            ffprobe = _ffprobe_path()
+            if ffprobe:
+                run_opts = {"capture_output": True, "text": True, "timeout": 3}
+                if os.name == "nt":
+                    startupinfo = subprocess.STARTUPINFO()
+                    startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+                    startupinfo.wShowWindow = getattr(subprocess, "SW_HIDE", 0)
+                    run_opts["startupinfo"] = startupinfo
+                proc = subprocess.run(
+                    [
+                        ffprobe, "-v", "quiet", "-print_format", "json",
+                        "-show_format", "-show_streams", full_path,
+                    ],
+                    **run_opts,
+                )
+                if proc.returncode == 0:
+                    info = json.loads(proc.stdout)
+                    fmt = info.get("format", {})
+                    res["duration"] = round(float(fmt.get("duration", 0)), 1)
+                    tags = fmt.get("tags", {})
+                    res["creation_time"] = _clean_str(tags.get("creation_time"))
+                    for s in info.get("streams", []):
+                        if s.get("codec_type") == "video":
+                            res["width"] = s.get("width")
+                            res["height"] = s.get("height")
+                            res["codec"] = _clean_str(s.get("codec_name"))
+                            break
+        except Exception:
+            pass
+    return res
+
+
+@router.get("/api/files/metadata")
+@router.get("/files/metadata")
+async def get_file_metadata(
+    path: str | None = None,
+    relative_path: str | None = None,
+    device_id: str | None = None,
+    source_id: str | None = None,
+    authorization: str = Header(None),
+    token: str = Query(None),
+):
+    target_path = relative_path or path
+    if not target_path:
+        raise HTTPException(status_code=400, detail="Missing path or relative_path parameter")
+    verify_api_key_or_device_token(authorization, token, device_id, device_repo.verify_device_token)
+
+    if source_id and source_id != "phone":
+        shared_dirs = {s["id"]: s["path"] for s in get_shared_dirs()}
+        src_dir = shared_dirs.get(source_id)
+        if not src_dir:
+            raise HTTPException(status_code=404, detail="Shared source not found")
+        full_path = os.path.normpath(os.path.join(src_dir, target_path.lstrip("/\\")))
+        if os.path.commonpath([src_dir, full_path]) != src_dir:
+            raise HTTPException(status_code=400, detail="Invalid path")
+    else:
+        storage = get_storage()
+        try:
+            full_path = storage.get_file_path(target_path, device_id=device_id)
+        except Exception:
+            raise HTTPException(status_code=404, detail="File not found")
+
+    meta = await asyncio.to_thread(_extract_media_metadata, full_path)
+    if not meta:
+        raise HTTPException(status_code=404, detail="Metadata unavailable or file not found")
+    return {"ok": True, "metadata": meta}
+
+
+@router.post("/api/files/download-zip")
+@router.post("/files/download-zip")
+async def download_zip(
+    body: DownloadZipRequest,
+    authorization: str = Header(None),
+    token: str = Query(None),
+):
+    verify_api_key_or_device_token(authorization, token, body.device_id, device_repo.verify_device_token)
+    if not body.paths:
+        raise HTTPException(status_code=400, detail="No files selected")
+    if len(body.paths) > 500:
+        raise HTTPException(status_code=400, detail="Maximum 500 files per ZIP download")
+
+    import io
+    import zipfile
+
+    def _build_zip() -> tuple[bytes, int]:
+        storage = get_storage()
+        buffer = io.BytesIO()
+        shared_dirs = {s["id"]: s["path"] for s in get_shared_dirs()} if body.source_id and body.source_id != "phone" else {}
+        added_names = set()
+        with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as zf:
+            for p in body.paths:
+                try:
+                    if body.source_id and body.source_id != "phone":
+                        src_dir = shared_dirs.get(body.source_id)
+                        if not src_dir:
+                            continue
+                        full = os.path.normpath(os.path.join(src_dir, p.lstrip("/\\")))
+                        if os.path.commonpath([src_dir, full]) != src_dir:
+                            continue
+                    else:
+                        full = storage.get_file_path(p, device_id=body.device_id)
+                    if os.path.isfile(full):
+                        arcname = os.path.basename(full)
+                        base, ext = os.path.splitext(arcname)
+                        counter = 1
+                        while arcname in added_names:
+                            arcname = f"{base}_{counter}{ext}"
+                            counter += 1
+                        added_names.add(arcname)
+                        zf.write(full, arcname=arcname)
+                except Exception:
+                    continue
+        return buffer.getvalue(), len(added_names)
+
+    zip_bytes, count = await asyncio.to_thread(_build_zip)
+    if count == 0:
+        raise HTTPException(status_code=404, detail="None of the selected files could be found on disk")
+
+    raw_name = (body.filename or "backup_download").strip()
+    clean_name = re.sub(r'[^\w\-. ]', '_', os.path.basename(raw_name)) or "backup_download"
+    if not clean_name.lower().endswith(".zip"):
+        clean_name += ".zip"
+
+    headers = {"Content-Disposition": f'attachment; filename="{clean_name}"'}
+    return Response(content=zip_bytes, media_type="application/zip", headers=headers)
 
 
 # Shared Folders endpoints
@@ -555,21 +863,28 @@ async def preview_shared_file(
             metadata = await asyncio.to_thread(drive_ensure_descendant, root_id, file_id)
         except GoogleDriveError as exc:
             raise HTTPException(status_code=502, detail=str(exc)) from exc
-        if not str(metadata.get("mimeType", "")).startswith("video/"):
-            raise HTTPException(status_code=400, detail="Preview is only available for video files")
-        return await asyncio.to_thread(_drive_media_response, file_id, request, metadata)
+        mime = str(metadata.get("mimeType", "")).lower()
+        if mime.startswith("video/"):
+            return await asyncio.to_thread(_drive_media_response, file_id, request, metadata)
+        if mime.startswith("image/"):
+            if mime in ("image/heic", "image/heif", "image/tiff", "image/x-tiff") or relative_path.lower().endswith((".heic", ".heif", ".tif", ".tiff")):
+                thumbnail = metadata.get("thumbnailLink")
+                if thumbnail:
+                    for candidate in (re.sub(r"=s\d+$", "=s2048", thumbnail), thumbnail):
+                        try:
+                            content, media_type = await asyncio.to_thread(_fetch_drive_thumbnail, candidate)
+                            return StreamingResponse(iter([content]), media_type=media_type, headers={"Cache-Control": "private, max-age=3600"})
+                        except Exception:
+                            continue
+            return await asyncio.to_thread(_drive_media_response, file_id, request, metadata)
+        raise HTTPException(status_code=400, detail="Preview is only available for image and video files")
 
     root = os.path.abspath(normalize_fs_path(entry["path"]))
     safe_rel = os.path.normpath(relative_path.replace("\\", "/"))
     full_path = os.path.abspath(os.path.join(root, safe_rel))
     if os.path.commonpath([root, full_path]) != root or not os.path.isfile(full_path):
         raise HTTPException(status_code=404, detail="File not found")
-    if not preview_service.is_video(full_path):
-        raise HTTPException(status_code=400, detail="Preview is only available for video files")
-
-    cached = preview_service.get_preview_path(full_path, schedule_missing=True)
-    cache_ctrl = "public, max-age=604800, immutable" if cached != full_path else "private, max-age=86400"
-    return preview_service.stream_file_range(cached, request, cache_control=cache_ctrl)
+    return await preview_service.build_media_preview_response(full_path, request)
 
 
 @router.get("/api/shared/{source_id}/thumbnail")

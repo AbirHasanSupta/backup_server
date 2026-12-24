@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 import time
 from typing import Any, Dict, List
@@ -235,13 +236,29 @@ def ensure_device_token(device_id: str) -> str:
     return db_ensure_device_token(device_id)
 
 
-def verify_device_token(device_id: str, token: str) -> bool:
+def verify_registered_device_token(device_id: str, token: str) -> bool:
+    """Check only the native Android device credential, excluding browser sessions."""
+    if not device_id or not token:
+        return False
     if is_postgres():
-        if not device_id or not token:
-            return False
+        # Preserve the original device-token verifier semantics. Routes that
+        # require an accepted device enforce that status separately.
         row = execute_read_one("SELECT token FROM devices WHERE device_id = ?", (device_id,))
-        return bool(row and row.get("token") == token)
+        return bool(row and row.get("token") and row["token"] == token)
     return db_verify_device_token(device_id, token)
+
+
+def is_web_session_token(device_id: str, token: str) -> bool:
+    if not device_id or not token:
+        return False
+    from repositories import web_login_repo
+    token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    return web_login_repo.is_session_token(device_id, token_hash, time.time())
+
+
+def verify_device_token(device_id: str, token: str) -> bool:
+    """Accept the existing device token or an active, device-scoped browser session."""
+    return verify_registered_device_token(device_id, token) or is_web_session_token(device_id, token)
 
 
 def set_device_username(device_id: str, username: str | None) -> None:
@@ -255,7 +272,10 @@ def remove_device(device_id: str) -> bool:
     if is_postgres():
         n = execute_write("DELETE FROM devices WHERE device_id = ?", (device_id,))
         return n > 0
-    return db_remove_device(device_id)
+    n = execute_write("DELETE FROM devices WHERE device_id = ?", (device_id,))
+    if n == 0 and (isinstance(device_id, int) or (isinstance(device_id, str) and device_id.isdigit())):
+        n = execute_write("DELETE FROM devices WHERE id = ?", (int(device_id),))
+    return n > 0
 
 
 def find_device_by_name_model(device_name: str, device_model: str | None) -> Dict[str, Any] | None:

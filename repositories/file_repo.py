@@ -215,14 +215,19 @@ def search_files_for_device(
     device_id: str,
     query: str,
     category: str = "all",
-    limit: int = 100,
+    limit: int | None = 100,
 ) -> List[Dict[str, Any]]:
-    if is_postgres():
+    if is_postgres() or limit is None:
         escaped = query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-        return execute_read_query(
-            "SELECT path, size, modified_time, sha256, uploaded_time FROM files WHERE device_id = ? AND path LIKE ? ORDER BY path LIMIT ?",
-            (device_id, f"%{escaped}%", max(1, min(limit, 500))),
+        sql = (
+            "SELECT path, size, modified_time, sha256, uploaded_time FROM files "
+            "WHERE device_id = ? AND LOWER(path) LIKE LOWER(?) ESCAPE '\\' ORDER BY path"
         )
+        params: list[Any] = [device_id, f"%{escaped}%"]
+        if limit is not None:
+            sql += " LIMIT ?"
+            params.append(max(1, min(limit, 500)))
+        return execute_read_query(sql, params)
     return db_search_files_for_device(device_id, query, limit=limit)
 
 
@@ -270,6 +275,107 @@ def remove_file_record(device_id: str, relative_path: str, size: int = 0, modifi
         n = execute_write("DELETE FROM files WHERE device_id = ? AND path = ?", (device_id, relative_path))
         return n > 0
     return db_remove_file_record(device_id, relative_path, size, modified_time)
+
+
+def _escape_like(value: str) -> str:
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def list_device_files_by_paths_or_folders(
+    device_id: str,
+    paths: List[str] | None = None,
+    folders: List[str] | None = None,
+) -> List[Dict[str, Any]]:
+    """Return matching file rows for explicit paths and/or folder prefixes."""
+    if not device_id:
+        return []
+    matched: Dict[str, Dict[str, Any]] = {}
+
+    norm_paths = []
+    for p in paths or []:
+        raw_norm = str(p or "").replace("\\", "/")
+        stripped = raw_norm.lstrip("/")
+        for candidate in (raw_norm, stripped):
+            if candidate and candidate not in norm_paths:
+                norm_paths.append(candidate)
+
+    chunk_size = 400
+    for idx in range(0, len(norm_paths), chunk_size):
+        chunk = norm_paths[idx:idx + chunk_size]
+        placeholders = ",".join(["?"] * len(chunk))
+        rows = execute_read_query(
+            f"SELECT path, size, modified_time FROM files WHERE device_id = ? AND path IN ({placeholders})",
+            [device_id] + chunk,
+        )
+        for row in rows:
+            matched[row["path"]] = row
+
+    for folder in folders or []:
+        norm_folder = str(folder or "").replace("\\", "/").strip("/")
+        if norm_folder == "":
+            rows = execute_read_query(
+                "SELECT path, size, modified_time FROM files WHERE device_id = ?",
+                (device_id,),
+            )
+        else:
+            escaped_prefix = _escape_like(norm_folder)
+            rows = execute_read_query(
+                "SELECT path, size, modified_time FROM files "
+                "WHERE device_id = ? AND (path = ? OR path LIKE ? ESCAPE '\\')",
+                (device_id, norm_folder, f"{escaped_prefix}/%"),
+            )
+        for row in rows:
+            matched[row["path"]] = row
+
+    return list(matched.values())
+
+
+def delete_file_records(device_id: str, paths: List[str]) -> int:
+    """Delete file rows, prune derived media/trip index entries, and recalculate device counters."""
+    if not device_id or not paths:
+        return 0
+
+    clean_paths = list(dict.fromkeys(str(p or "").replace("\\", "/") for p in paths if str(p or "").strip()))
+    if not clean_paths:
+        return 0
+
+    deleted_count = 0
+    chunk_size = 400
+    for idx in range(0, len(clean_paths), chunk_size):
+        chunk = clean_paths[idx:idx + chunk_size]
+        placeholders = ",".join(["?"] * len(chunk))
+        params = [device_id] + chunk
+        deleted_count += execute_write(
+            f"DELETE FROM files WHERE device_id = ? AND path IN ({placeholders})",
+            params,
+        )
+        if not is_postgres():
+            execute_write(
+                f"DELETE FROM trip_media WHERE media_id IN ("
+                f"SELECT id FROM media_index WHERE source_type = 'phone' AND source_key = ? AND relative_path IN ({placeholders})"
+                f")",
+                params,
+            )
+        execute_write(
+            f"DELETE FROM media_index WHERE source_type = 'phone' AND source_key = ? AND relative_path IN ({placeholders})",
+            params,
+        )
+        if is_postgres():
+            execute_write(
+                f"DELETE FROM trip_media WHERE source_type = 'phone' AND source_key = ? AND relative_path IN ({placeholders})",
+                params,
+            )
+
+    execute_write(
+        """
+        UPDATE devices
+        SET files_backed_up = (SELECT COUNT(*) FROM files WHERE device_id = ?),
+            total_bytes = COALESCE((SELECT SUM(size) FROM files WHERE device_id = ?), 0)
+        WHERE device_id = ?
+        """,
+        (device_id, device_id, device_id),
+    )
+    return deleted_count
 
 
 def get_upload_cache(device_id: str) -> List[Dict[str, Any]]:
@@ -463,3 +569,46 @@ def get_global_stats() -> Dict[str, Any]:
             "total_devices": dev_count["cnt"] if dev_count else 0,
         }
     return db_get_stats()
+
+
+def get_cleanup_log(device_id: str | None = None, limit: int = 100, offset: int = 0) -> List[Dict[str, Any]]:
+    """Return phone-side deletion audit entries from cleanup_log."""
+    safe_limit = max(1, min(int(limit or 100), 500))
+    safe_offset = max(0, int(offset or 0))
+    if device_id:
+        sql = """
+            SELECT c.id, c.file_id, c.source_id, c.path, c.size_bytes, c.deleted_at,
+                   d.device_name, d.username, d.device_model
+            FROM cleanup_log c
+            LEFT JOIN devices d ON d.device_id = c.source_id
+            WHERE c.source_id = ?
+            ORDER BY c.deleted_at DESC, c.id DESC
+            LIMIT ? OFFSET ?
+        """
+        return execute_read_query(sql, (device_id, safe_limit, safe_offset))
+    sql = """
+        SELECT c.id, c.file_id, c.source_id, c.path, c.size_bytes, c.deleted_at,
+               d.device_name, d.username, d.device_model
+        FROM cleanup_log c
+        LEFT JOIN devices d ON d.device_id = c.source_id
+        ORDER BY c.deleted_at DESC, c.id DESC
+        LIMIT ? OFFSET ?
+    """
+    return execute_read_query(sql, (safe_limit, safe_offset))
+
+
+def get_cleanup_log_count(device_id: str | None = None) -> Dict[str, int]:
+    """Return total cleanup_log entry count and total freed bytes."""
+    if device_id:
+        row = execute_read_one(
+            "SELECT COUNT(*) AS cnt, COALESCE(SUM(size_bytes), 0) AS total_bytes FROM cleanup_log WHERE source_id = ?",
+            (device_id,),
+        )
+    else:
+        row = execute_read_one(
+            "SELECT COUNT(*) AS cnt, COALESCE(SUM(size_bytes), 0) AS total_bytes FROM cleanup_log"
+        )
+    return {
+        "total": int((row or {}).get("cnt") or 0),
+        "total_bytes": int((row or {}).get("total_bytes") or 0),
+    }

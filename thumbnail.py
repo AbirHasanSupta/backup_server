@@ -27,6 +27,27 @@ _thumbnail_semaphore = threading.Semaphore(_max_thumbnail_workers)
 # In-flight deduplication so concurrent requests for the exact same video share results
 _inflight_lock = threading.Lock()
 _inflight: dict[str, threading.Event] = {}
+_heif_lock = threading.Lock()
+_heif_registered = False
+
+
+def _ensure_heif_opener() -> bool:
+    """Register pillow-heif opener once so HEIC/HEIF works without relying on memories import."""
+    global _heif_registered
+    if _heif_registered:
+        return True
+    with _heif_lock:
+        if _heif_registered:
+            return True
+        try:
+            import pillow_heif
+
+            pillow_heif.register_heif_opener()
+            _heif_registered = True
+            return True
+        except Exception as exc:
+            add_log(f"[Thumbnail] pillow-heif registration failed: {exc}")
+            return False
 
 
 def _cache_dir() -> str:
@@ -151,8 +172,15 @@ def get_video_thumbnail_path(source_path: str) -> str | None:
                 evt.set()
 
 
-def get_image_thumbnail_path(source_path: str, max_size: int = 512) -> str | None:
-    """Generate and return a fast, lightweight JPEG thumbnail for image files using Pillow."""
+def _generate_image_jpeg(
+    source_path: str,
+    *,
+    max_size: int,
+    quality: int,
+    prefix: str,
+    wait_timeout: float = 10.0,
+) -> str | None:
+    """Generate and cache a downscaled, EXIF-oriented JPEG copy of an image."""
     if not os.path.isfile(source_path):
         return None
     try:
@@ -160,7 +188,7 @@ def get_image_thumbnail_path(source_path: str, max_size: int = 512) -> str | Non
     except OSError:
         return None
 
-    key = _cache_key(source_path, stat.st_mtime, stat.st_size, prefix=f"img_{max_size}_")
+    key = _cache_key(source_path, stat.st_mtime, stat.st_size, prefix=prefix)
     out_path = os.path.join(_cache_dir(), f"{key}.jpg")
     if os.path.isfile(out_path):
         return out_path
@@ -178,7 +206,7 @@ def get_image_thumbnail_path(source_path: str, max_size: int = 512) -> str | Non
             is_owner = True
 
     if event and not is_owner:
-        event.wait(timeout=10)
+        event.wait(timeout=wait_timeout)
         return out_path if os.path.isfile(out_path) else None
 
     try:
@@ -186,6 +214,7 @@ def get_image_thumbnail_path(source_path: str, max_size: int = 512) -> str | Non
             if os.path.isfile(out_path):
                 return out_path
 
+            _ensure_heif_opener()
             partial = f"{out_path}.part-{os.getpid()}-{threading.get_ident()}"
             try:
                 import PIL.Image
@@ -199,13 +228,13 @@ def get_image_thumbnail_path(source_path: str, max_size: int = 512) -> str | Non
                     if img.mode not in ("RGB", "L"):
                         img = img.convert("RGB")
                     img.thumbnail((max_size, max_size), getattr(PIL.Image.Resampling, "BILINEAR", PIL.Image.BILINEAR))
-                    img.save(partial, format="JPEG", quality=80, optimize=True)
+                    img.save(partial, format="JPEG", quality=quality, optimize=True)
 
                 if os.path.isfile(partial) and os.path.getsize(partial) > 0:
                     os.replace(partial, out_path)
                     return out_path
-            except Exception as e:
-                pass
+            except Exception as exc:
+                add_log(f"[Thumbnail] image JPEG conversion failed for {source_path}: {exc}")
             finally:
                 if os.path.isfile(partial):
                     try:
@@ -218,6 +247,28 @@ def get_image_thumbnail_path(source_path: str, max_size: int = 512) -> str | Non
             evt = _inflight.pop(key, None)
             if evt:
                 evt.set()
+
+
+def get_image_thumbnail_path(source_path: str, max_size: int = 512) -> str | None:
+    """Generate and return a fast, lightweight JPEG thumbnail for image files using Pillow."""
+    return _generate_image_jpeg(
+        source_path,
+        max_size=max_size,
+        quality=80,
+        prefix=f"img_{max_size}_",
+        wait_timeout=10.0,
+    )
+
+
+def get_image_preview_path(source_path: str, max_size: int = 2048) -> str | None:
+    """Generate and cache a high-resolution JPEG preview for non-browser image formats (e.g. HEIC)."""
+    return _generate_image_jpeg(
+        source_path,
+        max_size=max_size,
+        quality=88,
+        prefix=f"img_prev_{max_size}_",
+        wait_timeout=15.0,
+    )
 
 
 # ─── Cache management helpers (used by desktop_app settings + shutdown) ────────

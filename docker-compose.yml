@@ -75,6 +75,7 @@ services:
       - POSTGRES_URL=${POSTGRES_URL:?Set POSTGRES_URL in .env}
       - REDIS_URL=redis://redis:6379/0
       - CELERY_ENABLED=true
+      - NGINX_ACCEL_ENABLED=${NGINX_ACCEL_ENABLED:-true}
       - REQUIRE_APPROVAL=${REQUIRE_APPROVAL:-false}
       # All containers write media here — same physical folder the desktop EXE uses
       - BACKUP_ROOT=/backup_storage
@@ -150,6 +151,7 @@ services:
       - POSTGRES_URL=${POSTGRES_URL:?Set POSTGRES_URL in .env}
       - REDIS_URL=redis://redis:6379/0
       - CELERY_ENABLED=true
+      - NGINX_ACCEL_ENABLED=${NGINX_ACCEL_ENABLED:-true}
       - REQUIRE_APPROVAL=${REQUIRE_APPROVAL:-false}
       - BACKUP_ROOT=/backup_storage
       - APP_DATA_DIR=/app_data

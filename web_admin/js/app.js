@@ -11,6 +11,17 @@
 
 import { api, getApiKey, setApiKey, clearApiKey } from './api.js';
 import { wsConnect, wsDisconnect, wsIsConnected } from './ws.js';
+import {
+  refreshSystemHealth,
+  openPairingQrModal,
+  loadBrowserSessions,
+  revokeBrowserSession,
+  loadCleanupAudit,
+  cleanupPrevPage,
+  cleanupNextPage,
+  openPostCommentsModModal,
+  deleteAdminComment,
+} from './extensions.js';
 
 // ── Utility Formatting & Helpers ───────────────────────────────────────────────
 
@@ -81,25 +92,54 @@ window.fmtBytes = fmtBytes;
 function initTheme() {
   const saved = localStorage.getItem('pb_theme') || 'dark';
   applyTheme(saved);
+  window.addEventListener('storage', event => {
+    if (event.key === 'pb_theme' && event.newValue) applyTheme(event.newValue);
+  });
+  window.matchMedia('(prefers-color-scheme: light)').addEventListener?.('change', () => {
+    if (localStorage.getItem('pb_theme') === 'system') applyTheme('system');
+  });
 }
+
+const themeIconMarkup = type => type === 'moon'
+  ? '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.2 15.3A8.4 8.4 0 0 1 8.7 3.8 8.5 8.5 0 1 0 20.2 15.3Z"/><path d="M16 3v3m-1.5-1.5h3"/></svg>'
+  : '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"/></svg>';
 
 function applyTheme(theme) {
   const html = document.documentElement;
-  if (theme === 'light') {
+  const preference = ['light', 'dark', 'system'].includes(theme) ? theme : 'dark';
+  const selected = preference === 'system'
+    ? (window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark')
+    : preference;
+  html.style.colorScheme = selected;
+  const themeColor = document.querySelector('meta[name="theme-color"]');
+  if (themeColor) themeColor.content = selected === 'light' ? '#f3f5f8' : '#11151c';
+  if (selected === 'light') {
     html.classList.remove('dark');
-    const icon = el('theme-icon');
-    if (icon) icon.textContent = '☀️';
   } else {
     html.classList.add('dark');
-    const icon = el('theme-icon');
-    if (icon) icon.textContent = '🌙';
   }
-  localStorage.setItem('pb_theme', theme);
+  const label = `Theme: ${preference}. Activate to change theme`;
+  ['theme-toggle', 'login-theme-toggle'].forEach((id, index) => {
+    const button = el(id);
+    if (!button) return;
+    const icon = el(index === 0 ? 'theme-icon' : 'login-theme-icon');
+    if (icon) icon.innerHTML = themeIconMarkup(selected === 'light' ? 'moon' : 'sun');
+    button.title = label;
+    button.setAttribute('aria-label', label);
+    button.setAttribute('aria-pressed', String(preference === 'light'));
+  });
+  const loginLabel = el('login-theme-label');
+  if (loginLabel) loginLabel.textContent = `${preference === 'system' ? 'System' : selected === 'light' ? 'Dark' : 'Light'} theme`;
+  const settingsTheme = el('admin-settings-theme');
+  if (settingsTheme) settingsTheme.value = preference;
+  localStorage.setItem('pb_theme', preference);
 }
 
+initTheme();
+
 window.toggleTheme = function() {
-  const isDark = document.documentElement.classList.contains('dark');
-  applyTheme(isDark ? 'light' : 'dark');
+  const current = localStorage.getItem('pb_theme') || 'dark';
+  applyTheme(current === 'dark' ? 'light' : current === 'light' ? 'system' : 'dark');
 };
 
 // ── Uptime & Status Timer ──────────────────────────────────────────────────────
@@ -187,7 +227,7 @@ window.restartServer = async function() {
 
 // ── Tab Management ──────────────────────────────────────────────────────────────
 
-const TABS = ['dashboard', 'devices', 'post_to_devices', 'posts', 'all_posts', 'shared_folders', 'settings', 'logs', 'history'];
+const TABS = ['dashboard', 'devices', 'post_to_devices', 'posts', 'all_posts', 'shared_folders', 'settings', 'logs', 'history', 'sessions', 'cleanup_audit'];
 let _currentTab = null;
 
 export function showTab(tabId) {
@@ -198,6 +238,7 @@ export function showTab(tabId) {
     dashboard: 'Dashboard', devices: 'Devices', post_to_devices: 'Post to Devices',
     posts: 'Server Posts', all_posts: 'All Posts', shared_folders: 'Shared Folders',
     settings: 'Settings', logs: 'Live Logs', history: 'Sync History',
+    sessions: 'Browser Sessions', cleanup_audit: 'Cleanup Audit',
   })[tabId];
 
   // Update nav pills
@@ -218,6 +259,57 @@ export function showTab(tabId) {
 }
 window.showTab = showTab;
 
+const ADMIN_COMMAND_PAGES = TABS.map(id => ({ id, label: ({
+  dashboard: 'Dashboard', devices: 'Devices', post_to_devices: 'Post to Devices',
+  posts: 'Server Posts', all_posts: 'All Posts', shared_folders: 'Shared Folders',
+  settings: 'Settings', logs: 'Live Logs', history: 'Sync History',
+  sessions: 'Browser Sessions', cleanup_audit: 'Cleanup Audit',
+})[id], group: ['dashboard', 'devices'].includes(id) ? 'Overview' : ['post_to_devices', 'posts', 'all_posts', 'shared_folders'].includes(id) ? 'Sharing & moderation' : 'System' }));
+let _adminCommandIndex = 0;
+let _adminCommandReturnFocus = null;
+
+function renderAdminCommandResults() {
+  const host = el('admin-command-results');
+  if (!host) return;
+  const query = (el('admin-command-search')?.value || '').trim().toLocaleLowerCase();
+  const results = ADMIN_COMMAND_PAGES.filter(item => `${item.label} ${item.group}`.toLocaleLowerCase().includes(query));
+  _adminCommandIndex = Math.min(_adminCommandIndex, Math.max(0, results.length - 1));
+  host.innerHTML = results.length ? results.map((item, index) => `
+    <button type="button" class="admin-command-option ${index === _adminCommandIndex ? 'is-active' : ''}" role="option" aria-selected="${index === _adminCommandIndex}" data-admin-command-tab="${item.id}">
+      <span class="admin-command-option-icon" aria-hidden="true">${item.label.slice(0, 1)}</span>
+      <span>${item.label}</span><small>${item.group}</small><kbd>↵</kbd>
+    </button>`).join('') : '<p class="admin-command-empty">No matching admin pages.</p>';
+}
+
+function openAdminCommandPalette() {
+  const palette = el('admin-command-palette');
+  if (!palette || !_authenticated) return;
+  _adminCommandReturnFocus = document.activeElement;
+  el('app-shell')?.setAttribute('inert', '');
+  palette.classList.remove('hidden');
+  el('admin-command-search').value = '';
+  _adminCommandIndex = 0;
+  renderAdminCommandResults();
+  el('admin-command-search').focus();
+}
+
+function closeAdminCommandPalette() {
+  const palette = el('admin-command-palette');
+  if (!palette || palette.classList.contains('hidden')) return;
+  palette.classList.add('hidden');
+  el('app-shell')?.removeAttribute('inert');
+  if (_adminCommandReturnFocus?.isConnected) _adminCommandReturnFocus.focus();
+}
+
+function activateAdminCommand(index = _adminCommandIndex) {
+  const query = (el('admin-command-search')?.value || '').trim().toLocaleLowerCase();
+  const results = ADMIN_COMMAND_PAGES.filter(item => `${item.label} ${item.group}`.toLocaleLowerCase().includes(query));
+  const selected = results[index];
+  if (!selected) return;
+  closeAdminCommandPalette();
+  showTab(selected.id);
+}
+
 function closeMobileSidebar() {
   const shell = el('app-shell');
   const menuButton = el('mobile-menu-btn');
@@ -237,6 +329,8 @@ function loadTab(tabId) {
     case 'settings':        loadSettings();        break;
     case 'logs':            loadLogs();            break;
     case 'history':         loadHistory();         break;
+    case 'sessions':        loadBrowserSessions(); break;
+    case 'cleanup_audit':   populateCleanupDeviceFilter().then(() => loadCleanupAudit(true)); break;
   }
 }
 
@@ -310,6 +404,7 @@ async function refreshDashboard() {
 
     updateStatusBar(statusRes.status === 'online', statusRes.host, statusRes.port);
     renderDashboard(statusRes, devRes.devices || []);
+    refreshSystemHealth();
   } catch (e) {
     updateStatusBar(false);
   }
@@ -346,6 +441,21 @@ function renderDashboard(status, devices) {
   window._currentBackupRoot = status.backup_root || '';
   el('dash-backup-root').textContent = bRoot;
   el('dash-backup-root').title = bRoot;
+
+  const envBadge = el('dash-env-badge');
+  if (envBadge) {
+    const env = status.environment || {};
+    const dbLabel = (env.database_backend || 'sqlite').toUpperCase();
+    const parts = [dbLabel];
+    if (env.docker) parts.push('Docker');
+    if (env.redis) parts.push('Redis');
+    if (env.nginx_accel) parts.push('Nginx X-Accel');
+    envBadge.textContent = parts.join(' · ');
+  }
+  const exploreBtn = el('dash-backup-explore-btn');
+  if (exploreBtn) {
+    exploreBtn.classList.toggle('hidden', Boolean(status.environment?.docker));
+  }
 
   // Render IP Chips — use data-url attribute instead of inline onclick string
   const ipContainer = el('dash-ip-chips');
@@ -471,6 +581,8 @@ function renderDevices(devices) {
     return;
   }
 
+  const totalPoolBytes = devices.reduce((sum, item) => sum + Number(item.total_size || 0), 0);
+
   // Use data-device-id attribute — NO dynamic data inside onclick strings
   con.innerHTML = filtered.map(d => {
     const name = escHtml(d.display_name || d.device_name || 'Unknown Device');
@@ -483,7 +595,9 @@ function renderDevices(devices) {
       : `<span class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-zinc-800 text-zinc-400">${fmtRel(d.last_seen)}</span>`;
 
     const files = (d.total_files || 0).toLocaleString();
-    const storage = d.formatted_size || fmtBytes(d.total_size || 0);
+    const rawBytes = Number(d.total_size || 0);
+    const storage = d.formatted_size || fmtBytes(rawBytes);
+    const sharePct = totalPoolBytes > 0 ? Math.max(2, Math.round((rawBytes / totalPoolBytes) * 100)) : 0;
 
     return `
     <div class="card flex flex-col justify-between group" data-device-id="${did}">
@@ -518,6 +632,16 @@ function renderDevices(devices) {
             <div class="text-[10px] text-zinc-500 uppercase font-semibold mt-0.5">Last Seen</div>
           </div>
         </div>
+        ${totalPoolBytes > 0 ? `
+        <div class="mt-2.5 space-y-1">
+          <div class="flex justify-between text-[10px] text-zinc-500">
+            <span>Pool Share</span>
+            <span class="font-mono">${sharePct}%</span>
+          </div>
+          <div class="h-1.5 rounded-full bg-zinc-800 overflow-hidden">
+            <div class="h-full bg-blue-500/80 rounded-full" style="width:${sharePct}%"></div>
+          </div>
+        </div>` : ''}
       </div>
 
       <div class="mt-4 pt-3 border-t border-zinc-800/60 flex items-center justify-between gap-1.5 flex-wrap">
@@ -675,6 +799,36 @@ document.addEventListener('click', e => {
     case 'remove-edit-post-item':
       removeEditPostItem(Number(btn.dataset.index));
       break;
+    case 'open-pairing-qr':
+      openPairingQrModal(btn.dataset.url || '');
+      break;
+    case 'clean-upload-chunks':
+      api.post('/api/admin/cache/chunks/clear').then(res => {
+        showToast(`Cleaned ${res.files || 0} stale chunk file(s) (${res.formatted_bytes || '0 B'})`);
+        refreshSystemHealth();
+      }).catch(err => showToast(err.message, 'error'));
+      break;
+    case 'refresh-sessions':
+      loadBrowserSessions();
+      break;
+    case 'revoke-web-session':
+      revokeBrowserSession(btn.dataset.deviceId, btn.dataset.sessionId);
+      break;
+    case 'refresh-cleanup-audit':
+      loadCleanupAudit(true);
+      break;
+    case 'cleanup-prev':
+      cleanupPrevPage();
+      break;
+    case 'cleanup-next':
+      cleanupNextPage();
+      break;
+    case 'moderate-post-comments':
+      openPostCommentsModModal(btn.dataset.groupId);
+      break;
+    case 'admin-delete-comment':
+      deleteAdminComment(btn.dataset.commentId, btn.dataset.groupId);
+      break;
   }
 });
 
@@ -823,7 +977,7 @@ window.renderDeviceFiles = function() {
               📋
             </button>
             ${canPreview ? `
-            <button data-action="preview-media" data-url="${escHtml(f.download_url)}" data-cat="${cat}" title="Preview Media" class="btn-secondary text-[11px] py-1 px-2">
+            <button data-action="preview-media" data-url="${escHtml(f.preview_url || f.download_url)}" data-cat="${cat}" title="Preview Media" class="btn-secondary text-[11px] py-1 px-2">
               👁️
             </button>` : ''}
             <a href="${escHtml(f.download_url)}" download="${name}" title="Download File" class="btn-secondary text-[11px] py-1 px-2">
@@ -999,7 +1153,7 @@ function renderPostFileList() {
   // Use data-index — File objects can't be stored as strings
   con.innerHTML = _postSelectedFiles.map((f, i) => {
     const isVid = f.type ? (f.type.startsWith('video/') || f.name.match(/\.(mp4|mov|avi|mkv)$/i)) : f.name.match(/\.(mp4|mov|avi|mkv)$/i);
-    const isImg = f.type ? (f.type.startsWith('image/') || f.name.match(/\.(jpg|jpeg|png|heic|webp|gif)$/i)) : f.name.match(/\.(jpg|jpeg|png|heic|webp|gif)$/i);
+    const isImg = f.type ? (f.type.startsWith('image/') || f.name.match(/\.(jpg|jpeg|png|heic|heif|webp|gif|bmp|avif|tiff?)$/i)) : f.name.match(/\.(jpg|jpeg|png|heic|heif|webp|gif|bmp|avif|tiff?)$/i);
     const isAudio = f.type ? (f.type.startsWith('audio/') || f.name.match(/\.(mp3|m4a|wav|flac|aac)$/i)) : f.name.match(/\.(mp3|m4a|wav|flac|aac)$/i);
     const icon = isVid ? '🎥' : isImg ? '🖼️' : isAudio ? '🎵' : '📄';
     const isRef = Boolean(f.is_server_ref || f.path);
@@ -1214,11 +1368,11 @@ function renderPosts() {
       ${previewItems.length ? `
       <div class="flex items-center gap-2 overflow-x-auto py-1">
         ${previewItems.map((it, idx) => {
-          const isVid = it.name.match(/\.(mp4|mov|avi|mkv)$/i);
+          const isVid = it.name.match(/\.(mp4|mov|avi|mkv|webm|m4v)$/i);
           const cat = isVid ? 'videos' : 'photos';
           return `
           <div class="relative w-16 h-16 rounded-lg bg-zinc-800 overflow-hidden shrink-0 cursor-pointer border border-zinc-700/60 group/item"
-               data-action="preview-media" data-url="${escHtml(it.download_url)}" data-cat="${cat}" data-group-id="${gid}" data-preview-index="${idx}" data-post-kind="server">
+               data-action="preview-media" data-url="${escHtml(it.preview_url || it.download_url)}" data-cat="${cat}" data-group-id="${gid}" data-preview-index="${idx}" data-post-kind="server">
             <img src="${escHtml(it.thumbnail_url)}" class="w-full h-full object-cover pointer-events-none" onerror="this.style.display='none'">
             ${isVid ? '<div class="absolute inset-0 bg-black/40 flex items-center justify-center text-white text-xs pointer-events-none">▶</div>' : ''}
           </div>`;
@@ -1325,7 +1479,7 @@ async function openPostFilesGrid(groupId, postKind = 'server') {
     grid.innerHTML = items.map((item, idx) => {
       const isVideo = /\.(mp4|mov|avi|mkv|webm|m4v)$/i.test(item.name || '');
       const category = isVideo ? 'videos' : 'photos';
-      const previewUrl = isVideo ? (item.preview_url || item.download_url) : item.download_url;
+      const previewUrl = item.preview_url || item.download_url;
       return `
         <button type="button" data-action="preview-media" data-url="${escHtml(previewUrl)}" data-cat="${category}" data-gallery-index="${idx}"
                 class="post-gallery-item group min-w-0 flex flex-col text-left rounded-xl overflow-hidden bg-zinc-950 border border-zinc-800 hover:border-blue-500/60 transition">
@@ -1461,7 +1615,7 @@ function renderAllPosts() {
           const isVid = /\.(mp4|mov|avi|mkv|webm|m4v)$/i.test(it.name || '');
           return `
           <div class="relative w-16 h-16 rounded-lg bg-zinc-800 overflow-hidden shrink-0 cursor-pointer border border-zinc-700/60 group/item"
-               data-action="preview-media" data-url="${escHtml(isVid ? it.preview_url : it.download_url)}" data-cat="${isVid ? 'videos' : 'photos'}" data-group-id="${gid}" data-preview-index="${idx}" data-post-kind="all">
+               data-action="preview-media" data-url="${escHtml(it.preview_url || it.download_url)}" data-cat="${isVid ? 'videos' : 'photos'}" data-group-id="${gid}" data-preview-index="${idx}" data-post-kind="all">
             <img src="${escHtml(it.thumbnail_url)}" class="w-full h-full object-cover pointer-events-none" onerror="this.style.display='none'">
             ${isVid ? '<div class="absolute inset-0 bg-black/40 flex items-center justify-center text-white text-xs pointer-events-none">▶</div>' : ''}
           </div>`;
@@ -1469,7 +1623,8 @@ function renderAllPosts() {
         ${Number(p.item_count || 0) > items.length ? `<button data-action="show-post-files" data-group-id="${gid}" data-post-kind="all" class="w-16 h-16 rounded-lg bg-zinc-800/80 border border-zinc-700/60 flex items-center justify-center text-xs text-zinc-300 font-semibold shrink-0 hover:bg-zinc-700">+${Number(p.item_count || 0) - items.length} files</button>` : ''}
       </div>` : ''}
 
-      <div class="pt-2 border-t border-zinc-800/60 flex items-center justify-end">
+      <div class="pt-2 border-t border-zinc-800/60 flex items-center justify-between gap-2">
+        <button data-action="moderate-post-comments" data-group-id="${gid}" class="btn-secondary text-xs py-1 px-2.5">💬 Comments</button>
         <button data-action="delete-any-post" data-group-id="${gid}" class="btn-danger text-xs py-1 px-2.5">Delete Post</button>
       </div>
     </div>`;
@@ -1997,6 +2152,17 @@ window.confirmRemoveSharedFolder = confirmRemoveSharedFolder;
 
 let _settingsConfig = {};
 let _cacheStats = {};
+let _envLockedKeys = new Set();
+
+function isEnvLocked(key) {
+  return _envLockedKeys.has(key);
+}
+
+function envBadge(key) {
+  return isEnvLocked(key)
+    ? '<span class="ml-1.5 px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-400 text-[10px] font-medium">Env-managed in .env</span>'
+    : '';
+}
 
 async function loadSettings() {
   const con = el('settings-content');
@@ -2007,6 +2173,7 @@ async function loadSettings() {
       api.get('/api/admin/cache/stats'),
     ]);
     _settingsConfig = cfgRes.config || {};
+    _envLockedKeys = new Set(cfgRes.env_locked_keys || []);
     _cacheStats = cacheRes || {};
     renderSettings();
   } catch (e) {
@@ -2026,21 +2193,61 @@ function renderSettings() {
   el('settings-content').innerHTML = `
     <div class="space-y-6">
 
+      <div class="admin-settings-tools">
+        <label class="sr-only" for="admin-settings-search">Search settings</label>
+        <input id="admin-settings-search" class="input" type="search" placeholder="Search settings…" autocomplete="off">
+        <span id="admin-settings-match-count" class="text-xs text-zinc-400" aria-live="polite"></span>
+      </div>
+      <div id="admin-settings-no-results" class="admin-settings-no-results hidden" role="status">No settings sections match that search. Try another word.</div>
+
+      <div class="card admin-settings-appearance">
+        <div>
+          <div class="section-header">Browser appearance</div>
+          <p class="text-xs text-zinc-400">Choose a light, dark, or system-matched theme for both browser consoles.</p>
+        </div>
+        <label class="admin-settings-theme-control" for="admin-settings-theme">
+          <span class="label">Theme</span>
+          <select id="admin-settings-theme" class="input">
+            <option value="system">System default</option>
+            <option value="light">Light</option>
+            <option value="dark">Dark</option>
+          </select>
+        </label>
+      </div>
+
       <!-- Server & Network -->
       <div class="card space-y-4">
         <div class="section-header">Server Network Configuration</div>
         <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
           <div>
-            <label class="label">Host</label>
-            <input id="cfg-host" class="input font-mono" value="${escHtml(c.HOST || '0.0.0.0')}">
+            <label class="label">Host${envBadge('HOST')}</label>
+            <input id="cfg-host" class="input font-mono ${isEnvLocked('HOST') ? 'opacity-60 cursor-not-allowed' : ''}" value="${escHtml(c.HOST || '0.0.0.0')}" ${isEnvLocked('HOST') ? 'disabled' : ''}>
           </div>
           <div>
-            <label class="label">Port</label>
-            <input id="cfg-port" type="number" class="input font-mono" value="${escHtml(String(c.PORT || 8000))}">
+            <label class="label">Port${envBadge('PORT')}</label>
+            <input id="cfg-port" type="number" min="1" max="65535" required class="input font-mono ${isEnvLocked('PORT') ? 'opacity-60 cursor-not-allowed' : ''}" value="${escHtml(String(c.PORT || 8000))}" ${isEnvLocked('PORT') ? 'disabled' : ''}>
           </div>
           <div>
-            <label class="label">Server Display Name</label>
-            <input id="cfg-desktop-name" class="input" value="${escHtml(c.DESKTOP_NAME || '')}">
+            <label class="label">Server Display Name${envBadge('DESKTOP_NAME')}</label>
+            <input id="cfg-desktop-name" class="input ${isEnvLocked('DESKTOP_NAME') ? 'opacity-60 cursor-not-allowed' : ''}" value="${escHtml(c.DESKTOP_NAME || '')}" ${isEnvLocked('DESKTOP_NAME') ? 'disabled' : ''}>
+          </div>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-zinc-800/60">
+          <div>
+            <label class="label">Advertised LAN IPs (comma-separated)${envBadge('ADVERTISED_IPS')}</label>
+            <input id="cfg-advertised-ips" class="input font-mono text-xs ${isEnvLocked('ADVERTISED_IPS') ? 'opacity-60 cursor-not-allowed' : ''}" value="${escHtml(c.ADVERTISED_IPS || '')}" placeholder="e.g. 192.168.1.50" ${isEnvLocked('ADVERTISED_IPS') ? 'disabled' : ''}>
+          </div>
+          <div>
+            <label class="label">Advertised Discovery Port${envBadge('ADVERTISED_PORT')}</label>
+            <input id="cfg-advertised-port" type="number" min="1" max="65535" required class="input font-mono text-xs ${isEnvLocked('ADVERTISED_PORT') ? 'opacity-60 cursor-not-allowed' : ''}" value="${escHtml(String(c.ADVERTISED_PORT || c.PORT || 8000))}" ${isEnvLocked('ADVERTISED_PORT') ? 'disabled' : ''}>
+          </div>
+          <div>
+            <label class="label">Tailscale IPs (optional)${envBadge('TAILSCALE_IPS')}</label>
+            <input id="cfg-tailscale-ips" class="input font-mono text-xs ${isEnvLocked('TAILSCALE_IPS') ? 'opacity-60 cursor-not-allowed' : ''}" value="${escHtml(c.TAILSCALE_IPS || '')}" placeholder="e.g. 100.x.y.z" ${isEnvLocked('TAILSCALE_IPS') ? 'disabled' : ''}>
+          </div>
+          <div>
+            <label class="label">Tailscale MagicDNS Name (optional)${envBadge('TAILSCALE_DNS_NAME')}</label>
+            <input id="cfg-tailscale-dns" class="input font-mono text-xs ${isEnvLocked('TAILSCALE_DNS_NAME') ? 'opacity-60 cursor-not-allowed' : ''}" value="${escHtml(c.TAILSCALE_DNS_NAME || '')}" placeholder="e.g. myserver.tailnet.ts.net" ${isEnvLocked('TAILSCALE_DNS_NAME') ? 'disabled' : ''}>
           </div>
         </div>
       </div>
@@ -2048,10 +2255,12 @@ function renderSettings() {
       <!-- Backup Root Storage -->
       <div class="card space-y-3">
         <div class="section-header">Backup Storage Directory</div>
-        <label class="label">Backup Root Folder</label>
+        <label class="label">Backup Root Folder${envBadge('BACKUP_ROOT')}</label>
         <div class="flex gap-2">
-          <input id="cfg-backup-root" class="input font-mono flex-1" value="${escHtml(c.BACKUP_ROOT || '')}" placeholder="e.g. C:\\Backups or /storage">
-          <button type="button" onclick="openFsPickerFor('cfg-backup-root')" class="btn-secondary text-xs">📁 Browse</button>
+          <input id="cfg-backup-root" class="input font-mono flex-1 ${isEnvLocked('BACKUP_ROOT') ? 'opacity-60 cursor-not-allowed' : ''}" value="${escHtml(c.BACKUP_ROOT || '')}" placeholder="e.g. C:\\Backups or /backup_storage" ${isEnvLocked('BACKUP_ROOT') ? 'disabled' : ''}>
+          <button type="button"
+            ${isEnvLocked('BACKUP_ROOT') ? 'disabled' : ''}
+            onclick="openFsPickerFor('cfg-backup-root')" class="btn-secondary text-xs">📁 Browse</button>
           <button type="button" onclick="openExplorerAt(el('cfg-backup-root').value)" class="btn-secondary text-xs">Explore</button>
         </div>
         <p class="text-[11px] text-zinc-500">Destination folder where all device backups are stored.</p>
@@ -2061,12 +2270,22 @@ function renderSettings() {
       <div class="card space-y-4">
         <div class="section-header">Preview &amp; Cache Maintenance</div>
 
-        <div class="space-y-2 pb-3 border-b border-zinc-800">
-          <label class="label">Video Preview Cache Directory</label>
-          <div class="flex gap-2">
-            <input id="cfg-preview-cache-dir" class="input font-mono text-xs flex-1" value="${escHtml(c.VIDEO_PREVIEW_CACHE_DIR || '')}">
-            <button type="button" onclick="openFsPickerFor('cfg-preview-cache-dir')" class="btn-secondary text-xs">📁 Browse</button>
-            <button type="button" onclick="relocatePreviewCache()" class="btn-secondary text-xs">Relocate</button>
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 pb-3 border-b border-zinc-800">
+          <div class="sm:col-span-2 space-y-2">
+            <label class="label">Video Preview Cache Directory${envBadge('VIDEO_PREVIEW_CACHE_DIR')}</label>
+            <div class="flex gap-2">
+              <input id="cfg-preview-cache-dir" class="input font-mono text-xs flex-1 ${isEnvLocked('VIDEO_PREVIEW_CACHE_DIR') ? 'opacity-60 cursor-not-allowed' : ''}" value="${escHtml(c.VIDEO_PREVIEW_CACHE_DIR || '')}" ${isEnvLocked('VIDEO_PREVIEW_CACHE_DIR') ? 'disabled' : ''}>
+              <button type="button"
+                ${isEnvLocked('VIDEO_PREVIEW_CACHE_DIR') ? 'disabled' : ''}
+                onclick="openFsPickerFor('cfg-preview-cache-dir')" class="btn-secondary text-xs">📁 Browse</button>
+              <button type="button"
+                ${isEnvLocked('VIDEO_PREVIEW_CACHE_DIR') ? 'disabled' : ''}
+                onclick="relocatePreviewCache()" class="btn-secondary text-xs">Relocate</button>
+            </div>
+          </div>
+          <div>
+            <label class="label">Preview Cache Limit (GB)${envBadge('VIDEO_PREVIEW_CACHE_MAX_BYTES')}</label>
+            <input id="cfg-preview-max-gb" type="number" min="1" step="0.5" class="input font-mono text-xs ${isEnvLocked('VIDEO_PREVIEW_CACHE_MAX_BYTES') ? 'opacity-60 cursor-not-allowed' : ''}" value="${escHtml(String(Math.max(1, Math.round((Number(c.VIDEO_PREVIEW_CACHE_MAX_BYTES || 0) / (1024 ** 3)) * 10) / 10)))}" ${isEnvLocked('VIDEO_PREVIEW_CACHE_MAX_BYTES') ? 'disabled' : ''}>
           </div>
         </div>
 
@@ -2109,30 +2328,89 @@ function renderSettings() {
       <div class="card space-y-4">
         <div class="section-header">Security &amp; Origins</div>
         <div>
-          <label class="label">API Secret Key</label>
+          <label class="label">API Secret Key${envBadge('API_KEY')}</label>
           <div class="flex gap-2">
-            <input id="cfg-api-key" type="password" class="input font-mono flex-1" value="${escHtml(c.API_KEY || '')}">
+            <input id="cfg-api-key" type="password" class="input font-mono flex-1 ${isEnvLocked('API_KEY') ? 'opacity-60 cursor-not-allowed' : ''}" value="${escHtml(c.API_KEY || '')}" ${isEnvLocked('API_KEY') ? 'disabled' : ''}>
             <button onclick="toggleApiKeyVisibility()" id="api-key-vis-btn" class="btn-secondary text-xs">Show</button>
           </div>
         </div>
 
         <div class="flex items-center gap-3 pt-1">
-          <input type="checkbox" id="cfg-require-approval" class="rounded" ${c.REQUIRE_APPROVAL ? 'checked' : ''}>
+          <input type="checkbox" id="cfg-require-approval" class="rounded" ${c.REQUIRE_APPROVAL ? 'checked' : ''} ${isEnvLocked('REQUIRE_APPROVAL') ? 'disabled' : ''}>
           <label for="cfg-require-approval" class="text-xs text-zinc-200 font-medium cursor-pointer">
-            Require admin approval for new device connection requests
+            Require admin approval for new device connection requests${envBadge('REQUIRE_APPROVAL')}
           </label>
         </div>
 
-        <div>
-          <label class="label">Allowed CORS Origins (Optional)</label>
-          <input id="cfg-cors" class="input text-xs font-mono" value="${escHtml(c.CORS_ORIGINS || '')}" placeholder="e.g. https://myadmin.lan, http://localhost:3000">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <label class="label">Allowed CORS Origins (Optional)${envBadge('CORS_ORIGINS')}</label>
+            <input id="cfg-cors" class="input text-xs font-mono ${isEnvLocked('CORS_ORIGINS') ? 'opacity-60 cursor-not-allowed' : ''}" value="${escHtml(c.CORS_ORIGINS || '')}" placeholder="e.g. https://myadmin.lan, http://localhost:3000" ${isEnvLocked('CORS_ORIGINS') ? 'disabled' : ''}>
+          </div>
+          <div>
+            <label class="label">Google Drive API Key (Optional)${envBadge('GOOGLE_DRIVE_API_KEY')}</label>
+            <input id="cfg-gdrive-key" type="password" class="input text-xs font-mono ${isEnvLocked('GOOGLE_DRIVE_API_KEY') ? 'opacity-60 cursor-not-allowed' : ''}" value="${escHtml(c.GOOGLE_DRIVE_API_KEY || '')}" placeholder="Public Drive folder browsing key" ${isEnvLocked('GOOGLE_DRIVE_API_KEY') ? 'disabled' : ''}>
+          </div>
+        </div>
+
+        <div class="flex items-center gap-3">
+          <input type="checkbox" id="cfg-cors-creds" class="rounded" ${c.CORS_ALLOW_CREDENTIALS ? 'checked' : ''} ${isEnvLocked('CORS_ALLOW_CREDENTIALS') ? 'disabled' : ''}>
+          <label for="cfg-cors-creds" class="text-xs text-zinc-200 font-medium cursor-pointer">
+            Allow CORS credentials (only when specific origins are configured)${envBadge('CORS_ALLOW_CREDENTIALS')}
+          </label>
         </div>
       </div>
 
-      <button onclick="saveAllSettings()" class="btn-primary w-full py-3.5 text-base font-semibold shadow-lg shadow-blue-600/20">
+      <button data-settings-save onclick="saveAllSettings()" class="btn-primary w-full py-3.5 text-base font-semibold shadow-lg shadow-blue-600/20">
         💾 Save Settings &amp; Reload Configuration
       </button>
     </div>`;
+
+  const themeSelect = el('admin-settings-theme');
+  if (themeSelect) themeSelect.value = localStorage.getItem('pb_theme') || 'dark';
+  const search = el('admin-settings-search');
+  const updateSettingsFilter = () => {
+    const query = (search?.value || '').trim().toLocaleLowerCase();
+    const cards = qsa('#settings-content > .space-y-6 > .card');
+    let visibleCount = 0;
+    cards.forEach(card => {
+      const visible = !query || card.textContent.toLocaleLowerCase().includes(query);
+      card.classList.toggle('hidden', !visible);
+      if (visible) visibleCount++;
+    });
+    const count = el('admin-settings-match-count');
+    if (count) count.textContent = query ? `${visibleCount} of ${cards.length} sections` : `${cards.length} sections`;
+    el('admin-settings-no-results')?.classList.toggle('hidden', !query || visibleCount > 0);
+  };
+  search?.addEventListener('input', updateSettingsFilter);
+  updateSettingsFilter();
+
+  const settingsRoot = el('settings-content');
+  const configFields = qsa('#settings-content [id^="cfg-"]');
+  const snapshot = () => JSON.stringify(configFields.map(field => [field.id, field.type === 'checkbox' ? field.checked : field.value]));
+  let savedSnapshot = snapshot();
+  const saveBar = document.createElement('div');
+  saveBar.className = 'admin-settings-savebar hidden';
+  saveBar.setAttribute('role', 'region');
+  saveBar.setAttribute('aria-label', 'Unsaved settings');
+  saveBar.innerHTML = '<span><strong>Unsaved changes</strong><small>Save to apply your server settings.</small></span><div><button type="button" class="btn-secondary" data-settings-discard>Discard</button><button type="button" class="btn-primary" data-settings-save>Save changes</button></div>';
+  settingsRoot?.append(saveBar);
+  const updateDirtyState = () => saveBar.classList.toggle('hidden', snapshot() === savedSnapshot);
+  configFields.forEach(field => {
+    field.addEventListener('input', updateDirtyState);
+    field.addEventListener('change', updateDirtyState);
+  });
+  saveBar.querySelector('[data-settings-save]')?.addEventListener('click', () => window.saveAllSettings());
+  saveBar.querySelector('[data-settings-discard]')?.addEventListener('click', () => {
+    const values = JSON.parse(savedSnapshot);
+    values.forEach(([id, value]) => {
+      const field = el(id);
+      if (!field) return;
+      if (field.type === 'checkbox') field.checked = value;
+      else field.value = value;
+    });
+    updateDirtyState();
+  });
 }
 
 window.toggleApiKeyVisibility = function() {
@@ -2191,28 +2469,60 @@ window.reindexMemoriesAction = async function() {
   };
 };
 
+let _settingsSaveInFlight = false;
 window.saveAllSettings = async function() {
-  const payload = {
-    ..._settingsConfig,
-    HOST: el('cfg-host')?.value.trim() || '0.0.0.0',
-    PORT: parseInt(el('cfg-port')?.value || '8000'),
-    DESKTOP_NAME: el('cfg-desktop-name')?.value.trim() || '',
-    BACKUP_ROOT: el('cfg-backup-root')?.value.trim() || '',
-    VIDEO_PREVIEW_CACHE_DIR: el('cfg-preview-cache-dir')?.value.trim() || '',
-    API_KEY: el('cfg-api-key')?.value.trim() || _settingsConfig.API_KEY,
-    REQUIRE_APPROVAL: el('cfg-require-approval')?.checked ?? true,
-    CORS_ORIGINS: el('cfg-cors')?.value.trim() || '',
-  };
+  if (_settingsSaveInFlight) return;
+  const portFields = [el('cfg-port'), el('cfg-advertised-port')].filter(field => field && !field.disabled);
+  const invalidPort = portFields.find(field => !field.reportValidity());
+  if (invalidPort) { invalidPort.focus(); return; }
+  const payload = { ..._settingsConfig };
+  if (!isEnvLocked('HOST')) payload.HOST = el('cfg-host')?.value.trim() || '0.0.0.0';
+  if (!isEnvLocked('PORT')) payload.PORT = parseInt(el('cfg-port')?.value || '8000', 10);
+  if (!isEnvLocked('DESKTOP_NAME')) payload.DESKTOP_NAME = el('cfg-desktop-name')?.value.trim() || '';
+  if (!isEnvLocked('ADVERTISED_IPS')) payload.ADVERTISED_IPS = el('cfg-advertised-ips')?.value.trim() || '';
+  if (!isEnvLocked('ADVERTISED_PORT')) payload.ADVERTISED_PORT = parseInt(el('cfg-advertised-port')?.value || '8000', 10);
+  if (!isEnvLocked('TAILSCALE_IPS')) payload.TAILSCALE_IPS = el('cfg-tailscale-ips')?.value.trim() || '';
+  if (!isEnvLocked('TAILSCALE_DNS_NAME')) payload.TAILSCALE_DNS_NAME = el('cfg-tailscale-dns')?.value.trim() || '';
+  if (!isEnvLocked('BACKUP_ROOT')) payload.BACKUP_ROOT = el('cfg-backup-root')?.value.trim() || '';
+  if (!isEnvLocked('VIDEO_PREVIEW_CACHE_DIR')) payload.VIDEO_PREVIEW_CACHE_DIR = el('cfg-preview-cache-dir')?.value.trim() || '';
+  if (!isEnvLocked('VIDEO_PREVIEW_CACHE_MAX_BYTES')) {
+    const gb = parseFloat(el('cfg-preview-max-gb')?.value || '10');
+    if (Number.isFinite(gb) && gb > 0) payload.VIDEO_PREVIEW_CACHE_MAX_BYTES = Math.round(gb * (1024 ** 3));
+  }
+  if (!isEnvLocked('API_KEY')) payload.API_KEY = el('cfg-api-key')?.value.trim() || _settingsConfig.API_KEY;
+  if (!isEnvLocked('REQUIRE_APPROVAL')) payload.REQUIRE_APPROVAL = el('cfg-require-approval')?.checked ?? true;
+  if (!isEnvLocked('CORS_ORIGINS')) payload.CORS_ORIGINS = el('cfg-cors')?.value.trim() || '';
+  if (!isEnvLocked('CORS_ALLOW_CREDENTIALS')) payload.CORS_ALLOW_CREDENTIALS = el('cfg-cors-creds')?.checked ?? false;
+  if (!isEnvLocked('GOOGLE_DRIVE_API_KEY')) payload.GOOGLE_DRIVE_API_KEY = el('cfg-gdrive-key')?.value.trim() || '';
 
+  const settingsRoot = el('settings-content');
+  const settingsFields = qsa('#settings-content [id^="cfg-"]');
+  const disabledBeforeSave = settingsFields.map(field => field.disabled);
+  const saveButtons = qsa('#settings-content [data-settings-save]');
+  const saveButtonLabels = saveButtons.map(button => button.textContent);
+  _settingsSaveInFlight = true;
+  if (settingsRoot) settingsRoot.setAttribute('aria-busy', 'true');
+  settingsFields.forEach(field => { field.disabled = true; });
+  saveButtons.forEach(button => { button.disabled = true; button.textContent = 'Saving…'; });
   try {
-    await api.post('/api/config', payload);
-    showToast('Settings saved successfully.');
-    if (payload.API_KEY !== _settingsConfig.API_KEY) {
+    const res = await api.post('/api/config', payload);
+    const ignored = res?.ignored_locked_keys || [];
+    showToast(ignored.length ? `Settings saved (env-managed skipped: ${ignored.join(', ')}).` : 'Settings saved successfully.');
+    if (!isEnvLocked('API_KEY') && payload.API_KEY && payload.API_KEY !== _settingsConfig.API_KEY) {
       setApiKey(payload.API_KEY);
     }
-    setTimeout(loadSettings, 1000);
+    setTimeout(loadSettings, 800);
   } catch (e) {
     showToast(e.message, 'error');
+  } finally {
+    _settingsSaveInFlight = false;
+    if (settingsRoot?.isConnected) settingsRoot.removeAttribute('aria-busy');
+    settingsFields.forEach((field, index) => { if (field.isConnected) field.disabled = disabledBeforeSave[index]; });
+    saveButtons.forEach((button, index) => {
+      if (!button.isConnected) return;
+      button.disabled = false;
+      button.textContent = saveButtonLabels[index];
+    });
   }
 };
 
@@ -2242,8 +2552,22 @@ function detectLogLevel(msg) {
   return 'info';
 }
 
+function updateLogCounts() {
+  let info = 0, warn = 0, error = 0;
+  for (const l of _logLines) {
+    if (l.level === 'error') error++;
+    else if (l.level === 'warn') warn++;
+    else info++;
+  }
+  if (el('log-count-all')) el('log-count-all').textContent = String(_logLines.length);
+  if (el('log-count-info')) el('log-count-info').textContent = String(info);
+  if (el('log-count-warn')) el('log-count-warn').textContent = String(warn);
+  if (el('log-count-error')) el('log-count-error').textContent = String(error);
+}
+
 function renderLogLines() {
   const con = el('log-output');
+  updateLogCounts();
   if (!con) return;
 
   const filter = _logFilter.toLowerCase();
@@ -2263,7 +2587,8 @@ function renderLogLines() {
 window.setLogFilter = function(val) {
   _logFilter = val;
   qsa('.log-pill-btn').forEach(btn => {
-    const active = (!val && btn.textContent === 'All') || btn.textContent.toLowerCase().includes(val);
+    const txt = btn.textContent.trim().toLowerCase();
+    const active = (!val && txt.startsWith('all')) || (val && txt.includes(val));
     btn.classList.toggle('ring-1', active);
     btn.classList.toggle('ring-blue-500', active);
   });
@@ -2277,6 +2602,17 @@ window.toggleAutoScroll = function(cb) {
 window.copyAllLogs = function() {
   const text = _logLines.map(l => `[${new Date(l.time * 1000).toISOString()}] ${l.message}`).join('\n');
   navigator.clipboard.writeText(text).then(() => showToast('All logs copied to clipboard!'));
+};
+
+window.downloadServerLogs = function() {
+  const text = _logLines.map(l => `[${new Date(l.time * 1000).toISOString()}] [${l.level.toUpperCase()}] ${l.message}`).join('\n');
+  const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `phone-backup-logs-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.txt`;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
 };
 
 window.clearServerLogs = async function() {
@@ -2322,6 +2658,26 @@ async function loadHistory(resetPage = false) {
   }
 }
 window.loadHistory = loadHistory;
+
+async function populateCleanupDeviceFilter() {
+  const sel = el('cleanup-device-filter');
+  if (!sel) return;
+  if (!_devices || !_devices.length) {
+    try {
+      const res = await api.get('/api/admin/devices');
+      _devices = res.devices || [];
+    } catch (_) {}
+  }
+  const currentVal = sel.value;
+  while (sel.children.length > 1) sel.removeChild(sel.lastChild);
+  _devices.forEach(d => {
+    const opt = document.createElement('option');
+    opt.value = d.device_id;
+    opt.textContent = `Device: ${d.display_name || d.device_name || d.device_id}`;
+    sel.appendChild(opt);
+  });
+  if (currentVal) sel.value = currentVal;
+}
 
 async function populateHistDeviceFilter() {
   const sel = el('hist-device-filter');
@@ -2601,7 +2957,7 @@ function renderFsDirectoryEntries(dirs, files) {
         ${files.map(f => {
           const isSelected = _fsSelectedFiles.has(f.path);
           const isVid = f.name.match(/\.(mp4|mov|avi|mkv)$/i);
-          const isImg = f.name.match(/\.(jpg|jpeg|png|heic|webp|gif)$/i);
+          const isImg = f.name.match(/\.(jpg|jpeg|png|heic|heif|webp|gif|bmp|avif|tiff?)$/i);
           const isAudio = f.name.match(/\.(mp3|m4a|wav|flac|aac)$/i);
           const icon = isVid ? '🎥' : isImg ? '🖼️' : isAudio ? '🎵' : '📄';
 
@@ -2741,7 +3097,10 @@ window.fsConfirmSelection = function() {
 
   // Folder mode:
   if (_fsTargetInputId && el(_fsTargetInputId)) {
-    el(_fsTargetInputId).value = _fsSelectedPath;
+    const target = el(_fsTargetInputId);
+    target.value = _fsSelectedPath;
+    target.dispatchEvent(new Event('input', { bubbles: true }));
+    target.dispatchEvent(new Event('change', { bubbles: true }));
   }
   closeModal('fs-explorer-modal');
   showToast(`Selected: ${_fsSelectedPath}`);
@@ -2836,15 +3195,33 @@ function initWebSocketListeners() {
     }
 
     mergeRecentActivities([{ time, message }]);
+    if (_currentTab === 'logs') updateLogCounts();
     if (_currentTab === 'dashboard') renderDashboardActivities();
   });
 
+  window.addEventListener('ws:pairing_request', () => {
+    pollPendingConnections();
+  });
+
+  window.addEventListener('ws:pairing_resolved', () => {
+    pollPendingConnections();
+    if (_currentTab === 'devices') loadDevices();
+    if (_currentTab === 'dashboard') refreshDashboard();
+  });
+
+  let _lastHealthRefreshTs = 0;
   window.addEventListener('ws:upload', e => {
-    const { filename, progress, done } = e.detail;
+    const { filename, done } = e.detail || {};
     if (done) {
-      showToast(`Backup received: ${filename}`);
+      if (filename) showToast(`Backup received: ${filename}`);
       if (_currentTab === 'dashboard') refreshDashboard();
       if (_currentTab === 'devices') loadDevices();
+    } else if (_currentTab === 'dashboard') {
+      const now = Date.now();
+      if (now - _lastHealthRefreshTs > 3000) {
+        _lastHealthRefreshTs = now;
+        refreshSystemHealth();
+      }
     }
   });
 
@@ -2941,7 +3318,7 @@ function navigateMediaPreview(direction) {
     const item = _activePreviewList[nextIdx];
     const isVideo = /\.(mp4|mov|avi|mkv|webm|m4v)$/i.test(item.name || '');
     const category = isVideo ? 'videos' : 'photos';
-    const previewUrl = isVideo ? (item.preview_url || item.download_url) : item.download_url;
+    const previewUrl = item.preview_url || item.download_url;
     openMediaPreviewUrl(previewUrl, category, false);
     updateMediaModalNavUi();
     return true;
@@ -2963,10 +3340,19 @@ function openMediaPreviewUrl(url, cat = 'photos', resetList = true) {
     video.autoplay = true;
     video.playsInline = true;
     video.className = 'max-h-[75vh] max-w-full rounded-xl shadow-2xl mx-auto';
+    video.onerror = () => {
+      cont.innerHTML = `<div class="preview-error-card p-8 text-center text-sm"><div class="text-3xl mb-2">⚠️</div><div class="font-semibold text-zinc-200">Unable to load video</div><div class="text-xs text-zinc-400 mt-1">The video stream is unavailable or cannot be decoded.</div></div>`;
+    };
     _activePreviewMedia = video;
     cont.replaceChildren(video);
   } else {
-    cont.innerHTML = `<img src="${escHtml(url)}" class="max-h-[75vh] max-w-full rounded-xl object-contain shadow-2xl mx-auto">`;
+    const img = document.createElement('img');
+    img.src = url;
+    img.className = 'max-h-[75vh] max-w-full rounded-xl object-contain shadow-2xl mx-auto';
+    img.onerror = () => {
+      cont.innerHTML = `<div class="preview-error-card p-8 text-center text-sm"><div class="text-3xl mb-2">⚠️</div><div class="font-semibold text-zinc-200">Unable to load image</div><div class="text-xs text-zinc-400 mt-1">The image file could not be retrieved from the server.</div></div>`;
+    };
+    cont.replaceChildren(img);
   }
 }
 window.openMediaPreviewUrl = openMediaPreviewUrl;
@@ -3025,6 +3411,16 @@ document.addEventListener('keydown', e => {
       }
     }
   }
+
+  if (e.key === 'Escape') {
+    const openModals = document.querySelectorAll('.modal-backdrop:not(.hidden)');
+    if (openModals.length > 0) {
+      const topModal = openModals[openModals.length - 1];
+      closeModal(topModal.id);
+      e.preventDefault();
+      return;
+    }
+  }
 });
 
 // ── 13. UI NOTIFICATIONS & PRIMITIVES ───────────────────────────────────────────
@@ -3033,18 +3429,24 @@ export function showToast(message, type = 'success') {
   const container = el('toast-container');
   if (!container) return;
   const toast = document.createElement('div');
-  const color = type === 'error' ? 'bg-red-600/95 text-white' : type === 'warn' ? 'bg-amber-600/95 text-white' : 'bg-emerald-600/95 text-white';
-  toast.className = `${color} text-xs font-semibold px-4 py-3 rounded-xl shadow-2xl backdrop-blur-md transition-all duration-300 max-w-sm flex items-center gap-2 pointer-events-auto select-none`;
-  toast.innerHTML = `<span>${type === 'error' ? '⚠️' : type === 'warn' ? 'ℹ️' : '✓'}</span> <span>${escHtml(message)}</span>`;
+  const typeClass = type === 'error' ? 'toast-error' : type === 'warn' ? 'toast-warn' : 'toast-success';
+  const icon = type === 'error' ? '✕' : type === 'warn' ? '!' : '✓';
+  toast.className = `admin-toast ${typeClass}`;
+  toast.innerHTML = `<span class="toast-badge-icon" aria-hidden="true">${icon}</span> <span class="toast-msg">${escHtml(message)}</span>`;
   container.appendChild(toast);
-  setTimeout(() => { toast.style.opacity = '0'; setTimeout(() => toast.remove(), 300); }, 3500);
+  setTimeout(() => {
+    toast.style.opacity = '0';
+    toast.style.transform = 'translateY(10px) scale(0.92)';
+    setTimeout(() => toast.remove(), 260);
+  }, 3500);
 }
 window.showToast = showToast;
 
 function loadingSpinner(extra = '') {
-  return `<div class="flex items-center justify-center py-12 text-zinc-500 gap-2.5 ${extra}">
-    <svg class="animate-spin w-5 h-5 text-blue-500" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/></svg>
-    <span class="text-xs font-semibold text-zinc-400">Loading…</span>
+  return `<div class="admin-skeleton ${extra}" role="status" aria-label="Loading">
+    <span class="sr-only">Loading…</span>
+    <i class="admin-skeleton-line wide"></i><i class="admin-skeleton-line medium"></i>
+    <div class="admin-skeleton-row"><i></i><i></i><i></i></div>
   </div>`;
 }
 
@@ -3067,6 +3469,51 @@ function errorBanner(msg) {
 
 async function boot() {
   initTheme();
+
+  const sidebarCollapsed = localStorage.getItem('pb_admin_sidebar_collapsed') === 'true';
+  el('app-shell')?.classList.toggle('sidebar-collapsed', sidebarCollapsed);
+  el('sidebar-collapse-btn')?.setAttribute('aria-label', sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar');
+  el('sidebar-collapse-btn')?.setAttribute('title', sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar');
+  el('sidebar-collapse-btn')?.addEventListener('click', () => {
+    const collapsed = el('app-shell')?.classList.toggle('sidebar-collapsed') || false;
+    localStorage.setItem('pb_admin_sidebar_collapsed', String(collapsed));
+    el('sidebar-collapse-btn')?.setAttribute('aria-label', collapsed ? 'Expand sidebar' : 'Collapse sidebar');
+    el('sidebar-collapse-btn')?.setAttribute('title', collapsed ? 'Expand sidebar' : 'Collapse sidebar');
+  });
+
+  el('admin-command-trigger')?.addEventListener('click', openAdminCommandPalette);
+  el('admin-command-search')?.addEventListener('input', () => { _adminCommandIndex = 0; renderAdminCommandResults(); });
+  el('admin-command-results')?.addEventListener('click', event => {
+    const option = event.target.closest('[data-admin-command-tab]');
+    if (!option) return;
+    const index = [...event.currentTarget.querySelectorAll('[data-admin-command-tab]')].indexOf(option);
+    activateAdminCommand(index);
+  });
+  el('admin-command-palette')?.addEventListener('click', event => {
+    if (event.target === event.currentTarget) closeAdminCommandPalette();
+  });
+  document.addEventListener('keydown', event => {
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+      event.preventDefault();
+      openAdminCommandPalette();
+      return;
+    }
+    if (el('admin-command-palette')?.classList.contains('hidden')) return;
+    const options = el('admin-command-results')?.querySelectorAll('[data-admin-command-tab]') || [];
+    if (event.key === 'Escape') { closeAdminCommandPalette(); event.preventDefault(); }
+    else if (event.key === 'ArrowDown' && options.length) { _adminCommandIndex = (_adminCommandIndex + 1) % options.length; renderAdminCommandResults(); event.preventDefault(); }
+    else if (event.key === 'ArrowUp' && options.length) { _adminCommandIndex = (_adminCommandIndex - 1 + options.length) % options.length; renderAdminCommandResults(); event.preventDefault(); }
+    else if (event.key === 'Enter') { activateAdminCommand(); event.preventDefault(); }
+    else if (event.key === 'Tab') {
+      const focusable = [el('admin-command-search'), ...options];
+      const current = focusable.indexOf(document.activeElement);
+      const next = event.shiftKey ? (current <= 0 ? focusable.length - 1 : current - 1) : (current + 1) % focusable.length;
+      if (focusable.length) { focusable[next]?.focus(); event.preventDefault(); }
+    }
+  });
+  document.addEventListener('change', event => {
+    if (event.target.id === 'admin-settings-theme') applyTheme(event.target.value);
+  });
 
   el('mobile-menu-btn')?.addEventListener('click', () => {
     const shell = el('app-shell');

@@ -867,6 +867,34 @@ def init_db():
     conn.execute("CREATE INDEX IF NOT EXISTS idx_saved_reels_device ON saved_reels(device_id, created_at DESC)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_saved_reels_share ON saved_reels(share_id)")
 
+    # Temporary browser-link challenges and scoped browser sessions.
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS web_login_requests (
+            request_id TEXT PRIMARY KEY,
+            code_hash TEXT NOT NULL UNIQUE,
+            poll_hash TEXT NOT NULL,
+            client_ip TEXT NOT NULL DEFAULT '',
+            created_at REAL NOT NULL,
+            expires_at REAL NOT NULL,
+            status TEXT NOT NULL DEFAULT 'pending',
+            device_id TEXT
+        )
+    """)
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_web_login_ip_created ON web_login_requests(client_ip, created_at)")
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS web_login_sessions (
+            token_hash TEXT PRIMARY KEY,
+            device_id TEXT NOT NULL,
+            created_at REAL NOT NULL,
+            expires_at REAL NOT NULL,
+            request_id TEXT
+        )
+    """)
+    session_cols = {row["name"] for row in conn.execute("PRAGMA table_info(web_login_sessions)").fetchall()}
+    if "request_id" not in session_cols:
+        conn.execute("ALTER TABLE web_login_sessions ADD COLUMN request_id TEXT")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_web_login_sessions_device ON web_login_sessions(device_id, expires_at)")
+
     # 18. reel_telemetry table for local analytics & view count estimation
     conn.execute(
         """
@@ -3608,24 +3636,26 @@ def bulk_get_or_create_library_reel_shares(candidates: list[dict]) -> list[dict]
     read_conn = get_read_conn()
     results: list[dict | None] = [None] * len(candidates)
     missing_indices: list[int] = []
-
-    for idx, c in enumerate(candidates):
-        st = c.get("source_type") or ""
-        sk = c.get("source_key") or ""
-        rp = c.get("path") or c.get("relative_path") or ""
-        row = read_conn.execute(
-            """
-            SELECT id AS share_id, media_id, created_at
-            FROM device_shares
-            WHERE is_library_reel = 1
-              AND source_type = ? AND source_key = ? AND relative_path = ?
-            """,
-            (st, sk, rp),
-        ).fetchone()
-        if row:
-            results[idx] = {**c, "share_id": row["share_id"], "media_id": row["media_id"], "created_at": row["created_at"]}
-        else:
-            missing_indices.append(idx)
+    try:
+        for idx, c in enumerate(candidates):
+            st = c.get("source_type") or ""
+            sk = c.get("source_key") or ""
+            rp = c.get("path") or c.get("relative_path") or ""
+            row = read_conn.execute(
+                """
+                SELECT id AS share_id, media_id, created_at
+                FROM device_shares
+                WHERE is_library_reel = 1
+                  AND source_type = ? AND source_key = ? AND relative_path = ?
+                """,
+                (st, sk, rp),
+            ).fetchone()
+            if row:
+                results[idx] = {**c, "share_id": row["share_id"], "media_id": row["media_id"], "created_at": row["created_at"]}
+            else:
+                missing_indices.append(idx)
+    finally:
+        read_conn.close()
 
     # 2. If all already exist (fast path), return immediately without touching write locks
     if not missing_indices:
@@ -3633,69 +3663,77 @@ def bulk_get_or_create_library_reel_shares(candidates: list[dict]) -> list[dict]
 
     # 3. For missing ones, acquire write conn and insert in a single transaction
     write_conn = get_conn()
-    now_ts = int(_time.time())
-    for idx in missing_indices:
-        c = candidates[idx]
-        st = c.get("source_type") or ""
-        sk = c.get("source_key") or ""
-        rp = c.get("path") or c.get("relative_path") or ""
-        sz = int(c.get("size") or 0)
-        mt = int(c.get("modified_time") or 0)
-        created_at = mt or now_ts
+    try:
+        now_ts = int(_time.time())
+        for idx in missing_indices:
+            c = candidates[idx]
+            st = c.get("source_type") or ""
+            sk = c.get("source_key") or ""
+            rp = c.get("path") or c.get("relative_path") or ""
+            sz = int(c.get("size") or 0)
+            mt = int(c.get("modified_time") or 0)
+            created_at = mt or now_ts
 
-        # get or create media_id
-        mid_row = write_conn.execute(
-            "SELECT id FROM media_index WHERE source_type = ? AND source_key = ? AND relative_path = ?",
-            (st, sk, rp),
-        ).fetchone()
-        if mid_row:
-            media_id = mid_row["id"]
-        else:
-            cur = write_conn.execute(
-                """
-                INSERT INTO media_index (source_type, source_key, relative_path, size, modified_time, indexed_at)
-                VALUES (?, ?, ?, ?, ?, ?)
-                ON CONFLICT(source_type, source_key, relative_path) DO NOTHING
-                """,
-                (st, sk, rp, sz, mt, now_ts),
-            )
-            if cur.rowcount == 1 and cur.lastrowid:
-                media_id = cur.lastrowid
-            else:
-                m2 = write_conn.execute(
-                    "SELECT id FROM media_index WHERE source_type = ? AND source_key = ? AND relative_path = ?",
-                    (st, sk, rp),
-                ).fetchone()
-                media_id = m2["id"] if m2 else 0
-
-        # insert into device_shares
-        try:
-            cur_s = write_conn.execute(
-                """
-                INSERT INTO device_shares
-                    (media_id, source_type, source_key, relative_path, size, modified_time,
-                     shared_by_device_id, created_at, is_library_reel)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)
-                """,
-                (media_id, st, sk, rp, sz, mt, f"library:{st}:{sk}", created_at),
-            )
-            results[idx] = {**c, "share_id": cur_s.lastrowid, "media_id": media_id, "created_at": created_at}
-        except sqlite3.IntegrityError:
-            ex = write_conn.execute(
-                """
-                SELECT id AS share_id, media_id, created_at FROM device_shares
-                WHERE is_library_reel = 1
-                  AND source_type = ? AND source_key = ? AND relative_path = ?
-                """,
+            # get or create media_id
+            mid_row = write_conn.execute(
+                "SELECT id FROM media_index WHERE source_type = ? AND source_key = ? AND relative_path = ?",
                 (st, sk, rp),
             ).fetchone()
-            if ex:
-                results[idx] = {**c, "share_id": ex["share_id"], "media_id": ex["media_id"], "created_at": ex["created_at"]}
+            if mid_row:
+                media_id = mid_row["id"]
             else:
-                results[idx] = {**c, "share_id": 0, "media_id": media_id, "created_at": created_at}
+                cur = write_conn.execute(
+                    """
+                    INSERT INTO media_index (source_type, source_key, relative_path, size, modified_time, indexed_at)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(source_type, source_key, relative_path) DO NOTHING
+                    """,
+                    (st, sk, rp, sz, mt, now_ts),
+                )
+                if cur.rowcount == 1 and cur.lastrowid:
+                    media_id = cur.lastrowid
+                else:
+                    m2 = write_conn.execute(
+                        "SELECT id FROM media_index WHERE source_type = ? AND source_key = ? AND relative_path = ?",
+                        (st, sk, rp),
+                    ).fetchone()
+                    media_id = m2["id"] if m2 else 0
 
-    write_conn.commit()
-    write_conn.close()
+            # insert into device_shares
+            try:
+                cur_s = write_conn.execute(
+                    """
+                    INSERT INTO device_shares
+                        (media_id, source_type, source_key, relative_path, size, modified_time,
+                         shared_by_device_id, created_at, is_library_reel)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)
+                    """,
+                    (media_id, st, sk, rp, sz, mt, f"library:{st}:{sk}", created_at),
+                )
+                results[idx] = {**c, "share_id": cur_s.lastrowid, "media_id": media_id, "created_at": created_at}
+            except sqlite3.IntegrityError:
+                ex = write_conn.execute(
+                    """
+                    SELECT id AS share_id, media_id, created_at FROM device_shares
+                    WHERE is_library_reel = 1
+                      AND source_type = ? AND source_key = ? AND relative_path = ?
+                    """,
+                    (st, sk, rp),
+                ).fetchone()
+                if ex:
+                    results[idx] = {**c, "share_id": ex["share_id"], "media_id": ex["media_id"], "created_at": ex["created_at"]}
+                else:
+                    results[idx] = {**c, "share_id": 0, "media_id": media_id, "created_at": created_at}
+
+        write_conn.commit()
+    except Exception:
+        try:
+            write_conn.rollback()
+        except Exception:
+            pass
+        raise
+    finally:
+        write_conn.close()
     return [r for r in results if r is not None]
 
 

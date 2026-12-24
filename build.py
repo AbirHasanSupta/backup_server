@@ -110,8 +110,13 @@ def main() -> None:
         "uvicorn.protocols",
         "uvicorn.protocols.http",
         "uvicorn.protocols.http.auto",
+        "uvicorn.protocols.websockets",
+        "uvicorn.protocols.websockets.auto",
         "uvicorn.lifespan",
         "uvicorn.lifespan.on",
+        "uvicorn.lifespan.off",
+        "uvicorn.middleware.proxy_headers",
+        "websockets",
         "fastapi",
         "multipart",
         "anyio",
@@ -121,16 +126,20 @@ def main() -> None:
         "starlette.middleware",
         "starlette.responses",
         "starlette.requests",
+        "starlette.websockets",
         "tkinterdnd2",
         "pystray",
         "pystray._win32",
         "PIL",
         "PIL.Image",
         "pillow_heif",
+        "qrcode",
+        "qrcode.image.svg",
+        "tzdata",
+        "zoneinfo",
         "config",
         "database",
         "state",
-        "storage",
         "upload",
         "server",
         "memories",
@@ -140,9 +149,12 @@ def main() -> None:
         "ffmpeg_utils",
         "trips",
         "network_info",
+        "version",
         "api",
         "api.deps",
         "api.v1",
+        "api.v1.health",
+        "api.v1.status",
         "api.v1.auth",
         "api.v1.sync",
         "api.v1.files",
@@ -151,12 +163,18 @@ def main() -> None:
         "api.v1.memories",
         "api.v1.trips",
         "api.v1.cleanup",
+        "api.v1.web_login",
         "api.v1.websockets",
+        "api.v1.admin",
         "core",
         "core.config",
         "core.security",
         "core.locks",
         "core.exceptions",
+        "core.google_drive",
+        "core.path_utils",
+        "core.shared_folders",
+        "core.timeutil",
         "repositories",
         "repositories.base",
         "repositories.device_repo",
@@ -165,11 +183,13 @@ def main() -> None:
         "repositories.social_repo",
         "repositories.reels_repo",
         "repositories.trips_repo",
+        "repositories.web_login_repo",
         "routers",
         "routers.websocket_hub",
         "services",
         "services.sync_service",
         "services.feed_service",
+        "services.library_service",
         "services.reels_service",
         "services.media_service",
         "services.preview_service",
@@ -178,6 +198,8 @@ def main() -> None:
         "services.ws_service",
         "services.lock_service",
         "services.redis_service",
+        "services.places_trips_cache",
+        "storage",
         "storage.base",
         "storage.local",
         "storage.s3",
@@ -192,7 +214,6 @@ def main() -> None:
         "config.py",
         "database.py",
         "state.py",
-        "storage.py",
         "upload.py",
         "server.py",
         "memories.py",
@@ -202,7 +223,10 @@ def main() -> None:
         "ffmpeg_utils.py",
         "trips.py",
         "network_info.py",
+        "version.py",
     ]
+
+    add_data_directories = ["web_admin", "web_app"]
 
 
     cmd = [
@@ -217,6 +241,8 @@ def main() -> None:
         "--add-data", f"{ROOT / 'assets'}{sep}assets",
         "--collect-all", "customtkinter",
         "--collect-all", "tkinterdnd2",
+        "--collect-all", "tzdata",
+        "--collect-all", "pillow_heif",
         "--collect-all", "api",
         "--collect-all", "core",
         "--collect-all", "repositories",
@@ -231,6 +257,11 @@ def main() -> None:
 
     for src in add_data_files:
         cmd += ["--add-data", f"{ROOT / src}{sep}."]
+
+    # The static admin and account web applications are mounted relative to
+    # server.py at runtime, so include them in the one-file executable.
+    for src in add_data_directories:
+        cmd += ["--add-data", f"{ROOT / src}{sep}{src}"]
 
     # Large-video previews need ffmpeg.  ffprobe lets the server detect directly
     # playable H.264/AAC sources and skip cache creation altogether; only

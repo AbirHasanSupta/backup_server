@@ -25,6 +25,17 @@ import tkinter as tk
 
 from tkinterdnd2 import DND_FILES, TkinterDnD
 
+# ── Desktop runtime isolation ──────────────────────────────────────────────────
+# A frozen EXE (or desktop launch without an explicit DATABASE_BACKEND=postgres
+# env var) must always run against local SQLite without Docker Redis/Celery.
+# Otherwise a leftover server_config.json carrying Docker's postgres:// URL
+# causes repositories/base.py to fail over from Postgres and execute Postgres
+# SQL (e.g. `lat`, `has_gps`, `cap_time`) against SQLite (`no such column: lat`).
+if getattr(sys, "frozen", False) or os.environ.get("DATABASE_BACKEND", "").strip().lower() != "postgres":
+    os.environ["DATABASE_BACKEND"] = "sqlite"
+    os.environ["REDIS_URL"] = ""
+    os.environ["CELERY_ENABLED"] = "false"
+
 import memories
 
 
@@ -58,12 +69,14 @@ import uvicorn
 from state import (
     add_log,
     clear_logs,
+    get_all_active_activities,
     get_current_activity,
     get_logs,
     pending_connections,
     resolve_connection,
 )
-from config import load_config, save_config, is_autostart_enabled, set_autostart_enabled
+from config import APP_DATA_DIR, clear_config_cache, load_config, save_config, is_autostart_enabled, set_autostart_enabled
+from version import APP_VERSION
 
 try:
     import pystray
@@ -600,6 +613,17 @@ class NavigationIcon(ctk.CTkCanvas):
             self.create_line(5 * s, 6 * s, 13 * s, 6 * s, **line)
             self.create_line(5 * s, 9.5 * s, 13 * s, 9.5 * s, **line)
             self.create_line(5 * s, 13 * s, 9.5 * s, 13 * s, **line)
+        elif self._kind == "all_posts":
+            for y in (4.5, 9, 13.5):
+                self.create_line(3 * s, y * s, 15 * s, y * s, **line)
+        elif self._kind == "sessions":
+            self.create_rectangle(2 * s, 3 * s, 16 * s, 12.5 * s, outline=color, width=1.5 * s, tags="icon")
+            self.create_line(9 * s, 12.5 * s, 9 * s, 15.5 * s, **line)
+            self.create_line(6 * s, 15.5 * s, 12 * s, 15.5 * s, **line)
+        elif self._kind == "cleanup":
+            self.create_line(3 * s, 5 * s, 15 * s, 5 * s, **line)
+            self.create_line(7 * s, 3 * s, 11 * s, 3 * s, **line)
+            self.create_rectangle(5 * s, 5 * s, 13 * s, 15.5 * s, outline=color, width=1.5 * s, tags="icon")
         else:  # file default
             self.create_line(4.5 * s, 1.5 * s, 11.5 * s, 1.5 * s, 15 * s, 5 * s, 15 * s, 16.5 * s, 4.5 * s, 16.5 * s, 4.5 * s, 1.5 * s, **line)
             self.create_line(11.5 * s, 1.5 * s, 11.5 * s, 5 * s, 15 * s, 5 * s, **line)
@@ -609,26 +633,44 @@ class NavigationIcon(ctk.CTkCanvas):
 
 class BackupServerApp(ctk.CTk, TkinterDnD.DnDWrapper):
 
-    PAGES = ["dashboard", "devices", "post_to_devices", "posts", "shared_folders", "settings", "logs", "history"]
+    PAGES = [
+        "dashboard",
+        "devices",
+        "post_to_devices",
+        "posts",
+        "all_posts",
+        "shared_folders",
+        "settings",
+        "logs",
+        "history",
+        "sessions",
+        "cleanup_audit",
+    ]
     PAGE_LABELS = {
         "dashboard": "Dashboard",
         "devices":   "Devices",
         "post_to_devices": "Post to Devices",
-        "posts":     "Posts",
+        "posts":     "Server Posts",
+        "all_posts": "All Posts",
         "shared_folders": "Shared Folders",
         "settings":  "Settings",
         "logs":      "Logs",
         "history":   "Sync History",
+        "sessions":  "Browser Sessions",
+        "cleanup_audit": "Cleanup Audit",
     }
     PAGE_NAV_ICONS = {
         "dashboard": "dashboard",
         "devices": "devices",
         "post_to_devices": "share",
         "posts": "posts",
+        "all_posts": "all_posts",
         "shared_folders": "folders",
         "settings": "settings",
         "logs": "logs",
         "history": "history",
+        "sessions": "sessions",
+        "cleanup_audit": "cleanup",
     }
 
     def __init__(self):
@@ -692,13 +734,23 @@ class BackupServerApp(ctk.CTk, TkinterDnD.DnDWrapper):
         self._refresh_in_flight: dict[str, bool] = {}
         self._devices_empty_widget: ctk.CTkFrame | None = None
 
-        # Pagination state for Posts and History
+        # Pagination state for Posts, All Posts, History, and Cleanup Audit
         self._posts_page: int = 0
         self._posts_page_size: int = 25
         self._posts_all_matched: list = []
+        self._posts_selected_gids: set[str] = set()
+        self._all_posts_page: int = 0
+        self._all_posts_page_size: int = 25
+        self._all_posts_all_matched: list = []
+        self._all_posts_selected_gids: set[str] = set()
+        self._all_posts_search_after_id: str | None = None
         self._hist_page: int = 0
         self._hist_page_size: int = 30
         self._hist_all_sessions: list = []
+        self._cleanup_page: int = 0
+        self._cleanup_page_size: int = 40
+        self._logs_level_filter: str = ""
+        self._logs_auto_scroll: bool = False
 
         # Chunked-render cancel handles (prevent stacked after() calls)
         self._posts_chunk_after_id: str | None = None
@@ -785,8 +837,8 @@ class BackupServerApp(ctk.CTk, TkinterDnD.DnDWrapper):
             font=FONT_SECTION, text_color=C_MUTED, anchor="w",
         ).pack(fill="x", padx=20, pady=(10, 4))
 
-        nav_container = ctk.CTkFrame(sidebar, fg_color="transparent")
-        nav_container.pack(fill="x", padx=8)
+        nav_container = ctk.CTkScrollableFrame(sidebar, fg_color="transparent", label_text="")
+        nav_container.pack(fill="both", expand=True, padx=4, pady=(0, 4))
 
         self._nav_btns: dict[str, ctk.CTkButton] = {}
         self._nav_accents: dict[str, ctk.CTkFrame] = {}
@@ -795,18 +847,18 @@ class BackupServerApp(ctk.CTk, TkinterDnD.DnDWrapper):
         self._nav_icons: dict[str, NavigationIcon] = {}
 
         for page in self.PAGES:
-            row = ctk.CTkFrame(nav_container, fg_color="transparent", height=42, corner_radius=10)
-            row.pack(fill="x", pady=2)
+            row = ctk.CTkFrame(nav_container, fg_color="transparent", height=38, corner_radius=10)
+            row.pack(fill="x", pady=1)
             row.pack_propagate(False)
             self._nav_rows[page] = row
 
             icon_tile = ctk.CTkFrame(
-                row, width=30, height=30, fg_color=C_ELEVATED, corner_radius=8,
+                row, width=28, height=28, fg_color=C_ELEVATED, corner_radius=8,
             )
-            icon_tile.pack(side="left", padx=(6, 2), pady=6)
+            icon_tile.pack(side="left", padx=(4, 2), pady=5)
             icon_tile.pack_propagate(False)
             nav_icon = NavigationIcon(
-                icon_tile, self.PAGE_NAV_ICONS[page], C_MUTED, C_ELEVATED, size=16,
+                icon_tile, self.PAGE_NAV_ICONS[page], C_MUTED, C_ELEVATED, size=15,
             )
             nav_icon.pack(expand=True)
             self._bind_click_tree(icon_tile, lambda p=page: self._show_page(p))
@@ -815,21 +867,36 @@ class BackupServerApp(ctk.CTk, TkinterDnD.DnDWrapper):
 
             btn = ctk.CTkButton(
                 row, text=self.PAGE_LABELS[page], anchor="w",
-                corner_radius=8, height=36, fg_color="transparent",
+                corner_radius=8, height=32, fg_color="transparent",
                 hover_color=C_ELEVATED, text_color=C_MUTED,
                 font=ctk.CTkFont(family="Segoe UI Variable Text", size=12),
                 command=lambda p=page: self._show_page(p),
             )
-            btn.pack(side="left", fill="both", expand=True, padx=(2, 6), pady=3)
+            btn.pack(side="left", fill="both", expand=True, padx=(2, 4), pady=3)
             self._nav_btns[page] = btn
 
             accent = ctk.CTkFrame(row, width=3, fg_color="transparent", corner_radius=2)
-            accent.pack(side="right", fill="y", pady=8, padx=(0, 2))
+            accent.pack(side="right", fill="y", pady=7, padx=(0, 2))
             self._nav_accents[page] = accent
 
         # Sidebar Footer
         footer = ctk.CTkFrame(sidebar, fg_color="transparent")
-        footer.pack(side="bottom", fill="x", padx=10, pady=(6, 12))
+        footer.pack(side="bottom", fill="x", padx=10, pady=(4, 10))
+
+        web_row = ctk.CTkFrame(footer, fg_color="transparent")
+        web_row.pack(fill="x", pady=(0, 6))
+        ctk.CTkButton(
+            web_row, text="Web App ↗", height=28,
+            fg_color=C_SOFT_BLUE, hover_color=C_SOFT_BLUE_HOVER, text_color=C_ACCENT,
+            border_width=1, border_color=C_BORDER, corner_radius=7, font=FONT_CAPTION,
+            command=lambda: self._open_web_surface("/app/"),
+        ).pack(side="left", fill="x", expand=True, padx=(0, 3))
+        ctk.CTkButton(
+            web_row, text="Web Admin ↗", height=28,
+            fg_color=C_ELEVATED, hover_color=C_BORDER, text_color=C_TEXT,
+            border_width=1, border_color=C_BORDER, corner_radius=7, font=FONT_CAPTION,
+            command=lambda: self._open_web_surface("/admin/"),
+        ).pack(side="left", fill="x", expand=True, padx=(3, 0))
 
         server_summary = ctk.CTkFrame(
             footer, fg_color=C_ELEVATED, corner_radius=12, border_width=1, border_color=C_BORDER,
@@ -844,6 +911,10 @@ class BackupServerApp(ctk.CTk, TkinterDnD.DnDWrapper):
             text_color=C_TEXT, anchor="w",
         )
         self._sidebar_state_lbl.pack(side="left")
+        ctk.CTkLabel(
+            top_sum, text=f"v{APP_VERSION}",
+            font=FONT_CAPTION, text_color=C_MUTED, anchor="e",
+        ).pack(side="right")
 
         self._sidebar_endpoint_lbl = ctk.CTkLabel(
             server_summary, text="Preparing connection",
@@ -855,12 +926,24 @@ class BackupServerApp(ctk.CTk, TkinterDnD.DnDWrapper):
         ep_row = ctk.CTkFrame(server_summary, fg_color="transparent")
         ep_row.pack(fill="x", padx=10, pady=(0, 8))
         self._sidebar_copy_btn = ctk.CTkButton(
-            ep_row, text="Copy URL", width=72, height=24,
+            ep_row, text="Copy URL", height=24,
             fg_color=C_SOFT_BLUE, hover_color=C_SOFT_BLUE_HOVER, text_color=C_ACCENT,
             font=FONT_CAPTION, corner_radius=6, border_width=1, border_color=C_BORDER,
             command=self._copy_server_url,
         )
-        self._sidebar_copy_btn.pack(side="left")
+        self._sidebar_copy_btn.pack(side="left", fill="x", expand=True, padx=(0, 4))
+        ctk.CTkButton(
+            ep_row, text="QR", width=34, height=24,
+            fg_color=C_SURFACE, hover_color=C_BORDER, text_color=C_TEXT,
+            font=FONT_CAPTION, corner_radius=6, border_width=1, border_color=C_BORDER,
+            command=self._open_pairing_qr_dialog,
+        ).pack(side="left", padx=(0, 4))
+        ctk.CTkButton(
+            ep_row, text="↻", width=28, height=24,
+            fg_color=C_SURFACE, hover_color=C_BORDER, text_color=C_TEXT,
+            font=FONT_CAPTION, corner_radius=6, border_width=1, border_color=C_BORDER,
+            command=self._restart_server,
+        ).pack(side="left")
 
         self._toggle_btn = ctk.CTkButton(
             footer, text="Stop Server", fg_color=C_SOFT_RED,
@@ -960,6 +1043,170 @@ class BackupServerApp(ctk.CTk, TkinterDnD.DnDWrapper):
         if self._current_addr:
             self._copy_to_clipboard(self._current_addr, self._sidebar_copy_btn, "Copied!")
 
+    def _open_web_surface(self, path: str = "/app/"):
+        cfg = load_config()
+        port = int(cfg.get("PORT", 8000))
+        host = str(cfg.get("HOST") or "0.0.0.0").strip()
+        if host in ("", "0.0.0.0", "::", "localhost", "127.0.0.1"):
+            connect_host = "127.0.0.1"
+        else:
+            from network_info import format_endpoint_for_url
+            connect_host = format_endpoint_for_url(host)
+        norm = path if path.startswith("/") else f"/{path}"
+        url = f"http://{connect_host}:{port}{norm}"
+        try:
+            webbrowser.open(url)
+        except Exception as exc:
+            messagebox.showerror("Open Browser", f"Could not open {url}:\n{exc}")
+
+    def _open_pairing_qr_dialog(self, preferred_url: str | None = None):
+        """Show a scannable connection QR code dialog for pairing Android devices."""
+        dlg = ctk.CTkToplevel(self)
+        dlg.title("Pair Mobile Device (QR Code)")
+        dlg.geometry("440x560")
+        dlg.minsize(380, 500)
+        dlg.transient(self)
+        dlg.configure(fg_color=C_SURFACE)
+
+        ctk.CTkLabel(
+            dlg, text="Pair Mobile Device",
+            font=FONT_TITLE, text_color=C_TEXT,
+        ).pack(pady=(20, 2))
+        ctk.CTkLabel(
+            dlg, text="Scan with Phone Backup on Android or copy the endpoint URL.",
+            font=FONT_SMALL, text_color=C_MUTED, wraplength=380, justify="center",
+        ).pack(pady=(0, 12), padx=20)
+
+        qr_frame = ctk.CTkFrame(
+            dlg, fg_color="#FFFFFF", corner_radius=16,
+            border_width=1, border_color=C_BORDER, width=250, height=250,
+        )
+        qr_frame.pack(pady=8)
+        qr_frame.pack_propagate(False)
+        qr_lbl = ctk.CTkLabel(qr_frame, text="Generating QR…", text_color="#334155")
+        qr_lbl.pack(expand=True)
+
+        initial_url = preferred_url or self._current_addr or f"http://127.0.0.1:{int(load_config().get('PORT', 8000))}"
+        selected_var = tk.StringVar(value=initial_url)
+        url_entry = ctk.CTkEntry(
+            dlg, textvariable=selected_var, height=36,
+            fg_color=C_ELEVATED, border_color=C_BORDER,
+            font=FONT_MONO, justify="center",
+        )
+        url_entry.pack(fill="x", padx=28, pady=(12, 8))
+
+        picker_row = ctk.CTkFrame(dlg, fg_color="transparent")
+        picker_row.pack(fill="x", padx=28, pady=(0, 8))
+        ctk.CTkLabel(picker_row, text="Endpoint:", font=FONT_SMALL, text_color=C_MUTED).pack(side="left", padx=(0, 8))
+        endpoint_menu = ctk.CTkOptionMenu(
+            picker_row, variable=selected_var, values=[initial_url],
+            height=32, fg_color=C_ELEVATED, button_color=C_BORDER,
+            text_color=C_TEXT, dropdown_fg_color=C_SURFACE,
+        )
+        endpoint_menu.pack(side="left", fill="x", expand=True)
+
+        qr_state: dict[str, object] = {"img": None, "after_id": None}
+
+        def _render_qr(target_url: str):
+            target_url = str(target_url or "").strip()
+            if not target_url or not qr_lbl.winfo_exists():
+                return
+            try:
+                import qrcode
+                qr = qrcode.QRCode(box_size=8, border=2)
+                qr.add_data(target_url)
+                qr.make(fit=True)
+                pil_img = qr.make_image(fill_color="#0f172a", back_color="#ffffff").convert("RGB")
+                ctk_img = ctk.CTkImage(light_image=pil_img, dark_image=pil_img, size=(224, 224))
+                qr_state["img"] = ctk_img
+                qr_lbl.configure(image=ctk_img, text="")
+            except Exception as exc:
+                qr_lbl.configure(image=None, text=f"QR unavailable:\n{exc}")
+
+        def _schedule_qr_update(*_):
+            old_id = qr_state.get("after_id")
+            if old_id:
+                try:
+                    dlg.after_cancel(old_id)
+                except Exception:
+                    pass
+            try:
+                qr_state["after_id"] = dlg.after(180, lambda: _render_qr(selected_var.get()))
+            except Exception:
+                pass
+
+        endpoint_menu.configure(command=lambda u: _render_qr(u))
+        selected_var.trace_add("write", _schedule_qr_update)
+        _render_qr(initial_url)
+
+        def _fetch_endpoints():
+            urls: list[str] = []
+            try:
+                from network_info import (
+                    format_endpoint_for_url,
+                    get_all_local_ips as _net_local_ips,
+                    get_discovery_port,
+                    get_tailscale_network_info,
+                )
+                port = get_discovery_port()
+                for ip in _net_local_ips():
+                    u = f"http://{ip}:{port}"
+                    if u not in urls:
+                        urls.append(u)
+                ts = get_tailscale_network_info()
+                if ts.get("available"):
+                    if ts.get("dns_name"):
+                        u = f"http://{format_endpoint_for_url(ts['dns_name'])}:{port}"
+                        if u not in urls:
+                            urls.append(u)
+                    for tip in ts.get("ips") or []:
+                        u = f"http://{format_endpoint_for_url(tip)}:{port}"
+                        if u not in urls:
+                            urls.append(u)
+            except Exception:
+                pass
+            if preferred_url and preferred_url not in urls:
+                urls.insert(0, preferred_url)
+            if not urls:
+                urls = [initial_url]
+
+            def _apply():
+                if not dlg.winfo_exists():
+                    return
+                endpoint_menu.configure(values=urls)
+                if not preferred_url and selected_var.get() == initial_url and urls:
+                    selected_var.set(urls[0])
+                    _render_qr(urls[0])
+
+            try:
+                self.after(0, _apply)
+            except RuntimeError:
+                pass
+
+        threading.Thread(target=_fetch_endpoints, daemon=True).start()
+
+        btn_row = ctk.CTkFrame(dlg, fg_color="transparent")
+        btn_row.pack(fill="x", padx=28, pady=(8, 16))
+        copy_btn = ctk.CTkButton(
+            btn_row, text="Copy URL", height=36,
+            fg_color=C_ACCENT, hover_color=C_ACCENT2, text_color="#FFFFFF",
+            corner_radius=9, font=FONT_BODY_B,
+        )
+        copy_btn.configure(command=lambda: self._copy_to_clipboard(selected_var.get(), copy_btn, "Copied!"))
+        copy_btn.pack(side="left", fill="x", expand=True, padx=(0, 6))
+        ctk.CTkButton(
+            btn_row, text="Close", width=90, height=36,
+            fg_color=C_ELEVATED, hover_color=C_BORDER, text_color=C_TEXT,
+            border_width=1, border_color=C_BORDER, corner_radius=9, font=FONT_BODY_B,
+            command=dlg.destroy,
+        ).pack(side="right", padx=(6, 0))
+
+        ctk.CTkLabel(
+            dlg,
+            text="In the Android app, enter this URL and your server API Key from Settings.",
+            font=FONT_CAPTION, text_color=C_MUTED, wraplength=380, justify="center",
+        ).pack(pady=(0, 14), padx=20)
+
     def _copy_to_clipboard(self, text: str, status_widget=None, msg: str = "Copied!"):
         self.clipboard_clear()
         self.clipboard_append(text)
@@ -1022,10 +1269,13 @@ class BackupServerApp(ctk.CTk, TkinterDnD.DnDWrapper):
             "devices":         self._build_devices,
             "post_to_devices": self._build_post_to_devices,
             "posts":           self._build_posts,
+            "all_posts":       self._build_all_posts,
             "shared_folders":  self._build_shared_folders,
             "settings":        self._build_settings,
             "logs":            self._build_logs,
             "history":         self._build_history,
+            "sessions":        self._build_sessions,
+            "cleanup_audit":   self._build_cleanup_audit,
         }
 
     # ─── Shared UI Helpers ───────────────────────────────────────────────────
@@ -1069,20 +1319,26 @@ class BackupServerApp(ctk.CTk, TkinterDnD.DnDWrapper):
     def _build_dashboard(self, parent) -> ctk.CTkFrame:
         frame = ctk.CTkFrame(parent, fg_color=C_BG)
 
-        hdr = self._page_header(frame, "Dashboard", "System health and backup overview")
+        hdr = self._page_header(frame, "Dashboard", f"System health and backup overview · v{APP_VERSION}")
         quick_actions = ctk.CTkFrame(hdr, fg_color="transparent")
         quick_actions.pack(side="right", pady=(2, 0))
 
         ctk.CTkButton(
-            quick_actions, text="Share files", width=110, height=34,
-            fg_color=C_ACCENT, hover_color=C_ACCENT2, corner_radius=10,
-            font=FONT_SMALL_B, command=lambda: self._show_page("post_to_devices"),
-        ).pack(side="left", padx=(0, 8))
-        ctk.CTkButton(
-            quick_actions, text="Shared folders", width=116, height=34,
+            quick_actions, text="Pair QR", width=80, height=34,
             fg_color=C_SOFT_BLUE, hover_color=C_SOFT_BLUE_HOVER, text_color=C_ACCENT,
             border_width=1, border_color=C_BORDER, corner_radius=10,
-            font=FONT_SMALL_B, command=lambda: self._show_page("shared_folders"),
+            font=FONT_SMALL_B, command=self._open_pairing_qr_dialog,
+        ).pack(side="left", padx=(0, 6))
+        ctk.CTkButton(
+            quick_actions, text="Web App ↗", width=92, height=34,
+            fg_color=C_ELEVATED, hover_color=C_BORDER, text_color=C_TEXT,
+            border_width=1, border_color=C_BORDER, corner_radius=10,
+            font=FONT_SMALL_B, command=lambda: self._open_web_surface("/app/"),
+        ).pack(side="left", padx=(0, 6))
+        ctk.CTkButton(
+            quick_actions, text="Share files", width=102, height=34,
+            fg_color=C_ACCENT, hover_color=C_ACCENT2, corner_radius=10,
+            font=FONT_SMALL_B, command=lambda: self._show_page("post_to_devices"),
         ).pack(side="left")
         self._divider(frame)
 
@@ -1091,30 +1347,80 @@ class BackupServerApp(ctk.CTk, TkinterDnD.DnDWrapper):
         cards_row.pack(fill="x", padx=26, pady=(14, 0))
 
         card_defs = [
-            ("file", "Total Files", C_ACCENT, "_s_files", self._open_backup_root),
-            ("devices", "Connected Devices", C_INFO, "_s_devices", lambda: self._show_page("devices")),
-            ("storage", "Total Backup Size", C_WARNING, "_s_size", None),
-            ("history", "Last Backup Activity", C_SUCCESS, "_s_last", lambda: self._show_page("history")),
+            ("file", "Total Files", C_ACCENT, "_s_files", self._open_backup_root, None),
+            ("devices", "Connected Devices", C_INFO, "_s_devices", lambda: self._show_page("devices"), "_s_devices_sub"),
+            ("storage", "Total Backup Size", C_WARNING, "_s_size", None, None),
+            ("history", "Last Backup Activity", C_SUCCESS, "_s_last", lambda: self._show_page("history"), None),
         ]
-        for icon, label, color, attr, command in card_defs:
-            lbl = self._stat_card(cards_row, icon, label, "-", color, command)
+        for icon, label, color, attr, command, sub_attr in card_defs:
+            lbl = self._stat_card(cards_row, icon, label, "-", color, command, sub_attr=sub_attr)
             setattr(self, attr, lbl)
+
+        # ── Stack Health & Storage Volumes ────────────────────────────────────
+        health_card = ctk.CTkFrame(
+            frame, fg_color=C_SURFACE,
+            corner_radius=14, border_width=1, border_color=C_BORDER,
+        )
+        health_card.pack(fill="x", padx=32, pady=(10, 0))
+        health_hdr = ctk.CTkFrame(health_card, fg_color="transparent")
+        health_hdr.pack(fill="x", padx=14, pady=(10, 4))
+        ctk.CTkLabel(health_hdr, text="STACK HEALTH & STORAGE", font=FONT_SECTION, text_color=C_MUTED).pack(side="left")
+        self._dash_env_badge = ctk.CTkLabel(
+            health_hdr, text="SQLite · Local", font=FONT_CAPTION, text_color=C_ACCENT,
+        )
+        self._dash_env_badge.pack(side="right")
+
+        health_row = ctk.CTkFrame(health_card, fg_color="transparent")
+        health_row.pack(fill="x", padx=12, pady=(0, 8))
+        for idx, (attr, title) in enumerate((
+            ("_dash_db_lbl", "Database Catalog"),
+            ("_dash_backup_disk_lbl", "Backup Disk"),
+            ("_dash_appdata_disk_lbl", "App Data Disk"),
+            ("_dash_chunks_lbl", "Upload Staging"),
+        )):
+            tile = ctk.CTkFrame(health_row, fg_color=C_ELEVATED, corner_radius=9, border_width=1, border_color=C_BORDER)
+            tile.pack(side="left", fill="x", expand=True, padx=3)
+            top_t = ctk.CTkFrame(tile, fg_color="transparent")
+            top_t.pack(fill="x", padx=10, pady=(7, 1))
+            ctk.CTkLabel(top_t, text=title, font=FONT_CAPTION, text_color=C_MUTED).pack(side="left")
+            if attr == "_dash_chunks_lbl":
+                ctk.CTkButton(
+                    top_t, text="Clean", width=44, height=18,
+                    fg_color=C_SOFT_RED, hover_color=C_SOFT_RED_HOVER,
+                    text_color=C_ERROR, corner_radius=5,
+                    font=ctk.CTkFont(family="Segoe UI Variable Text", size=9, weight="bold"),
+                    command=self._clean_stale_upload_chunks,
+                ).pack(side="right")
+            val_lbl = ctk.CTkLabel(tile, text="—", font=FONT_SMALL_B, text_color=C_TEXT, anchor="w")
+            val_lbl.pack(fill="x", padx=10, pady=(0, 7))
+            setattr(self, attr, val_lbl)
+
+        self._dash_transfers_lbl = ctk.CTkLabel(
+            health_card, text="Live Transfers: No active uploads right now.",
+            font=FONT_CAPTION, text_color=C_MUTED, anchor="w",
+        )
+        self._dash_transfers_lbl.pack(fill="x", padx=14, pady=(0, 8))
+
+        # ── Network Endpoints (clickable copy) ────────────────────────────────
+        self._dash_ips_frame = ctk.CTkFrame(frame, fg_color="transparent")
+        self._dash_ips_frame.pack(fill="x", padx=32, pady=(8, 0))
+        self._dash_ips_cache_key = ""
 
         # ── Quick Action Tiles ────────────────────────────────────────────────
         quick_row = ctk.CTkFrame(frame, fg_color="transparent")
-        quick_row.pack(fill="x", padx=32, pady=(14, 0))
+        quick_row.pack(fill="x", padx=32, pady=(10, 0))
         for title, detail, action in (
             ("Manage Devices", "Inspect paired devices, browse files, or edit names.", lambda: self._show_page("devices")),
-            ("Posts & Shares", "Search sent posts, edit captions, and adjust recipients.", lambda: self._show_page("posts")),
-            ("Shared Locations", "Configure PC folders available for device restore.", lambda: self._show_page("shared_folders")),
+            ("All Posts Moderation", "Review posts from all devices and moderate comments.", lambda: self._show_page("all_posts")),
+            ("Sessions & Cleanup", "Revoke QR web sessions or inspect freed-space logs.", lambda: self._show_page("sessions")),
         ):
             action_card = ctk.CTkFrame(
                 quick_row, fg_color=C_SURFACE, corner_radius=12,
                 border_width=1, border_color=C_BORDER,
             )
             action_card.pack(side="left", fill="x", expand=True, padx=4)
-            ctk.CTkLabel(action_card, text=title, font=FONT_BODY_B, text_color=C_TEXT, anchor="w").pack(fill="x", padx=14, pady=(10, 1))
-            ctk.CTkLabel(action_card, text=detail, font=FONT_CAPTION, text_color=C_MUTED, anchor="w", justify="left", wraplength=220).pack(fill="x", padx=14, pady=(0, 10))
+            ctk.CTkLabel(action_card, text=title, font=FONT_BODY_B, text_color=C_TEXT, anchor="w").pack(fill="x", padx=14, pady=(9, 1))
+            ctk.CTkLabel(action_card, text=detail, font=FONT_CAPTION, text_color=C_MUTED, anchor="w", justify="left", wraplength=220).pack(fill="x", padx=14, pady=(0, 9))
             self._bind_click_tree(action_card, action)
 
         # ── Recent Activity Feed ──────────────────────────────────────────────
@@ -1136,7 +1442,7 @@ class BackupServerApp(ctk.CTk, TkinterDnD.DnDWrapper):
 
         return frame
 
-    def _stat_card(self, parent, icon: str, label: str, value: str, accent: str, command=None) -> ctk.CTkLabel:
+    def _stat_card(self, parent, icon: str, label: str, value: str, accent: str, command=None, sub_attr: str | None = None) -> ctk.CTkLabel:
         inner = ctk.CTkFrame(
             parent,
             fg_color=C_CARD,
@@ -1170,9 +1476,12 @@ class BackupServerApp(ctk.CTk, TkinterDnD.DnDWrapper):
             text_color=C_TEXT, anchor="w",
         )
         val_lbl.pack(anchor="w", padx=14, pady=(0, 0))
-        ctk.CTkLabel(
+        sub_lbl = ctk.CTkLabel(
             inner, text=label, font=FONT_SMALL, text_color=C_MUTED, anchor="w",
-        ).pack(fill="x", padx=14, pady=(1, 12))
+        )
+        sub_lbl.pack(fill="x", padx=14, pady=(1, 12))
+        if sub_attr:
+            setattr(self, sub_attr, sub_lbl)
 
         def _enter(e):
             inner.configure(fg_color=C_ELEVATED, border_color=accent)
@@ -1235,6 +1544,53 @@ class BackupServerApp(ctk.CTk, TkinterDnD.DnDWrapper):
         txt.insert("end", msg + "\n", (tag,))
         box.configure(state="disabled")
 
+    @staticmethod
+    def _upload_chunks_stats() -> tuple[int, int]:
+        chunk_root = os.path.join(APP_DATA_DIR, "upload_chunks")
+        if not os.path.isdir(chunk_root):
+            return 0, 0
+        sessions = 0
+        total_bytes = 0
+        try:
+            with os.scandir(chunk_root) as it:
+                for entry in it:
+                    if entry.is_dir(follow_symlinks=False):
+                        sessions += 1
+            for dirpath, _, filenames in os.walk(chunk_root):
+                for fname in filenames:
+                    try:
+                        total_bytes += os.path.getsize(os.path.join(dirpath, fname))
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+        return sessions, total_bytes
+
+    def _clean_stale_upload_chunks(self):
+        if not confirm_dialog(
+            self,
+            "Clean Resumable Upload Staging",
+            "Remove stale resumable upload chunks older than 1 hour?\n\nActive uploads and completed backups are not affected.",
+            destructive=False,
+        ):
+            return
+
+        def _clean():
+            try:
+                from storage.manager import get_storage
+                removed = int(get_storage().cleanup_expired_chunks(3600) or 0)
+                add_log(f"Cleaned {removed} stale resumable upload session(s).")
+                msg = f"Removed {removed} stale upload session(s)."
+            except Exception as exc:
+                msg = f"Could not clean upload chunks: {exc}"
+            self.after(0, lambda: (
+                messagebox.showinfo("Upload Staging", msg),
+                self._refresh_dashboard() if self._current_page == "dashboard" else None,
+                self._refresh_upload_chunks_status() if hasattr(self, "_upload_chunks_status_var") else None,
+            ))
+
+        threading.Thread(target=_clean, daemon=True).start()
+
     def _refresh_dashboard(self):
         if self._refresh_in_flight.get("dashboard"):
             return
@@ -1246,21 +1602,120 @@ class BackupServerApp(ctk.CTk, TkinterDnD.DnDWrapper):
                 devices = [d for d in get_devices() if d.get("device_id") != DESKTOP_SHARE_DEVICE_ID]
             except Exception:
                 stats, devices = None, []
+            cfg = load_config()
+            import database as _db_mod
+            db_path = getattr(_db_mod, "DB_PATH", "") or cfg.get("DB_PATH") or os.path.join(APP_DATA_DIR, "backup.db")
+            try:
+                db_bytes = os.path.getsize(db_path) if os.path.isfile(db_path) else 0
+            except OSError:
+                db_bytes = 0
+            backup_free, backup_total = get_free_disk_space(cfg.get("BACKUP_ROOT", ""))
+            app_free, app_total = get_free_disk_space(APP_DATA_DIR)
+            chunk_sessions, chunk_bytes = self._upload_chunks_stats()
+            active_transfers = get_all_active_activities()
+            try:
+                from network_info import format_endpoint_for_url, get_all_local_ips as _net_ips, get_discovery_port, get_tailscale_network_info
+                port = get_discovery_port()
+                endpoints = [f"http://{ip}:{port}" for ip in _net_ips()[:4]]
+                ts = get_tailscale_network_info()
+                if ts.get("available"):
+                    host = format_endpoint_for_url(ts.get("dns_name") or (ts.get("ips") or [""])[0])
+                    if host:
+                        endpoints.append(f"http://{host}:{port}")
+            except Exception:
+                endpoints = []
             # get_logs() reads in-memory state — safe to call from either thread
             logs = get_logs()[-25:]
+            health = {
+                "backend": cfg.get("DATABASE_BACKEND", "sqlite").upper(),
+                "storage": cfg.get("STORAGE_BACKEND", "local").capitalize(),
+                "db_bytes": db_bytes,
+                "backup_free": backup_free,
+                "backup_total": backup_total,
+                "app_free": app_free,
+                "app_total": app_total,
+                "chunk_sessions": chunk_sessions,
+                "chunk_bytes": chunk_bytes,
+                "active_transfers": active_transfers,
+                "endpoints": endpoints,
+                "gdrive": bool(str(cfg.get("GOOGLE_DRIVE_API_KEY") or "").strip()),
+            }
             try:
-                self.after(0, lambda: _render(stats, devices, logs))
+                self.after(0, lambda: _render(stats, devices, logs, health))
             except RuntimeError:
                 self._refresh_in_flight["dashboard"] = False
 
-        def _render(stats, devices, logs):
+        def _render(stats, devices, logs, health):
             self._refresh_in_flight["dashboard"] = False
             try:
                 if stats:
                     self._s_files.configure(text=f"{stats['total_files']:,}")
                     self._s_devices.configure(text=str(len(devices)))
+                    if hasattr(self, "_s_devices_sub"):
+                        now_ts = int(time.time())
+                        active_now = sum(
+                            1 for d in devices
+                            if d.get("last_seen") and (now_ts - int(d["last_seen"])) < 300
+                        )
+                        self._s_devices_sub.configure(
+                            text=f"Connected Devices · {active_now} active now" if active_now else "Connected Devices"
+                        )
                     self._s_size.configure(text=fmt_bytes(stats["total_size_bytes"] or 0))
                     self._s_last.configure(text=fmt_rel(stats.get("last_backup_time")))
+                if hasattr(self, "_dash_env_badge"):
+                    gd_txt = " · Drive API" if health.get("gdrive") else ""
+                    self._dash_env_badge.configure(text=f"{health['backend']} · {health['storage']}{gd_txt}")
+                if hasattr(self, "_dash_db_lbl"):
+                    self._dash_db_lbl.configure(text=fmt_bytes(health["db_bytes"]))
+                if hasattr(self, "_dash_backup_disk_lbl"):
+                    if health["backup_total"] > 0:
+                        pct = int(round(((health["backup_total"] - health["backup_free"]) / health["backup_total"]) * 100))
+                        self._dash_backup_disk_lbl.configure(
+                            text=f"{fmt_bytes(health['backup_free'])} free ({pct}% used)",
+                            text_color=C_ERROR if pct >= 90 else (C_WARNING if pct >= 75 else C_TEXT),
+                        )
+                    else:
+                        self._dash_backup_disk_lbl.configure(text="Unavailable", text_color=C_MUTED)
+                if hasattr(self, "_dash_appdata_disk_lbl"):
+                    if health["app_total"] > 0:
+                        pct = int(round(((health["app_total"] - health["app_free"]) / health["app_total"]) * 100))
+                        self._dash_appdata_disk_lbl.configure(
+                            text=f"{fmt_bytes(health['app_free'])} free ({pct}% used)",
+                            text_color=C_ERROR if pct >= 90 else (C_WARNING if pct >= 75 else C_TEXT),
+                        )
+                    else:
+                        self._dash_appdata_disk_lbl.configure(text="Unavailable", text_color=C_MUTED)
+                if hasattr(self, "_dash_chunks_lbl"):
+                    self._dash_chunks_lbl.configure(
+                        text=f"{health['chunk_sessions']} sess · {fmt_bytes(health['chunk_bytes'])}"
+                    )
+                if hasattr(self, "_dash_transfers_lbl"):
+                    transfers = health.get("active_transfers") or []
+                    if not transfers:
+                        self._dash_transfers_lbl.configure(text="Live Transfers: No active uploads right now.", text_color=C_MUTED)
+                    else:
+                        summary = "  |  ".join(str(t.get("message") or "Transferring…")[:60] for t in transfers[:2])
+                        if len(transfers) > 2:
+                            summary += f"  (+{len(transfers) - 2} more)"
+                        self._dash_transfers_lbl.configure(text=f"Live Transfers ({len(transfers)}): {summary}", text_color=C_ACCENT)
+                if hasattr(self, "_dash_ips_frame"):
+                    eps = health.get("endpoints") or []
+                    eps_key = "|".join(eps)
+                    if eps_key != getattr(self, "_dash_ips_cache_key", ""):
+                        self._dash_ips_cache_key = eps_key
+                        for child in self._dash_ips_frame.winfo_children():
+                            child.destroy()
+                        if eps:
+                            ctk.CTkLabel(self._dash_ips_frame, text="ENDPOINTS:", font=FONT_CAPTION, text_color=C_MUTED).pack(side="left", padx=(0, 8))
+                            for ep in eps:
+                                chip_btn = ctk.CTkButton(
+                                    self._dash_ips_frame, text=ep, height=24,
+                                    fg_color=C_SOFT_BLUE, hover_color=C_SOFT_BLUE_HOVER,
+                                    text_color=C_ACCENT, border_width=1, border_color=C_BORDER,
+                                    corner_radius=6, font=FONT_CAPTION,
+                                )
+                                chip_btn.configure(command=lambda u=ep, b=chip_btn: self._copy_to_clipboard(u, b, "Copied!"))
+                                chip_btn.pack(side="left", padx=(0, 6))
                 # Fast change detection: compare length + last timestamp (avoids O(n) list equality)
                 last_ts = logs[-1]["time"] if logs else 0
                 cached_ts = self._last_dash_logs[-1]["time"] if self._last_dash_logs else -1
@@ -1294,6 +1749,13 @@ class BackupServerApp(ctk.CTk, TkinterDnD.DnDWrapper):
         )
         self._device_filter.pack(side="left", padx=(0, 8))
         self._devices_search_var.trace_add("write", lambda *_: self._schedule_devices_refresh())
+
+        ctk.CTkButton(
+            controls, text="+ Pair QR", width=88, height=36,
+            fg_color=C_ACCENT, hover_color=C_ACCENT2, text_color="#FFFFFF",
+            corner_radius=10, font=FONT_SMALL_B,
+            command=self._open_pairing_qr_dialog,
+        ).pack(side="left", padx=(0, 8))
 
         ctk.CTkButton(
             controls, text="Refresh", width=86, height=36,
@@ -1453,6 +1915,8 @@ class BackupServerApp(ctk.CTk, TkinterDnD.DnDWrapper):
         widgets["pill_lbl"].configure(text=f"  {last_seen_text}  ", text_color=pill_color)
         widgets["chip_ip"].configure(text=f"  IP {dev['device_ip']}  ")
         widgets["chip_files"].configure(text=f"  {dev['files_backed_up']:,} files  ")
+        if "chip_size" in widgets:
+            widgets["chip_size"].configure(text=f"  {fmt_bytes(dev.get('total_bytes') or 0)}  ")
 
     @staticmethod
     def _device_backup_folder(dev: dict) -> str:
@@ -1538,6 +2002,13 @@ class BackupServerApp(ctk.CTk, TkinterDnD.DnDWrapper):
         )
         cat_menu.pack(side="right", padx=(0, 10), pady=10)
 
+        missing_only_var = tk.BooleanVar(value=False)
+        ctk.CTkCheckBox(
+            search_card, text="Not on disk", variable=missing_only_var,
+            font=FONT_CAPTION, text_color=C_TEXT, border_color=C_BORDER, fg_color=C_WARNING,
+            command=lambda: render_results(),
+        ).pack(side="right", padx=(0, 10), pady=10)
+
         status = ctk.CTkLabel(search_card, text="", font=FONT_SMALL, text_color=C_MUTED)
         status.pack(side="right", padx=(0, 10))
 
@@ -1572,10 +2043,11 @@ class BackupServerApp(ctk.CTk, TkinterDnD.DnDWrapper):
                 child.destroy()
             query = query_var.get().strip()
             category = cat_var.get()
+            missing_only = bool(missing_only_var.get())
 
-            if not query and category == "All":
+            if not query and category == "All" and not missing_only:
                 status.configure(text="Enter search")
-                ctk.CTkLabel(results, text="Type a search query or select a category to browse records.", font=FONT_BODY, text_color=C_MUTED).pack(pady=40)
+                ctk.CTkLabel(results, text="Type a search query, select a category, or toggle 'Not on disk' to browse records.", font=FONT_BODY, text_color=C_MUTED).pack(pady=40)
                 return
 
             # Show searching indicator immediately
@@ -1584,11 +2056,24 @@ class BackupServerApp(ctk.CTk, TkinterDnD.DnDWrapper):
 
             def _do_search():
                 try:
-                    rows = search_files_for_device(device_id, query or "", limit=500)
+                    from services.library_service import (
+                        list_device_files as _svc_list,
+                        search_device_files as _svc_search,
+                    )
+                    if category == "All":
+                        rows = _svc_search(device_id, query or "", category="all", limit=500, missing_only=missing_only)
+                    else:
+                        rows = _svc_list(device_id, prefix="", missing_only=missing_only)
+                        if query:
+                            q_low = query.casefold()
+                            rows = [r for r in rows if q_low in str(r.get("path") or "").casefold()]
                 except Exception:
-                    rows = []
+                    try:
+                        rows = search_files_for_device(device_id, query or "", limit=500 if category == "All" else 5000)
+                    except Exception:
+                        rows = []
 
-                # Category filter (pure Python — no I/O)
+                # Category filter (applied before capping to 500)
                 if category == "Photos":
                     exts = (".jpg", ".jpeg", ".png", ".heic", ".webp", ".gif", ".bmp", ".dng")
                     rows = [r for r in rows if str(r.get("path", "")).lower().endswith(exts)]
@@ -1601,10 +2086,51 @@ class BackupServerApp(ctk.CTk, TkinterDnD.DnDWrapper):
                 elif category == "Docs":
                     exts = (".pdf", ".doc", ".docx", ".txt", ".xlsx", ".csv", ".zip")
                     rows = [r for r in rows if str(r.get("path", "")).lower().endswith(exts)]
+                rows = rows[:500]
 
-                if not dialog.winfo_exists():
+                try:
+                    self.after(0, lambda: _show_results(rows) if dialog.winfo_exists() else None)
+                except RuntimeError:
+                    pass
+
+            def _remove_file_entry(path: str, delete_disk: bool):
+                action_title = "Delete File From Disk" if delete_disk else "Remove Backup Record"
+                action_msg = (
+                    f"Permanently delete '{os.path.basename(path)}' from disk AND remove it from the database?"
+                    if delete_disk
+                    else f"Remove '{os.path.basename(path)}' from the backup database index?\n\nThe file on disk is kept."
+                )
+                if not confirm_dialog(dialog, action_title, action_msg):
                     return
-                dialog.after(0, lambda: _show_results(rows))
+
+                def _exec():
+                    try:
+                        from services.library_service import remove_or_delete_device_files
+                        res = remove_or_delete_device_files(
+                            device_id,
+                            paths=[path],
+                            delete_disk=delete_disk,
+                        )
+                        msg = (
+                            f"Deleted {res.get('deleted_from_disk', 0)} file(s) from disk and removed {res.get('removed_from_db', 0)} record(s)."
+                            if delete_disk
+                            else f"Removed {res.get('removed_from_db', 0)} record(s) from the database."
+                        )
+                    except Exception as exc:
+                        msg = f"Action failed: {exc}"
+
+                    def _done():
+                        if dialog.winfo_exists():
+                            messagebox.showinfo(action_title, msg, parent=dialog)
+                            render_results()
+                        self._refresh_devices()
+
+                    try:
+                        self.after(0, _done)
+                    except RuntimeError:
+                        pass
+
+                threading.Thread(target=_exec, daemon=True).start()
 
             def _show_results(rows):
                 if not results.winfo_exists():
@@ -1618,21 +2144,26 @@ class BackupServerApp(ctk.CTk, TkinterDnD.DnDWrapper):
 
                 for row in rows:
                     path = str(row.get("path") or "")
-                    item = ctk.CTkFrame(results, fg_color=C_SURFACE, corner_radius=10, border_width=1, border_color=C_BORDER)
+                    is_missing = bool(row.get("missing_on_disk"))
+                    item = ctk.CTkFrame(results, fg_color=C_SURFACE, corner_radius=10, border_width=1, border_color=C_WARNING_BORDER if is_missing else C_BORDER)
                     item.pack(fill="x", padx=4, pady=3)
 
                     copy_box = ctk.CTkFrame(item, fg_color="transparent")
                     copy_box.pack(side="left", fill="both", expand=True, padx=12, pady=8)
-                    ctk.CTkLabel(copy_box, text=os.path.basename(path) or path, font=FONT_BODY_B, text_color=C_TEXT, anchor="w").pack(fill="x")
+                    title_txt = (os.path.basename(path) or path) + ("  [NOT ON DISK]" if is_missing else "")
+                    ctk.CTkLabel(copy_box, text=title_txt, font=FONT_BODY_B, text_color=C_WARNING if is_missing else C_TEXT, anchor="w").pack(fill="x")
                     ctk.CTkLabel(copy_box, text=path, font=FONT_CAPTION, text_color=C_MUTED, anchor="w").pack(fill="x", pady=(1, 0))
                     ctk.CTkLabel(copy_box, text=f"{fmt_bytes(int(row.get('size') or 0))}  ·  modified {fmt_ts(row.get('modified_time'))}", font=FONT_CAPTION, text_color=C_MUTED, anchor="w").pack(fill="x", pady=(1, 0))
 
                     actions = ctk.CTkFrame(item, fg_color="transparent")
                     actions.pack(side="right", padx=10, pady=8)
-                    cp_btn = ctk.CTkButton(actions, text="Copy path", width=76, height=28, fg_color="transparent", hover_color=C_ELEVATED, text_color=C_ACCENT, border_width=1, border_color=C_BORDER, corner_radius=7, font=FONT_CAPTION)
+                    cp_btn = ctk.CTkButton(actions, text="Copy path", width=72, height=28, fg_color="transparent", hover_color=C_ELEVATED, text_color=C_ACCENT, border_width=1, border_color=C_BORDER, corner_radius=7, font=FONT_CAPTION)
                     cp_btn.configure(command=lambda p=path, b=cp_btn: copy_path(p, b))
-                    cp_btn.pack(side="left", padx=(0, 6))
-                    ctk.CTkButton(actions, text="Open", width=58, height=28, fg_color=C_SOFT_BLUE, hover_color=C_SOFT_BLUE_HOVER, text_color=C_ACCENT, border_width=1, border_color=C_BORDER, corner_radius=7, font=FONT_CAPTION, command=lambda p=path: open_file(p)).pack(side="left")
+                    cp_btn.pack(side="left", padx=(0, 4))
+                    ctk.CTkButton(actions, text="Remove", width=62, height=28, fg_color="transparent", hover_color=C_SOFT_AMBER, text_color=C_WARNING, border_width=1, border_color=C_WARNING_BORDER, corner_radius=7, font=FONT_CAPTION, command=lambda p=path: _remove_file_entry(p, False)).pack(side="left", padx=(0, 4))
+                    if not is_missing:
+                        ctk.CTkButton(actions, text="Delete", width=56, height=28, fg_color="transparent", hover_color=C_SOFT_RED, text_color=C_ERROR, border_width=1, border_color=C_ERROR_BORDER, corner_radius=7, font=FONT_CAPTION, command=lambda p=path: _remove_file_entry(p, True)).pack(side="left", padx=(0, 4))
+                        ctk.CTkButton(actions, text="Open", width=54, height=28, fg_color=C_SOFT_BLUE, hover_color=C_SOFT_BLUE_HOVER, text_color=C_ACCENT, border_width=1, border_color=C_BORDER, corner_radius=7, font=FONT_CAPTION, command=lambda p=path: open_file(p)).pack(side="left")
 
             threading.Thread(target=_do_search, daemon=True).start()
 
@@ -1717,6 +2248,12 @@ class BackupServerApp(ctk.CTk, TkinterDnD.DnDWrapper):
         chip_files = ctk.CTkLabel(chip_files_f, text=f"  {dev['files_backed_up']:,} files  ", font=FONT_CAPTION, text_color=C_ACCENT)
         chip_files.pack()
 
+        # Size Chip
+        chip_size_f = ctk.CTkFrame(details_row, fg_color=C_SOFT_AMBER, corner_radius=6)
+        chip_size_f.pack(side="left", padx=(0, 6))
+        chip_size = ctk.CTkLabel(chip_size_f, text=f"  {fmt_bytes(dev.get('total_bytes') or 0)}  ", font=FONT_CAPTION, text_color=C_WARNING)
+        chip_size.pack()
+
         # Model / Date Chip
         model = str(dev.get("device_model") or "").strip()
         if model:
@@ -1778,7 +2315,8 @@ class BackupServerApp(ctk.CTk, TkinterDnD.DnDWrapper):
             "pill": pill,
             "pill_lbl": pill_lbl,
             "chip_ip": chip_ip,
-            "chip_files": chip_files
+            "chip_files": chip_files,
+            "chip_size": chip_size,
         }
 
     # ─── Page: Post to Devices (Composer) ────────────────────────────────────
@@ -1810,18 +2348,38 @@ class BackupServerApp(ctk.CTk, TkinterDnD.DnDWrapper):
         self._post_drop_zone.pack(fill="x", padx=16, pady=(16, 8))
         self._post_drop_zone.pack_propagate(False)
         ctk.CTkLabel(self._post_drop_zone, text="Drag & drop files here, or", font=FONT_BODY, text_color=C_MUTED).pack(pady=(16, 4))
+        drop_btns = ctk.CTkFrame(self._post_drop_zone, fg_color="transparent")
+        drop_btns.pack()
         ctk.CTkButton(
-            self._post_drop_zone, text="Browse Files", width=130, height=32,
+            drop_btns, text="Browse Files", width=124, height=32,
             fg_color=C_SOFT_BLUE, hover_color=C_SOFT_BLUE_HOVER, text_color=C_ACCENT,
             border_width=1, border_color=C_BORDER, corner_radius=8, font=FONT_SMALL_B,
             command=self._browse_post_files,
-        ).pack()
+        ).pack(side="left", padx=(0, 6))
+        ctk.CTkButton(
+            drop_btns, text="Add Folder", width=102, height=32,
+            fg_color=C_SURFACE, hover_color=C_BORDER, text_color=C_TEXT,
+            border_width=1, border_color=C_BORDER, corner_radius=8, font=FONT_SMALL_B,
+            command=self._browse_post_folder,
+        ).pack(side="left", padx=(0, 6))
+        ctk.CTkButton(
+            drop_btns, text="Add Path", width=96, height=32,
+            fg_color=C_SURFACE, hover_color=C_BORDER, text_color=C_TEXT,
+            border_width=1, border_color=C_BORDER, corner_radius=8, font=FONT_SMALL_B,
+            command=self._open_add_post_paths_dialog,
+        ).pack(side="left")
         self._post_drop_zone.drop_target_register(DND_FILES)
         self._post_drop_zone.dnd_bind("<<Drop>>", self._on_files_dropped)
 
         list_header = ctk.CTkFrame(left, fg_color="transparent")
         list_header.pack(fill="x", padx=16, pady=(4, 6))
         ctk.CTkLabel(list_header, text="SELECTED FILES", font=FONT_SECTION, text_color=C_MUTED, anchor="w").pack(side="left")
+        ctk.CTkButton(
+            list_header, text="Clear", width=52, height=22,
+            fg_color="transparent", hover_color=C_SOFT_RED, text_color=C_ERROR,
+            border_width=1, border_color=C_ERROR_BORDER, corner_radius=6, font=FONT_CAPTION,
+            command=self._clear_post_files,
+        ).pack(side="right", padx=(8, 0))
         self._post_files_count = ctk.CTkLabel(list_header, text="0 files", font=FONT_CAPTION, text_color=C_MUTED, anchor="e")
         self._post_files_count.pack(side="right")
 
@@ -1875,10 +2433,137 @@ class BackupServerApp(ctk.CTk, TkinterDnD.DnDWrapper):
                 self._post_selected_files.append(p)
         self._refresh_post_files_list()
 
+    def _browse_post_folder(self):
+        folder = filedialog.askdirectory(title="Add All Files From Folder")
+        if not folder:
+            return
+        added = 0
+        try:
+            with os.scandir(folder) as it:
+                for entry in sorted(it, key=lambda e: e.name.lower()):
+                    if entry.is_file(follow_symlinks=False):
+                        p = os.path.abspath(entry.path)
+                        if p not in self._post_selected_files:
+                            self._post_selected_files.append(p)
+                            added += 1
+        except OSError as exc:
+            messagebox.showerror("Add Folder", f"Could not read folder:\n{exc}")
+            return
+        if not added:
+            messagebox.showinfo("Add Folder", "No new files found directly in that folder.")
+        self._refresh_post_files_list()
+
+    def _clear_post_files(self):
+        if not self._post_selected_files:
+            return
+        self._post_selected_files.clear()
+        self._refresh_post_files_list()
+
+    def _expand_server_paths(self, raw_lines: list[str]) -> tuple[list[str], list[str]]:
+        """Resolve pasted server file/folder paths (expanding direct folder files).
+
+        Returns (valid_files, missing_entries).
+        """
+        files: list[str] = []
+        missing: list[str] = []
+        for raw in raw_lines:
+            cleaned = str(raw or "").strip().strip('"').strip("'")
+            if not cleaned:
+                continue
+            target = os.path.abspath(os.path.expanduser(os.path.expandvars(cleaned)))
+            if os.path.isfile(target):
+                files.append(target)
+            elif os.path.isdir(target):
+                try:
+                    with os.scandir(target) as it:
+                        for entry in sorted(it, key=lambda e: e.name.lower()):
+                            if entry.is_file(follow_symlinks=False):
+                                files.append(os.path.abspath(entry.path))
+                except OSError:
+                    missing.append(cleaned)
+            else:
+                missing.append(cleaned)
+        return files, missing
+
+    def _open_add_post_paths_dialog(self, parent_dialog=None, on_add=None):
+        host = parent_dialog or self
+        dialog = ctk.CTkToplevel(host)
+        dialog.title("Add Server Path(s)")
+        dialog.geometry("520x320")
+        dialog.minsize(420, 260)
+        dialog.transient(host)
+        dialog.grab_set()
+        dialog.configure(fg_color=C_SURFACE)
+
+        ctk.CTkLabel(dialog, text="ADD SERVER PATH(S)", font=FONT_SECTION, text_color=C_MUTED, anchor="w").pack(fill="x", padx=18, pady=(16, 4))
+        ctk.CTkLabel(
+            dialog,
+            text="Paste file or folder paths (one per line). Files are referenced directly without copying.",
+            font=FONT_CAPTION, text_color=C_MUTED, anchor="w", wraplength=480, justify="left",
+        ).pack(fill="x", padx=18, pady=(0, 8))
+        box = ctk.CTkTextbox(
+            dialog, height=150, fg_color=C_ELEVATED,
+            corner_radius=9, border_width=1, border_color=C_BORDER, font=FONT_MONO,
+        )
+        box.pack(fill="both", expand=True, padx=18)
+
+        def _submit():
+            lines = box.get("1.0", "end").splitlines()
+            files, missing = self._expand_server_paths(lines)
+            if not files:
+                msg = "No valid files found at the pasted path(s)."
+                if missing:
+                    msg += "\n\nNot found:\n" + "\n".join(missing[:6])
+                messagebox.showwarning("Add Server Path", msg, parent=dialog)
+                return
+            if on_add is not None:
+                added = on_add(files)
+            else:
+                added = 0
+                for p in files:
+                    if p not in self._post_selected_files:
+                        self._post_selected_files.append(p)
+                        added += 1
+                self._refresh_post_files_list()
+            if missing:
+                messagebox.showwarning(
+                    "Some Paths Skipped",
+                    f"Added {added} file(s). Could not locate:\n" + "\n".join(missing[:6]),
+                    parent=dialog,
+                )
+            dialog.destroy()
+
+        btn_row = ctk.CTkFrame(dialog, fg_color="transparent")
+        btn_row.pack(fill="x", padx=18, pady=14)
+        ctk.CTkButton(
+            btn_row, text="Cancel", width=84, height=34,
+            fg_color=C_ELEVATED, hover_color=C_BORDER, text_color=C_TEXT,
+            border_width=1, border_color=C_BORDER, corner_radius=8, font=FONT_SMALL_B,
+            command=dialog.destroy,
+        ).pack(side="right", padx=(8, 0))
+        ctk.CTkButton(
+            btn_row, text="Add Paths", width=110, height=34,
+            fg_color=C_ACCENT, hover_color=C_ACCENT2, text_color="#FFFFFF",
+            corner_radius=8, font=FONT_SMALL_B, command=_submit,
+        ).pack(side="right")
+
     def _on_files_dropped(self, event):
-        for p in self.tk.splitlist(event.data):
-            if os.path.isfile(p) and p not in self._post_selected_files:
-                self._post_selected_files.append(p)
+        raw_paths = list(self.tk.splitlist(event.data))
+        for p in raw_paths:
+            if os.path.isfile(p):
+                abs_p = os.path.abspath(p)
+                if abs_p not in self._post_selected_files:
+                    self._post_selected_files.append(abs_p)
+            elif os.path.isdir(p):
+                try:
+                    with os.scandir(p) as it:
+                        for entry in sorted(it, key=lambda e: e.name.lower()):
+                            if entry.is_file(follow_symlinks=False):
+                                abs_p = os.path.abspath(entry.path)
+                                if abs_p not in self._post_selected_files:
+                                    self._post_selected_files.append(abs_p)
+                except OSError:
+                    pass
         self._refresh_post_files_list()
 
     def _remove_post_file(self, path: str):
@@ -2159,10 +2844,25 @@ class BackupServerApp(ctk.CTk, TkinterDnD.DnDWrapper):
             command=self._refresh_post_posts_list,
         ).grid(row=1, column=4, padx=(0, 14), pady=(0, 10))
 
+        bulk_row = ctk.CTkFrame(frame, fg_color="transparent")
+        bulk_row.pack(fill="x", padx=32, pady=(0, 4))
         self._posts_count_label = ctk.CTkLabel(
-            frame, text="0 posts", font=FONT_SMALL, text_color=C_MUTED, anchor="w",
+            bulk_row, text="0 posts", font=FONT_SMALL, text_color=C_MUTED, anchor="w",
         )
-        self._posts_count_label.pack(fill="x", padx=34, pady=(0, 4))
+        self._posts_count_label.pack(side="left")
+        self._posts_bulk_delete_btn = ctk.CTkButton(
+            bulk_row, text="Delete Selected", width=116, height=26,
+            fg_color=C_SOFT_RED, hover_color=C_SOFT_RED_HOVER, text_color=C_ERROR,
+            border_width=1, border_color=C_ERROR_BORDER, corner_radius=7, font=FONT_CAPTION,
+            state="disabled", command=self._bulk_delete_desktop_posts,
+        )
+        self._posts_bulk_delete_btn.pack(side="right")
+        self._posts_select_page_var = tk.BooleanVar(value=False)
+        ctk.CTkCheckBox(
+            bulk_row, text="Select page", variable=self._posts_select_page_var,
+            font=FONT_CAPTION, text_color=C_MUTED, border_color=C_BORDER, fg_color=C_ACCENT,
+            command=self._toggle_posts_select_page,
+        ).pack(side="right", padx=(0, 10))
         self._post_posts_frame = ctk.CTkScrollableFrame(frame, fg_color="transparent", label_text="")
         self._post_posts_frame.pack(fill="both", expand=True, padx=28, pady=(0, 4))
 
@@ -2533,6 +3233,19 @@ class BackupServerApp(ctk.CTk, TkinterDnD.DnDWrapper):
 
         top = ctk.CTkFrame(card, fg_color="transparent")
         top.pack(fill="x", padx=12, pady=(7, 1))
+        sel_var = tk.BooleanVar(value=gid in self._posts_selected_gids)
+
+        def _toggle_sel():
+            if sel_var.get():
+                self._posts_selected_gids.add(gid)
+            else:
+                self._posts_selected_gids.discard(gid)
+            self._update_posts_bulk_ui()
+
+        ctk.CTkCheckBox(
+            top, text="", variable=sel_var, width=22,
+            border_color=C_BORDER, fg_color=C_ACCENT, command=_toggle_sel,
+        ).pack(side="left", padx=(0, 4))
         caption_lbl = ctk.CTkLabel(
             top, text=caption or "(no caption)",
             font=FONT_BODY_B, text_color=C_TEXT, anchor="w",
@@ -2542,7 +3255,7 @@ class BackupServerApp(ctk.CTk, TkinterDnD.DnDWrapper):
         ctk.CTkLabel(top, text=timestamp, font=FONT_CAPTION, text_color=C_MUTED, anchor="e").pack(side="right")
 
         target_display = ", ".join(target_names) or "No devices"
-        author = head.get("sharer_device_id") or "Desktop"
+        author = head.get("shared_by_name") or load_config().get("DESKTOP_NAME") or "Desktop Server"
         meta_lbl = ctk.CTkLabel(
             card,
             text=f"{len(items)} file{'s' if len(items) != 1 else ''}   •   {author}   •   Shared with: {target_display}",
@@ -2555,7 +3268,13 @@ class BackupServerApp(ctk.CTk, TkinterDnD.DnDWrapper):
         btn_row = ctk.CTkFrame(card, fg_color="transparent")
         btn_row.pack(fill="x", padx=12, pady=(0, 7))
         ctk.CTkButton(
-            btn_row, text="Edit Caption", width=100, height=28,
+            btn_row, text="View Files", width=84, height=28,
+            fg_color="transparent", hover_color=C_ELEVATED, text_color=C_TEXT,
+            border_width=1, border_color=C_BORDER, corner_radius=7, font=FONT_CAPTION,
+            command=lambda g=gid, t=(caption or "Post Files"): self._open_post_files_view_dialog(g, t),
+        ).pack(side="left", padx=(0, 6))
+        ctk.CTkButton(
+            btn_row, text="Edit Caption", width=96, height=28,
             fg_color="transparent", hover_color=C_ELEVATED, text_color=C_ACCENT,
             border_width=1, border_color=C_BORDER, corner_radius=7, font=FONT_CAPTION,
             command=lambda g=gid: self._open_edit_caption_dialog(
@@ -2564,7 +3283,7 @@ class BackupServerApp(ctk.CTk, TkinterDnD.DnDWrapper):
             ),
         ).pack(side="left", padx=(0, 6))
         ctk.CTkButton(
-            btn_row, text="Edit Files", width=90, height=28,
+            btn_row, text="Edit Files", width=84, height=28,
             fg_color="transparent", hover_color=C_ELEVATED, text_color=C_ACCENT,
             border_width=1, border_color=C_BORDER, corner_radius=7, font=FONT_CAPTION,
             command=lambda g=gid: self._open_edit_files_dialog(
@@ -2573,13 +3292,19 @@ class BackupServerApp(ctk.CTk, TkinterDnD.DnDWrapper):
             ),
         ).pack(side="left", padx=(0, 6))
         ctk.CTkButton(
-            btn_row, text="Manage Access", width=110, height=28,
+            btn_row, text="Manage Access", width=106, height=28,
             fg_color="transparent", hover_color=C_ELEVATED, text_color=C_ACCENT,
             border_width=1, border_color=C_BORDER, corner_radius=7, font=FONT_CAPTION,
             command=lambda g=gid: self._open_manage_access_dialog(g),
         ).pack(side="left", padx=(0, 6))
         ctk.CTkButton(
-            btn_row, text="Delete", width=80, height=28,
+            btn_row, text="Comments", width=84, height=28,
+            fg_color="transparent", hover_color=C_ELEVATED, text_color=C_INFO,
+            border_width=1, border_color=C_BORDER, corner_radius=7, font=FONT_CAPTION,
+            command=lambda g=gid: self._open_post_comments_mod_dialog(g),
+        ).pack(side="left", padx=(0, 6))
+        ctk.CTkButton(
+            btn_row, text="Delete", width=72, height=28,
             fg_color="transparent", hover_color=C_SOFT_RED, text_color=C_ERROR,
             border_width=1, border_color=C_ERROR_BORDER, corner_radius=7, font=FONT_CAPTION,
             command=lambda g=gid: self._delete_post(g),
@@ -2778,7 +3503,7 @@ class BackupServerApp(ctk.CTk, TkinterDnD.DnDWrapper):
             if widgets:
                 try:
                     widgets["caption_lbl"].configure(text=caption or "(no caption)")
-                    author         = head.get("sharer_device_id") or "Desktop"
+                    author         = head.get("shared_by_name") or load_config().get("DESKTOP_NAME") or "Desktop Server"
                     target_display = ", ".join(target_names) or "No devices"
                     widgets["meta_lbl"].configure(
                         text=f"{len(rows)} file{'s' if len(rows) != 1 else ''}   •   {author}   •   Shared with: {target_display}"
@@ -2893,6 +3618,29 @@ class BackupServerApp(ctk.CTk, TkinterDnD.DnDWrapper):
                     pass
             _render()
 
+        def _add_folder():
+            folder = filedialog.askdirectory(parent=dialog, title="Add Folder Files to Post")
+            if not folder:
+                return
+            try:
+                with os.scandir(folder) as it:
+                    for entry in sorted(it, key=lambda e: e.name.lower()):
+                        if entry.is_file(follow_symlinks=False):
+                            abs_p = os.path.abspath(entry.path)
+                            if any(f["relative_path"] == abs_p for f in file_list):
+                                continue
+                            st = entry.stat()
+                            file_list.append({
+                                "source_type":   "desktop",
+                                "source_key":    DESKTOP_SHARE_DEVICE_ID,
+                                "relative_path": abs_p,
+                                "size":          st.st_size,
+                                "modified_time": int(st.st_mtime),
+                            })
+            except OSError as exc:
+                messagebox.showerror("Add Folder", f"Could not read folder:\n{exc}", parent=dialog)
+            _render()
+
         def _save():
             if not file_list:
                 messagebox.showwarning("No files", "Post must have at least one file.", parent=dialog)
@@ -2925,6 +3673,42 @@ class BackupServerApp(ctk.CTk, TkinterDnD.DnDWrapper):
             fg_color=C_SOFT_BLUE, hover_color=C_SOFT_BLUE_HOVER, text_color=C_ACCENT,
             border_width=1, border_color=C_BORDER, corner_radius=8, font=FONT_SMALL_B,
             command=_add_files,
+        ).pack(side="left", padx=(0, 6))
+        def _add_paths():
+            def _apply_paths(paths: list[str]) -> int:
+                added = 0
+                for p in paths:
+                    abs_p = os.path.abspath(p)
+                    if any(f["relative_path"] == abs_p for f in file_list):
+                        continue
+                    try:
+                        st = os.stat(abs_p)
+                        file_list.append({
+                            "source_type":   "desktop",
+                            "source_key":    DESKTOP_SHARE_DEVICE_ID,
+                            "relative_path": abs_p,
+                            "size":          st.st_size,
+                            "modified_time": int(st.st_mtime),
+                        })
+                        added += 1
+                    except OSError:
+                        pass
+                _render()
+                return added
+
+            self._open_add_post_paths_dialog(parent_dialog=dialog, on_add=_apply_paths)
+
+        ctk.CTkButton(
+            btn_row, text="+ Add Folder", width=100, height=34,
+            fg_color=C_ELEVATED, hover_color=C_BORDER, text_color=C_TEXT,
+            border_width=1, border_color=C_BORDER, corner_radius=8, font=FONT_SMALL_B,
+            command=_add_folder,
+        ).pack(side="left", padx=(0, 6))
+        ctk.CTkButton(
+            btn_row, text="+ Add Path", width=92, height=34,
+            fg_color=C_ELEVATED, hover_color=C_BORDER, text_color=C_TEXT,
+            border_width=1, border_color=C_BORDER, corner_radius=8, font=FONT_SMALL_B,
+            command=_add_paths,
         ).pack(side="left", padx=(0, 8))
 
         save_btn = ctk.CTkButton(
@@ -2938,7 +3722,835 @@ class BackupServerApp(ctk.CTk, TkinterDnD.DnDWrapper):
         if not confirm_dialog(self, "Delete Post", "Delete this post from all device feeds permanently?"):
             return
         delete_device_share_group(group_id, DESKTOP_SHARE_DEVICE_ID)
-        self._refresh_post_posts_list()
+        self._posts_selected_gids.discard(group_id)
+        self._update_posts_bulk_ui()
+        self._refresh_post_posts_list(force=True)
+
+    def _update_posts_bulk_ui(self):
+        btn = getattr(self, "_posts_bulk_delete_btn", None)
+        if not btn or not btn.winfo_exists():
+            return
+        count = len(self._posts_selected_gids)
+        btn.configure(
+            text=f"Delete Selected ({count})" if count else "Delete Selected",
+            state="normal" if count else "disabled",
+        )
+        sel_var = getattr(self, "_posts_select_page_var", None)
+        if sel_var is not None:
+            start = self._posts_page * self._posts_page_size
+            end = start + self._posts_page_size
+            page_gids = {entry[0] for entry in self._posts_all_matched[start:end]}
+            sel_var.set(bool(page_gids) and page_gids.issubset(self._posts_selected_gids))
+
+    def _toggle_posts_select_page(self):
+        start = self._posts_page * self._posts_page_size
+        end = start + self._posts_page_size
+        page_gids = {entry[0] for entry in self._posts_all_matched[start:end]}
+        if self._posts_select_page_var.get():
+            self._posts_selected_gids.update(page_gids)
+        else:
+            self._posts_selected_gids.difference_update(page_gids)
+        self._update_posts_bulk_ui()
+        self._posts_render_page(reset_scroll=False)
+
+    def _bulk_delete_desktop_posts(self):
+        gids = list(self._posts_selected_gids)
+        if not gids:
+            return
+        if not confirm_dialog(self, "Delete Selected Posts", f"Permanently delete {len(gids)} selected post(s) from all device feeds?"):
+            return
+
+        def _run():
+            for gid in gids:
+                try:
+                    delete_device_share_group(gid, DESKTOP_SHARE_DEVICE_ID)
+                except Exception:
+                    pass
+            self._posts_selected_gids.clear()
+            try:
+                self.after(0, lambda: (
+                    self._update_posts_bulk_ui(),
+                    self._refresh_post_posts_list(force=True),
+                ))
+            except RuntimeError:
+                pass
+
+        threading.Thread(target=_run, daemon=True).start()
+
+    # ─── Comment & Reaction Moderation Dialog ────────────────────────────────
+
+    def _open_post_files_view_dialog(self, group_id: str, title: str = "Post Files"):
+        dlg = ctk.CTkToplevel(self)
+        dlg.title(title)
+        dlg.geometry("620x480")
+        dlg.minsize(460, 340)
+        dlg.transient(self)
+        dlg.configure(fg_color=C_BG)
+
+        ctk.CTkLabel(dlg, text=title, font=FONT_TITLE, text_color=C_TEXT, anchor="w").pack(fill="x", padx=22, pady=(18, 2))
+        count_lbl = ctk.CTkLabel(dlg, text="Loading files…", font=FONT_SMALL, text_color=C_MUTED, anchor="w")
+        count_lbl.pack(fill="x", padx=22, pady=(0, 10))
+        scroll = ctk.CTkScrollableFrame(dlg, fg_color=C_SURFACE, corner_radius=12, border_width=1, border_color=C_BORDER, label_text="")
+        scroll.pack(fill="both", expand=True, padx=20, pady=(0, 16))
+
+        def _resolve_disk_path(item: dict) -> str | None:
+            rel = str(item.get("relative_path") or "").strip()
+            if not rel:
+                return None
+            source_type = str(item.get("source_type") or "")
+            source_key = str(item.get("source_key") or "")
+            if source_type == "desktop" or os.path.isabs(rel):
+                return rel if os.path.exists(rel) else None
+            if source_type == "shared":
+                try:
+                    shared_dirs = load_config().get("SHARED_DIRS") or []
+                    entry = next((e for e in shared_dirs if str(e.get("id") or "") == source_key), None)
+                    if entry and entry.get("type") != "google_drive" and entry.get("kind") != "google_drive":
+                        root = os.path.abspath(str(entry.get("path") or ""))
+                        safe_rel = rel.replace("\\", "/").lstrip("/")
+                        full = os.path.abspath(os.path.join(root, *safe_rel.split("/")))
+                        if os.path.commonpath([root, full]) == root and os.path.exists(full):
+                            return full
+                except Exception:
+                    pass
+                return None
+            try:
+                from storage.manager import get_storage
+                from storage.local import LocalStorageBackend
+                storage = get_storage()
+                if isinstance(storage, LocalStorageBackend):
+                    root = os.path.abspath(storage._get_root(source_key))
+                    full = os.path.abspath(os.path.join(root, storage.sanitize_path(rel)))
+                    if os.path.commonpath([root, full]) == root and os.path.exists(full):
+                        return full
+            except Exception:
+                pass
+            return None
+
+        def _load():
+            try:
+                from repositories import social_repo
+                rows = social_repo.get_all_device_shares()
+                items = [r for r in rows if (r.get("share_group_id") or str(r.get("share_id"))) == group_id]
+            except Exception:
+                items = []
+            try:
+                self.after(0, lambda: _render(items))
+            except RuntimeError:
+                pass
+
+        def _render(items: list[dict]):
+            if not dlg.winfo_exists():
+                return
+            for w in scroll.winfo_children():
+                w.destroy()
+            count_lbl.configure(text=f"{len(items)} file{'s' if len(items) != 1 else ''}")
+            if not items:
+                ctk.CTkLabel(scroll, text="No files found for this post.", font=FONT_SMALL, text_color=C_MUTED).pack(pady=30)
+                return
+            for it in items:
+                rel = str(it.get("relative_path") or "")
+                disk_path = _resolve_disk_path(it)
+                card = ctk.CTkFrame(scroll, fg_color=C_ELEVATED, corner_radius=9, border_width=1, border_color=C_BORDER)
+                card.pack(fill="x", padx=6, pady=4)
+                info = ctk.CTkFrame(card, fg_color="transparent")
+                info.pack(side="left", fill="both", expand=True, padx=10, pady=8)
+                ctk.CTkLabel(info, text=os.path.basename(rel) or rel, font=FONT_SMALL_B, text_color=C_TEXT, anchor="w").pack(fill="x")
+                ctk.CTkLabel(
+                    info,
+                    text=f"{fmt_bytes(int(it.get('size') or 0))}  ·  {rel}",
+                    font=FONT_CAPTION, text_color=C_MUTED, anchor="w",
+                ).pack(fill="x", pady=(1, 0))
+                btns = ctk.CTkFrame(card, fg_color="transparent")
+                btns.pack(side="right", padx=10, pady=8)
+                cp_btn = ctk.CTkButton(
+                    btns, text="Copy", width=52, height=26,
+                    fg_color="transparent", hover_color=C_SURFACE, text_color=C_ACCENT,
+                    border_width=1, border_color=C_BORDER, corner_radius=6, font=FONT_CAPTION,
+                )
+                cp_btn.configure(command=lambda p=(disk_path or rel), b=cp_btn: self._copy_to_clipboard(p, b, "✓"))
+                cp_btn.pack(side="left", padx=(0, 4))
+                if disk_path:
+                    ctk.CTkButton(
+                        btns, text="Open", width=54, height=26,
+                        fg_color=C_SOFT_BLUE, hover_color=C_SOFT_BLUE_HOVER, text_color=C_ACCENT,
+                        border_width=1, border_color=C_BORDER, corner_radius=6, font=FONT_CAPTION,
+                        command=lambda p=disk_path: os.startfile(p),  # type: ignore[attr-defined]
+                    ).pack(side="left")
+
+        threading.Thread(target=_load, daemon=True).start()
+
+    def _open_post_comments_mod_dialog(self, group_id: str):
+        dlg = ctk.CTkToplevel(self)
+        dlg.title("Post Moderation · Comments & Reactions")
+        dlg.geometry("540x520")
+        dlg.minsize(420, 380)
+        dlg.transient(self)
+        dlg.configure(fg_color=C_BG)
+
+        ctk.CTkLabel(
+            dlg, text="Comments & Reactions", font=FONT_TITLE, text_color=C_TEXT, anchor="w",
+        ).pack(fill="x", padx=22, pady=(18, 2))
+        ctk.CTkLabel(
+            dlg, text="Review reactions and moderate comments on this post.",
+            font=FONT_SMALL, text_color=C_MUTED, anchor="w",
+        ).pack(fill="x", padx=22, pady=(0, 10))
+
+        rx_lbl = ctk.CTkLabel(
+            dlg, text="Loading reactions…", font=FONT_BODY, text_color=C_TEXT, anchor="w", wraplength=480,
+        )
+        rx_lbl.pack(fill="x", padx=22, pady=(0, 8))
+
+        comments_scroll = ctk.CTkScrollableFrame(
+            dlg, fg_color=C_SURFACE, corner_radius=12,
+            border_width=1, border_color=C_BORDER, label_text="",
+        )
+        comments_scroll.pack(fill="both", expand=True, padx=20, pady=(0, 16))
+
+        def _load():
+            try:
+                from repositories import device_repo, social_repo
+                rows = social_repo.get_all_device_shares()
+                matching = [r for r in rows if (r.get("share_group_id") or str(r.get("share_id"))) == group_id]
+                if not matching:
+                    self.after(0, lambda: _render({}, [], "Post not found."))
+                    return
+                media_id = matching[0].get("media_id")
+                if not media_id:
+                    self.after(0, lambda: _render({}, [], None))
+                    return
+                comments = social_repo.get_comments_for_media(int(media_id), "post")
+                for c in comments:
+                    c["display_name"] = device_repo.format_device_display_name(
+                        username=c.get("username"),
+                        device_name=c.get("device_name"),
+                        device_model=c.get("device_model"),
+                        device_id=c.get("source_id"),
+                        fallback=c.get("source_id") or "User",
+                    )
+                rx = social_repo.get_media_reactions(int(media_id), "post")
+                counts = rx.get("counts") or {}
+                self.after(0, lambda: _render(counts, comments, None))
+            except Exception as exc:
+                self.after(0, lambda m=str(exc): _render({}, [], m))
+
+        def _delete_comment(comment_id: int):
+            if not confirm_dialog(dlg, "Delete Comment", "Remove this comment permanently?"):
+                return
+
+            def _do():
+                err_msg: str | None = None
+                try:
+                    from repositories import social_repo
+                    ok = social_repo.admin_delete_comment(comment_id)
+                    if not ok:
+                        err_msg = "Comment not found or already deleted."
+                except Exception as exc:
+                    err_msg = f"Failed to delete comment:\n{exc}"
+                if err_msg:
+                    self.after(0, lambda m=err_msg: messagebox.showerror("Delete Comment", m, parent=dlg) if dlg.winfo_exists() else None)
+                _load()
+
+            threading.Thread(target=_do, daemon=True).start()
+
+        def _render(counts: dict, comments: list[dict], error: str | None):
+            if not dlg.winfo_exists():
+                return
+            for w in comments_scroll.winfo_children():
+                w.destroy()
+            if error:
+                rx_lbl.configure(text=error, text_color=C_ERROR)
+                return
+            badges = [f"{em} {cnt}" for em, cnt in counts.items() if cnt]
+            rx_lbl.configure(
+                text=("Reactions:  " + "   ".join(badges)) if badges else "Reactions:  None yet",
+                text_color=C_TEXT,
+            )
+            if not comments:
+                ctk.CTkLabel(comments_scroll, text="No comments on this post.", font=FONT_SMALL, text_color=C_MUTED).pack(pady=30)
+                return
+            for c in comments:
+                card = ctk.CTkFrame(comments_scroll, fg_color=C_ELEVATED, corner_radius=9, border_width=1, border_color=C_BORDER)
+                card.pack(fill="x", padx=6, pady=4)
+                left = ctk.CTkFrame(card, fg_color="transparent")
+                left.pack(side="left", fill="both", expand=True, padx=10, pady=8)
+                ctk.CTkLabel(
+                    left, text=f"{c.get('display_name') or 'User'}  ·  {fmt_ts_short(c.get('created_at'))}",
+                    font=FONT_CAPTION, text_color=C_MUTED, anchor="w",
+                ).pack(fill="x")
+                ctk.CTkLabel(
+                    left, text=str(c.get("text") or ""),
+                    font=FONT_SMALL, text_color=C_TEXT, anchor="w", justify="left", wraplength=350,
+                ).pack(fill="x", pady=(2, 0))
+                cid = int(c.get("id") or 0)
+                ctk.CTkButton(
+                    card, text="Delete", width=62, height=26,
+                    fg_color=C_SOFT_RED, hover_color=C_SOFT_RED_HOVER, text_color=C_ERROR,
+                    border_width=1, border_color=C_ERROR_BORDER, corner_radius=6, font=FONT_CAPTION,
+                    command=lambda i=cid: _delete_comment(i),
+                ).pack(side="right", padx=10, pady=8)
+
+        threading.Thread(target=_load, daemon=True).start()
+
+    # ─── Page: All Posts Moderation (Every Device) ───────────────────────────
+
+    def _build_all_posts(self, parent) -> ctk.CTkFrame:
+        frame = ctk.CTkFrame(parent, fg_color=C_BG)
+        header = self._page_header(
+            frame, "All Posts Moderation", "Review posts from every device and moderate comments or delete posts",
+        )
+        ctk.CTkButton(
+            header, text="Refresh", width=84, height=34,
+            fg_color=C_SOFT_BLUE, hover_color=C_SOFT_BLUE_HOVER, text_color=C_ACCENT,
+            border_width=1, border_color=C_BORDER, corner_radius=9, font=FONT_SMALL_B,
+            command=lambda: self._refresh_all_posts(force=True),
+        ).pack(side="right", pady=(2, 0))
+        self._divider(frame)
+
+        filters = ctk.CTkFrame(frame, fg_color=C_SURFACE, corner_radius=12, border_width=1, border_color=C_BORDER)
+        filters.pack(fill="x", padx=32, pady=(12, 8))
+        filters.grid_columnconfigure(0, weight=1)
+
+        self._all_posts_search_var = tk.StringVar()
+        self._all_posts_device_var = tk.StringVar(value="All authors")
+        self._all_posts_device_map: dict[str, str | None] = {"All authors": None}
+
+        search = ctk.CTkEntry(
+            filters, textvariable=self._all_posts_search_var,
+            placeholder_text="Search caption, author, device, or recipient…",
+            height=34, fg_color=C_ELEVATED, border_color=C_BORDER, font=FONT_BODY,
+        )
+        search.grid(row=0, column=0, sticky="ew", padx=(12, 6), pady=10)
+        self._all_posts_device_menu = ctk.CTkOptionMenu(
+            filters, variable=self._all_posts_device_var, values=["All authors"],
+            width=190, height=34, fg_color=C_ELEVATED, button_color=C_BORDER,
+            text_color=C_TEXT, dropdown_fg_color=C_SURFACE,
+            command=lambda _v: self._refresh_all_posts(force=True),
+        )
+        self._all_posts_device_menu.grid(row=0, column=1, padx=(0, 12), pady=10)
+
+        bulk_row = ctk.CTkFrame(frame, fg_color="transparent")
+        bulk_row.pack(fill="x", padx=32, pady=(0, 4))
+        self._all_posts_count_lbl = ctk.CTkLabel(bulk_row, text="0 posts", font=FONT_SMALL, text_color=C_MUTED, anchor="w")
+        self._all_posts_count_lbl.pack(side="left")
+        self._all_posts_bulk_delete_btn = ctk.CTkButton(
+            bulk_row, text="Delete Selected", width=116, height=26,
+            fg_color=C_SOFT_RED, hover_color=C_SOFT_RED_HOVER, text_color=C_ERROR,
+            border_width=1, border_color=C_ERROR_BORDER, corner_radius=7, font=FONT_CAPTION,
+            state="disabled", command=self._bulk_delete_all_posts,
+        )
+        self._all_posts_bulk_delete_btn.pack(side="right")
+        self._all_posts_select_page_var = tk.BooleanVar(value=False)
+        ctk.CTkCheckBox(
+            bulk_row, text="Select page", variable=self._all_posts_select_page_var,
+            font=FONT_CAPTION, text_color=C_MUTED, border_color=C_BORDER, fg_color=C_ACCENT,
+            command=self._toggle_all_posts_select_page,
+        ).pack(side="right", padx=(0, 10))
+
+        self._all_posts_scroll = ctk.CTkScrollableFrame(frame, fg_color="transparent", label_text="")
+        self._all_posts_scroll.pack(fill="both", expand=True, padx=28, pady=(0, 4))
+
+        pg_bar = ctk.CTkFrame(frame, fg_color="transparent", height=40)
+        pg_bar.pack(fill="x", padx=28, pady=(0, 12))
+        pg_bar.pack_propagate(False)
+        self._all_posts_prev_btn = ctk.CTkButton(
+            pg_bar, text="← Prev", width=80, height=32,
+            fg_color=C_ELEVATED, hover_color=C_BORDER, text_color=C_TEXT,
+            border_width=1, border_color=C_BORDER, corner_radius=8, font=FONT_SMALL_B,
+            command=self._all_posts_prev_page, state="disabled",
+        )
+        self._all_posts_prev_btn.pack(side="left")
+        self._all_posts_page_lbl = ctk.CTkLabel(pg_bar, text="", font=FONT_SMALL, text_color=C_MUTED)
+        self._all_posts_page_lbl.pack(side="left", padx=12)
+        self._all_posts_next_btn = ctk.CTkButton(
+            pg_bar, text="Next →", width=80, height=32,
+            fg_color=C_ELEVATED, hover_color=C_BORDER, text_color=C_TEXT,
+            border_width=1, border_color=C_BORDER, corner_radius=8, font=FONT_SMALL_B,
+            command=self._all_posts_next_page, state="disabled",
+        )
+        self._all_posts_next_btn.pack(side="left")
+
+        self._all_posts_search_var.trace_add("write", lambda *_: self._schedule_all_posts_refresh())
+        return frame
+
+    def _schedule_all_posts_refresh(self):
+        if self._all_posts_search_after_id:
+            try:
+                self.after_cancel(self._all_posts_search_after_id)
+            except Exception:
+                pass
+        self._all_posts_search_after_id = self.after(300, lambda: self._refresh_all_posts(force=True))
+
+    def _refresh_all_posts(self, force: bool = False):
+        self._all_posts_search_after_id = None
+        if self._refresh_in_flight.get("all_posts"):
+            return
+        self._refresh_in_flight["all_posts"] = True
+        query = self._all_posts_search_var.get().strip().casefold()
+        selected_author_lbl = self._all_posts_device_var.get()
+
+        def _fetch():
+            try:
+                from repositories import device_repo, social_repo
+                rows = social_repo.get_all_device_shares()
+                all_targets = social_repo.get_all_share_targets()
+                groups: dict[str, list[dict]] = {}
+                order: list[str] = []
+                for row in rows:
+                    gid = row.get("share_group_id") or str(row["share_id"])
+                    if gid not in groups:
+                        groups[gid] = []
+                        order.append(gid)
+                    groups[gid].append(row)
+                posts = []
+                authors: dict[str, str] = {}
+                for gid in order:
+                    items = groups[gid]
+                    head = items[0]
+                    did = head.get("shared_by_device_id") or "unknown"
+                    dname = device_repo.format_device_display_name(
+                        username=head.get("shared_by_username"),
+                        device_name=head.get("shared_by_name"),
+                        device_model=head.get("shared_by_model"),
+                        device_id=did,
+                        fallback=did,
+                    )
+                    authors[did] = dname
+                    tlist = all_targets.get(gid, [])
+                    tnames = [device_repo.format_device_display_name(t) for t in tlist]
+                    posts.append({
+                        "group_id": gid,
+                        "share_id": head.get("share_id"),
+                        "owner_id": did,
+                        "owner_name": dname,
+                        "caption": head.get("group_caption") or head.get("caption") or "",
+                        "created_at": int(head.get("created_at") or 0),
+                        "item_count": len(items),
+                        "target_names": tnames,
+                        "is_group": bool(head.get("share_group_id")),
+                    })
+            except Exception:
+                posts, authors = [], {}
+            try:
+                self.after(0, lambda: _render(posts, authors))
+            except RuntimeError:
+                self._refresh_in_flight["all_posts"] = False
+
+        def _render(posts, authors):
+            self._refresh_in_flight["all_posts"] = False
+            if not hasattr(self, "_all_posts_scroll") or not self._all_posts_scroll.winfo_exists():
+                return
+            labels: dict[str, str | None] = {"All authors": None}
+            for did, dname in sorted(authors.items(), key=lambda x: x[1].lower()):
+                lbl = dname if dname not in labels else f"{dname} ({did[-6:]})"
+                labels[lbl] = did
+            self._all_posts_device_map = labels
+            self._all_posts_device_menu.configure(values=list(labels))
+            if selected_author_lbl not in labels:
+                self._all_posts_device_var.set("All authors")
+            filter_did = labels.get(self._all_posts_device_var.get())
+
+            matched = []
+            for p in posts:
+                if filter_did and p["owner_id"] != filter_did:
+                    continue
+                if query:
+                    hay = " ".join([p["caption"], p["owner_name"], p["owner_id"], *p["target_names"]]).casefold()
+                    if query not in hay:
+                        continue
+                matched.append(p)
+            self._all_posts_all_matched = matched
+            if force:
+                self._all_posts_page = 0
+            self._all_posts_render_page()
+
+        threading.Thread(target=_fetch, daemon=True).start()
+
+    def _all_posts_render_page(self):
+        if not hasattr(self, "_all_posts_scroll") or not self._all_posts_scroll.winfo_exists():
+            return
+        for w in self._all_posts_scroll.winfo_children():
+            w.destroy()
+        total = len(self._all_posts_all_matched)
+        ps = self._all_posts_page_size
+        num_pages = max(1, (total + ps - 1) // ps)
+        self._all_posts_page = max(0, min(self._all_posts_page, num_pages - 1))
+        start = self._all_posts_page * ps
+        end = min(start + ps, total)
+        page_items = self._all_posts_all_matched[start:end]
+
+        self._all_posts_count_lbl.configure(text=f"{total} post{'s' if total != 1 else ''}")
+        self._all_posts_page_lbl.configure(text=f"Page {self._all_posts_page + 1} / {num_pages}" if num_pages > 1 else "")
+        self._all_posts_prev_btn.configure(state="normal" if self._all_posts_page > 0 else "disabled")
+        self._all_posts_next_btn.configure(state="normal" if self._all_posts_page < num_pages - 1 else "disabled")
+        self._update_all_posts_bulk_ui()
+
+        if not page_items:
+            ctk.CTkLabel(self._all_posts_scroll, text="No posts match your filters.", font=FONT_BODY, text_color=C_MUTED).pack(pady=36)
+            return
+
+        for p in page_items:
+            gid = p["group_id"]
+            card = ctk.CTkFrame(self._all_posts_scroll, fg_color=C_SURFACE, corner_radius=9, border_width=1, border_color=C_BORDER)
+            card.pack(fill="x", padx=4, pady=3)
+            top = ctk.CTkFrame(card, fg_color="transparent")
+            top.pack(fill="x", padx=12, pady=(8, 2))
+            sel_var = tk.BooleanVar(value=gid in self._all_posts_selected_gids)
+
+            def _toggle(g=gid, v=sel_var):
+                if v.get():
+                    self._all_posts_selected_gids.add(g)
+                else:
+                    self._all_posts_selected_gids.discard(g)
+                self._update_all_posts_bulk_ui()
+
+            ctk.CTkCheckBox(top, text="", variable=sel_var, width=22, border_color=C_BORDER, fg_color=C_ACCENT, command=_toggle).pack(side="left", padx=(0, 4))
+            ctk.CTkLabel(top, text=p["caption"] or "(no caption)", font=FONT_BODY_B, text_color=C_TEXT, anchor="w").pack(side="left", fill="x", expand=True)
+            ctk.CTkLabel(top, text=fmt_rel(p["created_at"]), font=FONT_CAPTION, text_color=C_MUTED).pack(side="right")
+
+            targets_txt = ", ".join(p["target_names"][:4]) or "No recipients"
+            if len(p["target_names"]) > 4:
+                targets_txt += f" +{len(p['target_names']) - 4}"
+            ctk.CTkLabel(
+                card,
+                text=f"Author: {p['owner_name']}   •   {p['item_count']} file(s)   •   To: {targets_txt}",
+                font=FONT_SMALL, text_color=C_MUTED, anchor="w",
+            ).pack(fill="x", padx=12, pady=(0, 4))
+
+            brow = ctk.CTkFrame(card, fg_color="transparent")
+            brow.pack(fill="x", padx=12, pady=(0, 8))
+            ctk.CTkButton(
+                brow, text="View Files", width=82, height=26,
+                fg_color="transparent", hover_color=C_ELEVATED, text_color=C_ACCENT,
+                border_width=1, border_color=C_BORDER, corner_radius=7, font=FONT_CAPTION,
+                command=lambda g=gid, t=(p["caption"] or "Post Files"): self._open_post_files_view_dialog(g, t),
+            ).pack(side="left", padx=(0, 6))
+            ctk.CTkButton(
+                brow, text="Comments & Reactions", width=140, height=26,
+                fg_color="transparent", hover_color=C_ELEVATED, text_color=C_INFO,
+                border_width=1, border_color=C_BORDER, corner_radius=7, font=FONT_CAPTION,
+                command=lambda g=gid: self._open_post_comments_mod_dialog(g),
+            ).pack(side="left", padx=(0, 6))
+            ctk.CTkButton(
+                brow, text="Delete Post", width=88, height=26,
+                fg_color="transparent", hover_color=C_SOFT_RED, text_color=C_ERROR,
+                border_width=1, border_color=C_ERROR_BORDER, corner_radius=7, font=FONT_CAPTION,
+                command=lambda post=p: self._delete_any_post(post),
+            ).pack(side="left")
+
+    def _update_all_posts_bulk_ui(self):
+        btn = getattr(self, "_all_posts_bulk_delete_btn", None)
+        if not btn or not btn.winfo_exists():
+            return
+        n = len(self._all_posts_selected_gids)
+        btn.configure(text=f"Delete Selected ({n})" if n else "Delete Selected", state="normal" if n else "disabled")
+        sel_var = getattr(self, "_all_posts_select_page_var", None)
+        if sel_var is not None:
+            start = self._all_posts_page * self._all_posts_page_size
+            end = start + self._all_posts_page_size
+            page_gids = {p["group_id"] for p in self._all_posts_all_matched[start:end]}
+            sel_var.set(bool(page_gids) and page_gids.issubset(self._all_posts_selected_gids))
+
+    def _toggle_all_posts_select_page(self):
+        start = self._all_posts_page * self._all_posts_page_size
+        end = start + self._all_posts_page_size
+        gids = {p["group_id"] for p in self._all_posts_all_matched[start:end]}
+        if self._all_posts_select_page_var.get():
+            self._all_posts_selected_gids.update(gids)
+        else:
+            self._all_posts_selected_gids.difference_update(gids)
+        self._update_all_posts_bulk_ui()
+        self._all_posts_render_page()
+
+    def _delete_any_post(self, post: dict):
+        if not confirm_dialog(self, "Delete Post", f"Permanently delete this post by {post['owner_name']} from all feeds?"):
+            return
+
+        def _do():
+            err_msg: str | None = None
+            try:
+                from repositories import social_repo
+                if post["is_group"]:
+                    ok = social_repo.delete_device_share_group(post["group_id"], post["owner_id"])
+                else:
+                    ok = social_repo.delete_device_share(int(post["share_id"]), post["owner_id"])
+                if not ok:
+                    err_msg = "Post could not be deleted (it may already have been removed)."
+            except Exception as exc:
+                err_msg = f"Failed to delete post:\n{exc}"
+            self._all_posts_selected_gids.discard(post["group_id"])
+            if err_msg:
+                self.after(0, lambda m=err_msg: messagebox.showerror("Delete Post", m))
+            self.after(0, lambda: self._refresh_all_posts(force=False))
+
+        threading.Thread(target=_do, daemon=True).start()
+
+    def _bulk_delete_all_posts(self):
+        gids = set(self._all_posts_selected_gids)
+        if not gids:
+            return
+        if not confirm_dialog(self, "Delete Selected Posts", f"Permanently delete {len(gids)} post(s) from all feeds?"):
+            return
+        targets = [p for p in self._all_posts_all_matched if p["group_id"] in gids]
+
+        def _do():
+            failed = 0
+            try:
+                from repositories import social_repo
+                for p in targets:
+                    try:
+                        if p["is_group"]:
+                            ok = social_repo.delete_device_share_group(p["group_id"], p["owner_id"])
+                        else:
+                            ok = social_repo.delete_device_share(int(p["share_id"]), p["owner_id"])
+                        if not ok:
+                            failed += 1
+                    except Exception:
+                        failed += 1
+            except Exception:
+                failed = len(targets)
+            self._all_posts_selected_gids.clear()
+            if failed:
+                self.after(0, lambda n=failed: messagebox.showwarning("Delete Posts", f"{n} post(s) could not be deleted."))
+            self.after(0, lambda: self._refresh_all_posts(force=True))
+
+        threading.Thread(target=_do, daemon=True).start()
+
+    def _all_posts_prev_page(self):
+        self._all_posts_page = max(0, self._all_posts_page - 1)
+        self._all_posts_render_page()
+
+    def _all_posts_next_page(self):
+        total = len(self._all_posts_all_matched)
+        num_pages = max(1, (total + self._all_posts_page_size - 1) // self._all_posts_page_size)
+        self._all_posts_page = min(self._all_posts_page + 1, num_pages - 1)
+        self._all_posts_render_page()
+
+    # ─── Page: Browser Sessions (QR Web Login) ───────────────────────────────
+
+    def _build_sessions(self, parent) -> ctk.CTkFrame:
+        frame = ctk.CTkFrame(parent, fg_color=C_BG)
+        header = self._page_header(
+            frame, "Browser Sessions", "Audit and revoke scoped web sessions linked via Android QR approval",
+        )
+        ctk.CTkButton(
+            header, text="Refresh", width=84, height=34,
+            fg_color=C_SOFT_BLUE, hover_color=C_SOFT_BLUE_HOVER, text_color=C_ACCENT,
+            border_width=1, border_color=C_BORDER, corner_radius=9, font=FONT_SMALL_B,
+            command=self._refresh_sessions,
+        ).pack(side="right", pady=(2, 0))
+        self._divider(frame)
+
+        self._sessions_count_lbl = ctk.CTkLabel(frame, text="0 active sessions", font=FONT_SMALL, text_color=C_MUTED, anchor="w")
+        self._sessions_count_lbl.pack(fill="x", padx=34, pady=(10, 4))
+
+        self._sessions_scroll = ctk.CTkScrollableFrame(frame, fg_color="transparent", label_text="")
+        self._sessions_scroll.pack(fill="both", expand=True, padx=28, pady=(0, 16))
+        return frame
+
+    def _refresh_sessions(self):
+        if self._refresh_in_flight.get("sessions"):
+            return
+        self._refresh_in_flight["sessions"] = True
+
+        def _fetch():
+            try:
+                from repositories import device_repo, web_login_repo
+                sessions = web_login_repo.list_active_sessions(time.time())
+                for s in sessions:
+                    s["display_name"] = device_repo.format_device_display_name(
+                        username=s.get("username"),
+                        device_name=s.get("device_name"),
+                        device_model=s.get("device_model"),
+                        device_id=s.get("device_id"),
+                    )
+            except Exception:
+                sessions = []
+            try:
+                self.after(0, lambda: _render(sessions))
+            except RuntimeError:
+                self._refresh_in_flight["sessions"] = False
+
+        def _render(sessions):
+            self._refresh_in_flight["sessions"] = False
+            if not hasattr(self, "_sessions_scroll") or not self._sessions_scroll.winfo_exists():
+                return
+            for w in self._sessions_scroll.winfo_children():
+                w.destroy()
+            n = len(sessions)
+            self._sessions_count_lbl.configure(text=f"{n} active session{'s' if n != 1 else ''}")
+            if not sessions:
+                ctk.CTkLabel(
+                    self._sessions_scroll, text="No active QR-linked browser sessions.",
+                    font=FONT_BODY, text_color=C_MUTED,
+                ).pack(pady=40)
+                return
+            for s in sessions:
+                card = ctk.CTkFrame(self._sessions_scroll, fg_color=C_SURFACE, corner_radius=10, border_width=1, border_color=C_BORDER)
+                card.pack(fill="x", padx=4, pady=4)
+                info = ctk.CTkFrame(card, fg_color="transparent")
+                info.pack(side="left", fill="both", expand=True, padx=14, pady=10)
+                ctk.CTkLabel(
+                    info, text=s.get("display_name") or s.get("device_id") or "Device",
+                    font=FONT_BODY_B, text_color=C_TEXT, anchor="w",
+                ).pack(fill="x")
+                ctk.CTkLabel(
+                    info,
+                    text=f"Session {s.get('session_id')}…   •   IP {s.get('device_ip') or '—'}   •   Linked {fmt_ts_short(int(s.get('created_at') or 0))}   •   Expires {fmt_ts_short(int(s.get('expires_at') or 0))}",
+                    font=FONT_CAPTION, text_color=C_MUTED, anchor="w",
+                ).pack(fill="x", pady=(2, 0))
+                did = str(s.get("device_id") or "")
+                sid = str(s.get("session_id") or "")
+                ctk.CTkButton(
+                    card, text="Revoke", width=78, height=30,
+                    fg_color=C_SOFT_RED, hover_color=C_SOFT_RED_HOVER, text_color=C_ERROR,
+                    border_width=1, border_color=C_ERROR_BORDER, corner_radius=7, font=FONT_SMALL_B,
+                    command=lambda d=did, sess=sid: self._revoke_web_session(d, sess),
+                ).pack(side="right", padx=14, pady=10)
+
+        threading.Thread(target=_fetch, daemon=True).start()
+
+    def _revoke_web_session(self, device_id: str, session_id: str):
+        if not confirm_dialog(self, "Revoke Browser Session", "Revoke this linked browser session? The user will need to re-approve via Android QR."):
+            return
+
+        def _do():
+            try:
+                from repositories import web_login_repo
+                web_login_repo.revoke_session_by_prefix(device_id, session_id)
+            except Exception:
+                pass
+            self.after(0, self._refresh_sessions)
+
+        threading.Thread(target=_do, daemon=True).start()
+
+    # ─── Page: Cleanup Audit Log ─────────────────────────────────────────────
+
+    def _build_cleanup_audit(self, parent) -> ctk.CTkFrame:
+        frame = ctk.CTkFrame(parent, fg_color=C_BG)
+        header = self._page_header(
+            frame, "Cleanup Audit", "Verified phone-side deletions logged by Android Free Up Space",
+        )
+        ctrl = ctk.CTkFrame(header, fg_color="transparent")
+        ctrl.pack(side="right", pady=(2, 0))
+        self._cleanup_device_var = tk.StringVar(value="All Devices")
+        self._cleanup_device_map: dict[str, str | None] = {"All Devices": None}
+        self._cleanup_device_menu = ctk.CTkOptionMenu(
+            ctrl, variable=self._cleanup_device_var, values=["All Devices"],
+            width=165, height=34, fg_color=C_ELEVATED, button_color=C_BORDER,
+            text_color=C_TEXT, dropdown_fg_color=C_SURFACE,
+            command=lambda _v: self._refresh_cleanup_audit(reset=True),
+        )
+        self._cleanup_device_menu.pack(side="left", padx=(0, 8))
+        ctk.CTkButton(
+            ctrl, text="Refresh", width=80, height=34,
+            fg_color=C_SOFT_BLUE, hover_color=C_SOFT_BLUE_HOVER, text_color=C_ACCENT,
+            border_width=1, border_color=C_BORDER, corner_radius=9, font=FONT_SMALL_B,
+            command=lambda: self._refresh_cleanup_audit(reset=True),
+        ).pack(side="left")
+        self._divider(frame)
+
+        self._cleanup_summary_lbl = ctk.CTkLabel(frame, text="0 deletions recorded", font=FONT_SMALL, text_color=C_MUTED, anchor="w")
+        self._cleanup_summary_lbl.pack(fill="x", padx=34, pady=(10, 4))
+
+        self._cleanup_scroll = ctk.CTkScrollableFrame(frame, fg_color="transparent", label_text="")
+        self._cleanup_scroll.pack(fill="both", expand=True, padx=28, pady=(0, 4))
+
+        pg_bar = ctk.CTkFrame(frame, fg_color="transparent", height=40)
+        pg_bar.pack(fill="x", padx=28, pady=(0, 12))
+        pg_bar.pack_propagate(False)
+        self._cleanup_prev_btn = ctk.CTkButton(
+            pg_bar, text="← Prev", width=80, height=32,
+            fg_color=C_ELEVATED, hover_color=C_BORDER, text_color=C_TEXT,
+            border_width=1, border_color=C_BORDER, corner_radius=8, font=FONT_SMALL_B,
+            command=self._cleanup_prev_page, state="disabled",
+        )
+        self._cleanup_prev_btn.pack(side="left")
+        self._cleanup_page_lbl = ctk.CTkLabel(pg_bar, text="", font=FONT_SMALL, text_color=C_MUTED)
+        self._cleanup_page_lbl.pack(side="left", padx=12)
+        self._cleanup_next_btn = ctk.CTkButton(
+            pg_bar, text="Next →", width=80, height=32,
+            fg_color=C_ELEVATED, hover_color=C_BORDER, text_color=C_TEXT,
+            border_width=1, border_color=C_BORDER, corner_radius=8, font=FONT_SMALL_B,
+            command=self._cleanup_next_page, state="disabled",
+        )
+        self._cleanup_next_btn.pack(side="left")
+        return frame
+
+    def _refresh_cleanup_audit(self, reset: bool = False):
+        if reset:
+            self._cleanup_page = 0
+        if self._refresh_in_flight.get("cleanup_audit"):
+            return
+        self._refresh_in_flight["cleanup_audit"] = True
+        selected = self._cleanup_device_var.get()
+
+        def _fetch():
+            try:
+                from repositories import device_repo, file_repo
+                devices = [d for d in get_devices() if d.get("device_id") != DESKTOP_SHARE_DEVICE_ID]
+                labels, dev_map = self._history_device_options(devices)
+                did = dev_map.get(selected) if selected != "All Devices" else None
+                offset = self._cleanup_page * self._cleanup_page_size
+                rows = file_repo.get_cleanup_log(did or None, self._cleanup_page_size, offset)
+                summary = file_repo.get_cleanup_log_count(did or None)
+                for r in rows:
+                    r["display_name"] = device_repo.format_device_display_name(
+                        username=r.get("username"),
+                        device_name=r.get("device_name"),
+                        device_model=r.get("device_model"),
+                        device_id=r.get("source_id"),
+                        fallback=r.get("source_id") or "Device",
+                    )
+            except Exception:
+                labels, dev_map, rows, summary = ["All Devices"], {}, [], {"total": 0, "total_bytes": 0}
+            try:
+                self.after(0, lambda: _render(labels, dev_map, rows, summary))
+            except RuntimeError:
+                self._refresh_in_flight["cleanup_audit"] = False
+
+        def _render(labels, dev_map, rows, summary):
+            self._refresh_in_flight["cleanup_audit"] = False
+            self._cleanup_device_map = dev_map
+            self._cleanup_device_menu.configure(values=labels)
+            if self._cleanup_device_var.get() not in labels:
+                self._cleanup_device_var.set("All Devices")
+            if not hasattr(self, "_cleanup_scroll") or not self._cleanup_scroll.winfo_exists():
+                return
+            for w in self._cleanup_scroll.winfo_children():
+                w.destroy()
+            total = int(summary.get("total") or 0)
+            freed = fmt_bytes(summary.get("total_bytes") or 0)
+            self._cleanup_summary_lbl.configure(text=f"{total:,} deletion(s) · {freed} freed")
+            num_pages = max(1, (total + self._cleanup_page_size - 1) // self._cleanup_page_size)
+            self._cleanup_page_lbl.configure(text=f"Page {self._cleanup_page + 1} / {num_pages}" if num_pages > 1 else "")
+            self._cleanup_prev_btn.configure(state="normal" if self._cleanup_page > 0 else "disabled")
+            self._cleanup_next_btn.configure(state="normal" if self._cleanup_page < num_pages - 1 else "disabled")
+            if not rows:
+                ctk.CTkLabel(
+                    self._cleanup_scroll, text="No Free-Up-Space phone deletions recorded yet.",
+                    font=FONT_BODY, text_color=C_MUTED,
+                ).pack(pady=40)
+                return
+            for r in rows:
+                row = ctk.CTkFrame(self._cleanup_scroll, fg_color=C_SURFACE, corner_radius=7, border_width=1, border_color=C_BORDER)
+                row.pack(fill="x", padx=4, pady=2)
+                row.grid_columnconfigure(1, weight=1)
+                ctk.CTkLabel(row, text=str(r.get("display_name") or "Device"), font=FONT_SMALL_B, text_color=C_TEXT, width=130, anchor="w").grid(row=0, column=0, padx=(10, 6), pady=6, sticky="w")
+                ctk.CTkLabel(row, text=str(r.get("path") or ""), font=FONT_MONO, text_color=C_MUTED, anchor="w").grid(row=0, column=1, padx=4, pady=6, sticky="ew")
+                ctk.CTkLabel(row, text=fmt_bytes(r.get("size_bytes") or 0), font=FONT_SMALL_B, text_color=C_SUCCESS).grid(row=0, column=2, padx=8, pady=6)
+                ctk.CTkLabel(row, text=fmt_ts_short(r.get("deleted_at")), font=FONT_CAPTION, text_color=C_MUTED).grid(row=0, column=3, padx=(4, 10), pady=6, sticky="e")
+
+        threading.Thread(target=_fetch, daemon=True).start()
+
+    def _cleanup_prev_page(self):
+        if self._cleanup_page > 0:
+            self._cleanup_page -= 1
+            self._refresh_cleanup_audit(reset=False)
+
+    def _cleanup_next_page(self):
+        self._cleanup_page += 1
+        self._refresh_cleanup_audit(reset=False)
 
     # ─── Page: Shared Folders ────────────────────────────────────────────────
 
@@ -3128,9 +4740,14 @@ class BackupServerApp(ctk.CTk, TkinterDnD.DnDWrapper):
                 )
                 lbl_entry.grid(row=0, column=1, sticky="ew", padx=(8, 8), pady=(8, 2))
 
-                def _on_label_change(var=lbl_var, i=idx):
-                    if i < len(self._shared_dirs):
-                        self._shared_dirs[i]["label"] = var.get()
+                folder_id = entry.get("id")
+
+                def _on_label_change(var=lbl_var, eid=folder_id, i=idx):
+                    target = next((e for e in self._shared_dirs if eid and e.get("id") == eid), None)
+                    if target is None and i < len(self._shared_dirs):
+                        target = self._shared_dirs[i]
+                    if target is not None:
+                        target["label"] = var.get()
                         self._queue_shared_dirs_save()
                 lbl_var.trace_add("write", lambda *_, fn=_on_label_change: fn())
                 lbl_entry.bind("<FocusOut>", lambda _event: self._flush_shared_dirs_save())
@@ -3142,12 +4759,9 @@ class BackupServerApp(ctk.CTk, TkinterDnD.DnDWrapper):
 
                 tagged = set(entry.get("device_ids", []))
                 in_reels = entry.get("available_in_reels", entry.get("available_in_reel", True))
-                if "all" in tagged:
+                if not tagged or "all" in tagged:
                     access_text = f"Access: All paired devices ({len(devices)})"
                     access_color = C_SUCCESS
-                elif not tagged:
-                    access_text = "Access: No devices selected"
-                    access_color = C_MUTED
                 else:
                     names = [device_names.get(str(device_id), str(device_id)[-6:]) for device_id in tagged]
                     display_names = ", ".join(names[:3])
@@ -3164,7 +4778,6 @@ class BackupServerApp(ctk.CTk, TkinterDnD.DnDWrapper):
                 )
                 access_lbl.grid(row=2, column=1, sticky="ew", padx=(8, 8), pady=(1, 10))
 
-                folder_id = entry.get("id")
                 if folder_id:
                     self._shared_folder_card_widgets[folder_id] = {
                         "access_lbl": access_lbl,
@@ -3194,7 +4807,7 @@ class BackupServerApp(ctk.CTk, TkinterDnD.DnDWrapper):
                     fg_color=C_SOFT_RED, hover_color=C_SOFT_RED_HOVER,
                     text_color=C_ERROR, border_width=1, border_color=C_ERROR_BORDER,
                     font=FONT_CAPTION, corner_radius=7,
-                    command=lambda i=idx: self._remove_shared_folder(i),
+                    command=lambda i=idx, eid=folder_id: self._remove_shared_folder(i, eid),
                 ).pack()
             if _saved_shared_scroll > 0:
                 try:
@@ -3266,7 +4879,7 @@ class BackupServerApp(ctk.CTk, TkinterDnD.DnDWrapper):
             panel = ctk.CTkFrame(dialog, fg_color=C_SURFACE, corner_radius=12, border_width=1, border_color=C_BORDER)
             panel.pack(fill="both", expand=True, padx=20, pady=(0, 14))
 
-            all_var = tk.BooleanVar(value="all" in current)
+            all_var = tk.BooleanVar(value=("all" in current or not current))
             all_row = ctk.CTkFrame(panel, fg_color="transparent")
             all_row.pack(fill="x", padx=14, pady=(12, 4))
 
@@ -3371,12 +4984,9 @@ class BackupServerApp(ctk.CTk, TkinterDnD.DnDWrapper):
             return
         tagged = set(entry.get("device_ids", []))
         in_reels = entry.get("available_in_reels", entry.get("available_in_reel", True))
-        if "all" in tagged:
+        if not tagged or "all" in tagged:
             access_text  = f"Access: All paired devices ({len(devices)})"
             access_color = C_SUCCESS
-        elif not tagged:
-            access_text  = "Access: No devices selected"
-            access_color = C_MUTED
         else:
             names = [device_names.get(str(did), str(did)[-6:]) for did in tagged]
             display_names = ", ".join(names[:3])
@@ -3406,7 +5016,15 @@ class BackupServerApp(ctk.CTk, TkinterDnD.DnDWrapper):
         if not folder:
             return
         folder = os.path.abspath(folder)
-        if any(os.path.abspath(d.get("path", "")) == folder for d in self._shared_dirs):
+        folder_norm = os.path.normcase(folder)
+        self._shared_dirs = list(load_config().get("SHARED_DIRS", self._shared_dirs))
+        if any(
+            d.get("type") != "google_drive"
+            and d.get("kind") != "google_drive"
+            and d.get("path")
+            and os.path.normcase(os.path.abspath(d.get("path", ""))) == folder_norm
+            for d in self._shared_dirs
+        ):
             messagebox.showinfo("Shared Folders", "This folder is already shared.")
             return
 
@@ -3417,63 +5035,205 @@ class BackupServerApp(ctk.CTk, TkinterDnD.DnDWrapper):
             counter += 1
             new_id = f"shared_{len(self._shared_dirs) + counter}"
         label = os.path.basename(folder) or folder
-        self._shared_dirs.append({"id": new_id, "label": label, "path": folder, "device_ids": [], "available_in_reels": True})
+        self._shared_dirs.append({"id": new_id, "label": label, "path": folder, "device_ids": ["all"], "available_in_reels": True})
         self._save_shared_dirs_to_config()
         self._refresh_shared_dirs_list()
 
     def _add_google_drive_folder(self):
-        link = ctk.CTkInputDialog(
-            text="Paste a Google Drive folder link (set the Drive API key in Settings first):",
-            title="Add Google Drive Folder",
-        ).get_input()
-        link = str(link or "").strip()
-        if not link:
-            return
+        cfg_now = load_config()
+        dialog = ctk.CTkToplevel(self)
+        dialog.title("Add Google Drive Folder")
+        dialog.geometry("540x560")
+        dialog.minsize(460, 480)
+        dialog.transient(self)
+        dialog.grab_set()
+        dialog.configure(fg_color=C_BG)
 
-        def _validate_and_add():
-            try:
-                from core.google_drive import FOLDER_MIME, folder_id_from_link, get_file, list_children
+        ctk.CTkLabel(dialog, text="Add Google Drive Folder", font=FONT_TITLE, text_color=C_TEXT, anchor="w").pack(fill="x", padx=22, pady=(18, 2))
+        ctk.CTkLabel(
+            dialog,
+            text="Share a public 'Anyone with the link' Drive folder with paired devices.",
+            font=FONT_SUBTITLE, text_color=C_MUTED, anchor="w",
+        ).pack(fill="x", padx=22, pady=(0, 10))
 
-                cfg = load_config()
-                if not str(cfg.get("GOOGLE_DRIVE_API_KEY") or "").strip():
-                    raise ValueError("Add a Google Drive API key in Settings before adding a Drive folder.")
-                folder_id = folder_id_from_link(link)
-                metadata = get_file(folder_id)
-                if metadata.get("mimeType") != FOLDER_MIME:
-                    raise ValueError("That link is not a Google Drive folder link.")
-                list_children(folder_id)
+        body = ctk.CTkFrame(dialog, fg_color=C_SURFACE, corner_radius=12, border_width=1, border_color=C_BORDER)
+        body.pack(fill="both", expand=True, padx=20, pady=(0, 12))
 
-                dirs = list(cfg.get("SHARED_DIRS", []))
-                existing = next((
-                    entry for entry in dirs
-                    if (entry.get("type") == "google_drive" or entry.get("kind") == "google_drive")
-                    and (entry.get("drive_folder_id") == folder_id or entry.get("path") == link)
-                ), None)
-                if existing:
-                    raise ValueError("This Google Drive folder is already shared.")
+        ctk.CTkLabel(body, text="Google Drive Folder Link *", font=FONT_SMALL_B, text_color=C_TEXT, anchor="w").pack(fill="x", padx=14, pady=(12, 3))
+        link_entry = ctk.CTkEntry(
+            body, height=34, placeholder_text="https://drive.google.com/drive/folders/...",
+            fg_color=C_ELEVATED, border_color=C_BORDER, font=FONT_BODY,
+        )
+        link_entry.pack(fill="x", padx=14)
 
-                entry = {
-                    "id": f"drive_{folder_id}",
-                    "path": link,
-                    "drive_folder_id": folder_id,
-                    "type": "google_drive",
-                    "label": str(metadata.get("name") or "Google Drive Folder").strip(),
-                    "device_ids": ["all"],
-                    "available_in_reels": True,
-                }
-                dirs.append(entry)
-                cfg["SHARED_DIRS"] = dirs
-                save_config(cfg)
-                self._shared_dirs = dirs
-                self.after(0, self._refresh_shared_dirs_list)
-            except Exception as exc:
-                self.after(0, lambda message=str(exc): messagebox.showerror("Google Drive Folder", message))
+        ctk.CTkLabel(body, text="Label (optional)", font=FONT_SMALL_B, text_color=C_TEXT, anchor="w").pack(fill="x", padx=14, pady=(10, 3))
+        label_entry = ctk.CTkEntry(
+            body, height=34, placeholder_text="Defaults to the Drive folder name",
+            fg_color=C_ELEVATED, border_color=C_BORDER, font=FONT_BODY,
+        )
+        label_entry.pack(fill="x", padx=14)
 
-        threading.Thread(target=_validate_and_add, daemon=True, name="add-google-drive-folder").start()
+        existing_key = str(cfg_now.get("GOOGLE_DRIVE_API_KEY") or "").strip()
+        key_hint = "Google Drive API Key (saved — leave as-is or replace)" if existing_key else "Google Drive API Key * (saved to Settings once)"
+        ctk.CTkLabel(body, text=key_hint, font=FONT_SMALL_B, text_color=C_TEXT, anchor="w").pack(fill="x", padx=14, pady=(10, 3))
+        key_entry = ctk.CTkEntry(
+            body, height=34, placeholder_text="AIza...", show="•",
+            fg_color=C_ELEVATED, border_color=C_BORDER, font=FONT_BODY,
+        )
+        if existing_key:
+            key_entry.insert(0, existing_key)
+        key_entry.pack(fill="x", padx=14)
 
-    def _remove_shared_folder(self, idx: int):
-        if 0 <= idx < len(self._shared_dirs):
-            removed = self._shared_dirs.pop(idx)
+        reels_var = tk.BooleanVar(value=True)
+        ctk.CTkCheckBox(
+            body, text="Available in Reels", variable=reels_var,
+            font=FONT_SMALL_B, text_color=C_TEXT, border_color=C_BORDER, fg_color=C_ACCENT,
+        ).pack(anchor="w", padx=14, pady=(12, 4))
+
+        ctk.CTkLabel(body, text="Access Permissions", font=FONT_SMALL_B, text_color=C_TEXT, anchor="w").pack(fill="x", padx=14, pady=(6, 3))
+        all_dev_var = tk.BooleanVar(value=True)
+        dev_vars: dict[str, tk.BooleanVar] = {}
+        try:
+            devices = [d for d in get_devices() if d.get("device_id") and d.get("device_id") != DESKTOP_SHARE_DEVICE_ID]
+        except Exception:
+            devices = []
+
+        dev_scroll = ctk.CTkScrollableFrame(body, height=110, fg_color=C_ELEVATED, corner_radius=9, border_width=1, border_color=C_BORDER, label_text="")
+        dev_scroll.pack(fill="both", expand=True, padx=14, pady=(0, 8))
+
+        dev_checks: list[ctk.CTkCheckBox] = []
+
+        def _toggle_all():
+            state = "disabled" if all_dev_var.get() else "normal"
+            for cb in dev_checks:
+                cb.configure(state=state)
+
+        ctk.CTkCheckBox(
+            dev_scroll, text="All paired devices", variable=all_dev_var,
+            font=FONT_SMALL_B, text_color=C_ACCENT, border_color=C_BORDER, fg_color=C_ACCENT,
+            command=_toggle_all,
+        ).pack(anchor="w", padx=8, pady=(4, 4))
+        for dev in devices:
+            did = str(dev["device_id"])
+            var = tk.BooleanVar(value=False)
+            dev_vars[did] = var
+            cb = ctk.CTkCheckBox(
+                dev_scroll, text=format_display_name(dev), variable=var,
+                font=FONT_SMALL, text_color=C_TEXT, border_color=C_BORDER, fg_color=C_ACCENT,
+                state="disabled",
+            )
+            cb.pack(anchor="w", padx=20, pady=2)
+            dev_checks.append(cb)
+
+        status_lbl = ctk.CTkLabel(body, text="", font=FONT_CAPTION, text_color=C_MUTED, anchor="w", wraplength=470, justify="left")
+        status_lbl.pack(fill="x", padx=14, pady=(0, 10))
+
+        btn_row = ctk.CTkFrame(dialog, fg_color="transparent")
+        btn_row.pack(fill="x", padx=20, pady=(0, 16))
+        ctk.CTkButton(
+            btn_row, text="Cancel", width=88, height=34,
+            fg_color=C_ELEVATED, hover_color=C_BORDER, text_color=C_TEXT,
+            border_width=1, border_color=C_BORDER, corner_radius=8, font=FONT_SMALL_B,
+            command=dialog.destroy,
+        ).pack(side="right", padx=(8, 0))
+
+        def _submit():
+            link = link_entry.get().strip()
+            custom_label = label_entry.get().strip()
+            api_key_in = key_entry.get().strip()
+            if not link:
+                status_lbl.configure(text="Paste a Google Drive folder link first.", text_color=C_ERROR)
+                return
+            if not api_key_in:
+                status_lbl.configure(text="A Google Drive API key is required.", text_color=C_ERROR)
+                return
+            if all_dev_var.get():
+                selected_ids = ["all"]
+            else:
+                selected_ids = [did for did, v in dev_vars.items() if v.get()]
+            available_reels = bool(reels_var.get())
+
+            add_btn.configure(state="disabled", text="Validating…")
+            status_lbl.configure(text="Checking folder access with Google Drive API…", text_color=C_MUTED)
+
+            def _validate_and_add():
+                try:
+                    from core.google_drive import FOLDER_MIME, folder_id_from_link, get_file, list_children
+
+                    cfg = dict(load_config())
+                    prev_key = str(cfg.get("GOOGLE_DRIVE_API_KEY") or "").strip()
+                    if api_key_in != prev_key:
+                        cfg["GOOGLE_DRIVE_API_KEY"] = api_key_in
+                        save_config(cfg)
+                        clear_config_cache()
+
+                    folder_id = folder_id_from_link(link)
+                    metadata = get_file(folder_id)
+                    if metadata.get("mimeType") != FOLDER_MIME:
+                        raise ValueError("That link is not a Google Drive folder link.")
+                    list_children(folder_id)
+
+                    dirs = list(cfg.get("SHARED_DIRS", []))
+                    existing = next((
+                        entry for entry in dirs
+                        if (entry.get("type") == "google_drive" or entry.get("kind") == "google_drive")
+                        and (entry.get("drive_folder_id") == folder_id or entry.get("path") == link)
+                    ), None)
+                    if existing:
+                        raise ValueError("This Google Drive folder is already shared.")
+
+                    entry = {
+                        "id": f"drive_{folder_id}",
+                        "path": link,
+                        "drive_folder_id": folder_id,
+                        "type": "google_drive",
+                        "label": custom_label or str(metadata.get("name") or "Google Drive Folder").strip(),
+                        "device_ids": selected_ids,
+                        "available_in_reels": available_reels,
+                    }
+                    dirs.append(entry)
+                    cfg["SHARED_DIRS"] = dirs
+                    save_config(cfg)
+                    clear_config_cache()
+                    self._shared_dirs = dirs
+
+                    def _done():
+                        self._refresh_shared_dirs_list()
+                        if dialog.winfo_exists():
+                            dialog.destroy()
+
+                    self.after(0, _done)
+                except Exception as exc:
+                    def _err(message=str(exc)):
+                        if dialog.winfo_exists():
+                            add_btn.configure(state="normal", text="Add Folder")
+                            status_lbl.configure(text=message, text_color=C_ERROR)
+                        else:
+                            messagebox.showerror("Google Drive Folder", message)
+
+                    self.after(0, _err)
+
+            threading.Thread(target=_validate_and_add, daemon=True, name="add-google-drive-folder").start()
+
+        add_btn = ctk.CTkButton(
+            btn_row, text="Add Folder", width=116, height=34,
+            fg_color=C_ACCENT, hover_color=C_ACCENT2, text_color="#FFFFFF",
+            corner_radius=8, font=FONT_SMALL_B, command=_submit,
+        )
+        add_btn.pack(side="right")
+
+    def _remove_shared_folder(self, idx: int, entry_id: str | None = None):
+        try:
+            self._shared_dirs = list(load_config().get("SHARED_DIRS", self._shared_dirs))
+        except Exception:
+            pass
+        target_idx = None
+        if entry_id:
+            target_idx = next((i for i, e in enumerate(self._shared_dirs) if e.get("id") == entry_id), None)
+        if target_idx is None and 0 <= idx < len(self._shared_dirs):
+            target_idx = idx
+        if target_idx is not None:
+            removed = self._shared_dirs.pop(target_idx)
             add_log(f"Removed shared folder: {removed.get('label', '')}")
             self._save_shared_dirs_to_config()
             self._refresh_shared_dirs_list()
@@ -3484,6 +5244,8 @@ class BackupServerApp(ctk.CTk, TkinterDnD.DnDWrapper):
         required_widgets = (
             "_e_host", "_e_port", "_e_root", "_e_key", "_e_drive_key",
             "_e_preview_cache_dir", "_e_preview_cache_limit_gb", "_e_desktop_name",
+            "_e_advertised_ips", "_e_advertised_port", "_e_tailscale_ips",
+            "_e_tailscale_dns", "_e_cors_origins", "_sw_cors_creds",
             "_sw_approval", "_sw_dark_mode", "_sw_autostart", "_sw_tray",
         )
         if not all(hasattr(self, name) for name in required_widgets):
@@ -3503,6 +5265,12 @@ class BackupServerApp(ctk.CTk, TkinterDnD.DnDWrapper):
                 "API_KEY": self._e_key.get(),
                 "GOOGLE_DRIVE_API_KEY": self._e_drive_key.get(),
                 "DESKTOP_NAME": self._e_desktop_name.get(),
+                "ADVERTISED_IPS": self._e_advertised_ips.get(),
+                "ADVERTISED_PORT": self._e_advertised_port.get(),
+                "TAILSCALE_IPS": self._e_tailscale_ips.get(),
+                "TAILSCALE_DNS_NAME": self._e_tailscale_dns.get(),
+                "CORS_ORIGINS": self._e_cors_origins.get(),
+                "CORS_ALLOW_CREDENTIALS": bool(self._sw_cors_creds.get()),
                 "VIDEO_PREVIEW_CACHE_DIR": self._e_preview_cache_dir.get(),
                 "VIDEO_PREVIEW_CACHE_MAX_BYTES": preview_limit_bytes,
                 "REQUIRE_APPROVAL": bool(self._sw_approval.get()),
@@ -3588,6 +5356,10 @@ class BackupServerApp(ctk.CTk, TkinterDnD.DnDWrapper):
         self._e_host = labeled_entry(srv_card, "Listen Address (0.0.0.0 listens on all interfaces)", cfg.get("HOST", "0.0.0.0"), "0.0.0.0")
         self._e_port = labeled_entry(srv_card, "Port", str(cfg.get("PORT", 8000)), "8000")
         self._e_desktop_name = labeled_entry(srv_card, "Server Display Name (shown as author in mobile feed)", cfg.get("DESKTOP_NAME", "") or "", "e.g. My PC")
+        self._e_advertised_ips = labeled_entry(srv_card, "Advertised LAN IPs (optional, comma-separated)", str(cfg.get("ADVERTISED_IPS", "") or ""), "e.g. 192.168.1.50")
+        self._e_advertised_port = labeled_entry(srv_card, "Advertised Discovery Port (optional)", str(cfg.get("ADVERTISED_PORT") or cfg.get("PORT", 8000)), "8000")
+        self._e_tailscale_ips = labeled_entry(srv_card, "Tailscale IPs Override (optional)", str(cfg.get("TAILSCALE_IPS", "") or ""), "e.g. 100.x.y.z")
+        self._e_tailscale_dns = labeled_entry(srv_card, "Tailscale MagicDNS Override (optional)", str(cfg.get("TAILSCALE_DNS_NAME", "") or ""), "e.g. myserver.tailnet.ts.net")
 
         # Network Interfaces Info
         net_row = ctk.CTkFrame(srv_card, fg_color=C_ELEVATED, corner_radius=8)
@@ -3621,6 +5393,12 @@ class BackupServerApp(ctk.CTk, TkinterDnD.DnDWrapper):
             border_width=1, border_color=C_BORDER, corner_radius=8, font=FONT_SMALL_B,
             command=self._browse_root,
         ).pack(side="left", padx=(0, 8))
+        ctk.CTkButton(
+            browse_row, text="Explore", width=84, height=34,
+            fg_color=C_ELEVATED, hover_color=C_BORDER, text_color=C_TEXT,
+            border_width=1, border_color=C_BORDER, corner_radius=8, font=FONT_SMALL_B,
+            command=self._open_backup_root,
+        ).pack(side="left", padx=(0, 8))
 
         free_b, total_b = get_free_disk_space(cfg.get("BACKUP_ROOT", ""))
         self._disk_space_lbl = ctk.CTkLabel(
@@ -3636,7 +5414,7 @@ class BackupServerApp(ctk.CTk, TkinterDnD.DnDWrapper):
             from video_preview import get_video_preview_cache_dir
             active_cache_dir = get_video_preview_cache_dir()
         except Exception:
-            active_cache_dir = cfg.get("VIDEO_PREVIEW_CACHE_DIR", os.path.join(os.path.dirname(__file__), "video_preview_cache"))
+            active_cache_dir = cfg.get("VIDEO_PREVIEW_CACHE_DIR", os.path.join(APP_DATA_DIR, "video_preview_cache"))
 
         cache_path_row = ctk.CTkFrame(cache_card, fg_color="transparent")
         cache_path_row.pack(fill="x", padx=16, pady=(12, 0))
@@ -3651,6 +5429,12 @@ class BackupServerApp(ctk.CTk, TkinterDnD.DnDWrapper):
         )
         self._e_preview_cache_dir.insert(0, active_cache_dir)
         self._e_preview_cache_dir.pack(side="left", fill="x", expand=True)
+        ctk.CTkButton(
+            cache_path_input_row, text="Relocate", width=84, height=38,
+            fg_color=C_ELEVATED, hover_color=C_BORDER, text_color=C_TEXT,
+            border_width=1, border_color=C_BORDER, corner_radius=9, font=FONT_SMALL_B,
+            command=self._relocate_preview_cache_now,
+        ).pack(side="right", padx=(8, 0))
         ctk.CTkButton(
             cache_path_input_row, text="Browse", width=84, height=38,
             fg_color=C_SOFT_BLUE, hover_color=C_SOFT_BLUE_HOVER, text_color=C_ACCENT,
@@ -3710,6 +5494,9 @@ class BackupServerApp(ctk.CTk, TkinterDnD.DnDWrapper):
 
         self._memory_index_status_var = tk.StringVar(value="Checking index…")
         self._memory_index_clear_button = cache_item_row("Memory Index (On This Day / Flashbacks)", self._memory_index_status_var, "Clean & Reindex", self._clean_and_reindex_memories)
+
+        self._upload_chunks_status_var = tk.StringVar(value="Checking staging…")
+        self._upload_chunks_clear_button = cache_item_row("Resumable Upload Staging", self._upload_chunks_status_var, "Clean Stale", self._clean_stale_upload_chunks)
 
         # ── 5. SECURITY ───────────────────────────────────────────────────────
         sec_card = settings_card("Security")
@@ -3797,6 +5584,28 @@ class BackupServerApp(ctk.CTk, TkinterDnD.DnDWrapper):
             font=FONT_CAPTION, text_color=C_MUTED,
         ).pack(anchor="w", pady=(4, 0))
 
+        self._e_cors_origins = labeled_entry(
+            sec_card,
+            "Allowed CORS Origins (optional, comma-separated)",
+            str(cfg.get("CORS_ORIGINS", "") or ""),
+            "e.g. https://myadmin.lan, http://localhost:3000",
+        )
+        cors_row = ctk.CTkFrame(sec_card, fg_color="transparent")
+        cors_row.pack(fill="x", padx=16, pady=(0, 14))
+        self._sw_cors_creds = ctk.CTkSwitch(
+            cors_row, text="", width=48, height=24,
+            button_color=C_ACCENT, progress_color=C_ACCENT,
+        )
+        self._sw_cors_creds.pack(side="left")
+        if bool(cfg.get("CORS_ALLOW_CREDENTIALS", False)):
+            self._sw_cors_creds.select()
+        ctk.CTkLabel(
+            cors_row,
+            text="Allow CORS credentials (only when specific origins are configured)",
+            font=FONT_BODY, text_color=C_TEXT,
+        ).pack(side="left", padx=10)
+        self._sw_cors_creds.configure(command=self._remember_settings_draft)
+
         # ── 6. STARTUP & SYSTEM TRAY ──────────────────────────────────────────
         startup_card = settings_card("Startup & Behavior")
 
@@ -3828,6 +5637,9 @@ class BackupServerApp(ctk.CTk, TkinterDnD.DnDWrapper):
             self._e_host, self._e_port, self._e_root, self._e_key,
             self._e_drive_key, self._e_preview_cache_dir,
             self._e_preview_cache_limit_gb, self._e_desktop_name,
+            self._e_advertised_ips, self._e_advertised_port,
+            self._e_tailscale_ips, self._e_tailscale_dns,
+            self._e_cors_origins,
         ):
             entry_widget.bind("<KeyRelease>", self._remember_settings_draft, add="+")
 
@@ -3849,6 +5661,7 @@ class BackupServerApp(ctk.CTk, TkinterDnD.DnDWrapper):
                 self._refresh_rewind_cache_status,
                 self._refresh_thumbnail_cache_status,
                 self._refresh_memory_index_status,
+                self._refresh_upload_chunks_status,
             ):
                 try:
                     fn()
@@ -4080,6 +5893,19 @@ class BackupServerApp(ctk.CTk, TkinterDnD.DnDWrapper):
 
         threading.Thread(target=_run, daemon=True).start()
 
+    def _refresh_upload_chunks_status(self):
+        status_var = getattr(self, "_upload_chunks_status_var", None)
+        if status_var is None:
+            return
+
+        def _fetch():
+            sessions, total_bytes = self._upload_chunks_stats()
+            text = f"{sessions} staged session(s) · {fmt_bytes(total_bytes)}"
+            if getattr(self, "_upload_chunks_status_var", None) is status_var:
+                self.after(0, lambda: status_var.set(text))
+
+        threading.Thread(target=_fetch, daemon=True).start()
+
     def _save_settings(self):
         try:
             port = int(self._e_port.get().strip() or "8000")
@@ -4089,6 +5915,18 @@ class BackupServerApp(ctk.CTk, TkinterDnD.DnDWrapper):
         if not 1 <= port <= 65535:
             messagebox.showerror("Invalid Port", "Port must be between 1 and 65535.")
             return
+
+        adv_port_raw = self._e_advertised_port.get().strip()
+        if adv_port_raw:
+            try:
+                adv_port = int(adv_port_raw)
+                if not 1 <= adv_port <= 65535:
+                    raise ValueError
+            except ValueError:
+                messagebox.showerror("Invalid Discovery Port", "Advertised discovery port must be between 1 and 65535.")
+                return
+        else:
+            adv_port = port
 
         try:
             preview_cache_limit_gb = float(self._e_preview_cache_limit_gb.get().strip() or "8")
@@ -4113,22 +5951,36 @@ class BackupServerApp(ctk.CTk, TkinterDnD.DnDWrapper):
             messagebox.showerror("Preview Cache Folder", f"Cannot create or access that folder:\n{exc}")
             return
 
-        cfg = {
+        # Merge into the live config so backend/deployment keys are never wiped.
+        cfg = dict(load_config())
+        cfg.update({
             "HOST":             self._e_host.get().strip() or "0.0.0.0",
             "PORT":             port,
             "BACKUP_ROOT":      self._e_root.get().strip(),
             "API_KEY":          self._e_key.get().strip() or "YOUR_SECRET_KEY",
             "GOOGLE_DRIVE_API_KEY": self._e_drive_key.get().strip(),
+            "ADVERTISED_IPS":   self._e_advertised_ips.get().strip(),
+            "ADVERTISED_PORT":  adv_port,
+            "TAILSCALE_IPS":    self._e_tailscale_ips.get().strip(),
+            "TAILSCALE_DNS_NAME": self._e_tailscale_dns.get().strip(),
+            "CORS_ORIGINS":     self._e_cors_origins.get().strip(),
+            "CORS_ALLOW_CREDENTIALS": bool(self._sw_cors_creds.get()),
             "REQUIRE_APPROVAL": bool(self._sw_approval.get()),
             "THEME_MODE":       "dark" if bool(self._sw_dark_mode.get()) else "light",
             "VIDEO_PREVIEW_CACHE_DIR": preview_cache_dir,
             "VIDEO_PREVIEW_CACHE_MAX_BYTES": preview_cache_limit_bytes,
-            "SHARED_DIRS":      list(self._shared_dirs),
             "START_WITH_WINDOWS": bool(self._sw_autostart.get()),
             "MINIMIZE_TO_TRAY": bool(self._sw_tray.get()),
             "DESKTOP_NAME":     self._e_desktop_name.get().strip() or platform.node() or "Desktop Server",
-        }
+        })
         save_config(cfg)
+        clear_config_cache()
+        try:
+            import network_info
+            network_info.clear_tailscale_cache()
+            network_info.clear_local_ips_cache()
+        except Exception:
+            pass
         _ensure_desktop_device(cfg["DESKTOP_NAME"])
         if not set_autostart_enabled(cfg["START_WITH_WINDOWS"]):
             if not cfg["START_WITH_WINDOWS"]:
@@ -4147,6 +5999,37 @@ class BackupServerApp(ctk.CTk, TkinterDnD.DnDWrapper):
 
         add_log("Settings saved - restarting server")
         self._restart_server()
+
+    def _relocate_preview_cache_now(self):
+        dest_raw = self._e_preview_cache_dir.get().strip()
+        if not dest_raw:
+            messagebox.showwarning("Preview Cache", "Enter or browse to a destination folder first.")
+            return
+        dest = os.path.abspath(os.path.expanduser(os.path.expandvars(dest_raw)))
+        try:
+            from video_preview import get_video_preview_cache_dir
+            current_active = os.path.abspath(get_video_preview_cache_dir())
+            if os.path.normcase(current_active) == os.path.normcase(dest):
+                messagebox.showinfo("Preview Cache", "That folder is already the active preview cache directory.")
+                return
+        except Exception:
+            pass
+        if not confirm_dialog(
+            self,
+            "Relocate Video Preview Cache",
+            f"Move existing cached previews to:\n{dest}\n\nand update the configured cache directory?",
+        ):
+            return
+        cfg = dict(load_config())
+        cfg["VIDEO_PREVIEW_CACHE_DIR"] = dest
+        save_config(cfg)
+        clear_config_cache()
+        self._e_preview_cache_dir.delete(0, "end")
+        self._e_preview_cache_dir.insert(0, dest)
+        self._remember_settings_draft()
+        if hasattr(self, "_preview_cache_status_var"):
+            self._preview_cache_status_var.set("Relocating cache files…")
+        self._relocate_video_preview_cache_async(dest)
 
     def _relocate_video_preview_cache_async(self, destination: str):
         def _move():
@@ -4200,6 +6083,13 @@ class BackupServerApp(ctk.CTk, TkinterDnD.DnDWrapper):
         self._log_filter.bind("<KeyRelease>", lambda e: self._refresh_logs())
 
         ctk.CTkButton(
+            ctrl, text="Download", width=80, height=34,
+            fg_color=C_ELEVATED, hover_color=C_BORDER, text_color=C_TEXT,
+            border_width=1, border_color=C_BORDER, corner_radius=8, font=FONT_SMALL_B,
+            command=self._download_logs,
+        ).pack(side="left", padx=(0, 6))
+
+        ctk.CTkButton(
             ctrl, text="Copy All", width=74, height=34,
             fg_color=C_SOFT_BLUE, hover_color=C_SOFT_BLUE_HOVER, text_color=C_ACCENT,
             border_width=1, border_color=C_BORDER, corner_radius=8, font=FONT_SMALL_B,
@@ -4215,11 +6105,37 @@ class BackupServerApp(ctk.CTk, TkinterDnD.DnDWrapper):
 
         self._divider(frame)
 
+        pills_row = ctk.CTkFrame(frame, fg_color="transparent")
+        pills_row.pack(fill="x", padx=32, pady=(8, 0))
+        self._log_level_btns: dict[str, ctk.CTkButton] = {}
+        for lvl, lbl, color in (
+            ("", "All (0)", C_TEXT),
+            ("info", "Info (0)", C_SUCCESS),
+            ("warn", "Warnings (0)", C_WARNING),
+            ("error", "Errors (0)", C_ERROR),
+        ):
+            b = ctk.CTkButton(
+                pills_row, text=lbl, width=96, height=28,
+                fg_color=C_SOFT_BLUE if lvl == "" else C_ELEVATED,
+                hover_color=C_SOFT_BLUE_HOVER, text_color=color,
+                border_width=1, border_color=C_BORDER, corner_radius=7, font=FONT_CAPTION,
+                command=lambda v=lvl: self._set_log_level_filter(v),
+            )
+            b.pack(side="left", padx=(0, 6))
+            self._log_level_btns[lvl] = b
+
+        self._logs_auto_scroll_var = tk.BooleanVar(value=bool(getattr(self, "_logs_auto_scroll", False)))
+        ctk.CTkCheckBox(
+            pills_row, text="Auto-scroll", variable=self._logs_auto_scroll_var,
+            font=FONT_CAPTION, text_color=C_MUTED, border_color=C_BORDER, fg_color=C_ACCENT,
+            command=lambda: setattr(self, "_logs_auto_scroll", bool(self._logs_auto_scroll_var.get())),
+        ).pack(side="right", padx=(8, 0))
+
         log_wrap = ctk.CTkFrame(
             frame, fg_color=C_SURFACE,
             corner_radius=14, border_width=1, border_color=C_BORDER,
         )
-        log_wrap.pack(fill="both", expand=True, padx=32, pady=(10, 16))
+        log_wrap.pack(fill="both", expand=True, padx=32, pady=(8, 16))
 
         self._log_box = ctk.CTkTextbox(
             log_wrap, state="disabled", fg_color="transparent",
@@ -4229,6 +6145,40 @@ class BackupServerApp(ctk.CTk, TkinterDnD.DnDWrapper):
         self._setup_log_tags(self._log_box)
 
         return frame
+
+    @staticmethod
+    def _detect_log_level(msg: str) -> str:
+        low = (msg or "").lower()
+        if any(w in low for w in ("error", "failed", "rejected", "occupied", "exception", "crash")):
+            return "error"
+        if any(w in low for w in ("warn", "warning", "timeout", "retry", "stale")):
+            return "warn"
+        return "info"
+
+    def _set_log_level_filter(self, level: str):
+        self._logs_level_filter = level
+        for lvl, btn in getattr(self, "_log_level_btns", {}).items():
+            btn.configure(fg_color=C_SOFT_BLUE if lvl == level else C_ELEVATED)
+        self._last_logs_query = "__force__"
+        self._refresh_logs()
+
+    def _download_logs(self):
+        dest = filedialog.asksaveasfilename(
+            title="Save Server Logs",
+            defaultextension=".log",
+            initialfile=f"phone-backup-{datetime.now().strftime('%Y%m%d-%H%M%S')}.log",
+            filetypes=[("Log files", "*.log"), ("Text files", "*.txt"), ("All files", "*.*")],
+        )
+        if not dest:
+            return
+        try:
+            logs = get_logs()
+            content = "\n".join(f"[{fmt_ts(e['time'])}] {e['message']}" for e in logs)
+            with open(dest, "w", encoding="utf-8") as f:
+                f.write(content)
+            messagebox.showinfo("Logs Saved", f"Saved {len(logs)} log line(s) to:\n{dest}")
+        except OSError as exc:
+            messagebox.showerror("Save Logs", f"Could not write log file:\n{exc}")
 
     def _copy_all_logs(self):
         logs = get_logs()
@@ -4243,18 +6193,36 @@ class BackupServerApp(ctk.CTk, TkinterDnD.DnDWrapper):
             query = self._log_filter.get().lower().strip()
         except Exception:
             pass
+        lvl_filter = getattr(self, "_logs_level_filter", "")
 
         def _fetch():
-            logs = get_logs()
-            if query:
-                logs = [e for e in logs if query in e["message"].lower()]
-            logs = logs[-500:]
+            all_logs = get_logs()
+            counts = {"all": len(all_logs), "info": 0, "warn": 0, "error": 0}
+            filtered = []
+            for e in all_logs:
+                lvl = self._detect_log_level(e.get("message", ""))
+                counts[lvl] += 1
+                if lvl_filter and lvl != lvl_filter:
+                    continue
+                if query and query not in e.get("message", "").lower():
+                    continue
+                filtered.append(e)
+            logs = filtered[-500:]
             try:
-                self.after(0, lambda: _render(logs, query))
+                self.after(0, lambda: _render(logs, f"{lvl_filter}|{query}", counts))
             except RuntimeError:
                 pass
 
-        def _render(logs, q):
+        def _render(logs, q, counts):
+            btns = getattr(self, "_log_level_btns", None)
+            if btns:
+                try:
+                    btns[""].configure(text=f"All ({counts['all']})")
+                    btns["info"].configure(text=f"Info ({counts['info']})")
+                    btns["warn"].configure(text=f"Warnings ({counts['warn']})")
+                    btns["error"].configure(text=f"Errors ({counts['error']})")
+                except Exception:
+                    pass
             last_ts = logs[-1]["time"] if logs else 0
             cached_ts = self._last_logs_cache[-1]["time"] if self._last_logs_cache else -1
             if (len(logs) == len(self._last_logs_cache) and last_ts == cached_ts
@@ -4265,6 +6233,11 @@ class BackupServerApp(ctk.CTk, TkinterDnD.DnDWrapper):
             self._log_box.configure(state="disabled")
             for entry in reversed(logs):
                 self._insert_log_line(self._log_box, entry)
+            if getattr(self, "_logs_auto_scroll", False):
+                try:
+                    self._log_box._textbox.yview_moveto(0.0)
+                except Exception:
+                    pass
             self._last_logs_cache = logs.copy()
             self._last_logs_query = q
 
@@ -4300,6 +6273,24 @@ class BackupServerApp(ctk.CTk, TkinterDnD.DnDWrapper):
             command=lambda _: self._refresh_history(force=True, _show_loading=True),
         )
         self._hist_device_menu.pack(side="left", padx=(0, 8))
+
+        self._hist_status_var = tk.StringVar(value="All Statuses")
+        self._hist_status_menu = ctk.CTkOptionMenu(
+            ctrl,
+            variable=self._hist_status_var,
+            values=["All Statuses", "Completed", "Failed / Partial"],
+            width=140, height=34,
+            fg_color=C_ELEVATED,
+            button_color=C_ELEVATED,
+            button_hover_color=C_SOFT_BLUE,
+            text_color=C_TEXT,
+            dropdown_fg_color=C_SURFACE,
+            dropdown_text_color=C_TEXT,
+            dropdown_hover_color=C_SOFT_BLUE,
+            corner_radius=9,
+            command=lambda _: self._refresh_history(force=True, _show_loading=True),
+        )
+        self._hist_status_menu.pack(side="left", padx=(0, 8))
 
         ctk.CTkButton(
             ctrl, text="Refresh", width=80, height=34,
@@ -4412,6 +6403,8 @@ class BackupServerApp(ctk.CTk, TkinterDnD.DnDWrapper):
             self._show_history_loading_state()
 
         selected = self._hist_device_var.get()
+        selected_status = getattr(self, "_hist_status_var", None)
+        status_filter = selected_status.get() if selected_status else "All Statuses"
         dev_map = getattr(self, "_hist_device_id_map", {})
         filter_id = dev_map.get(selected) if selected != "All Devices" else None
 
@@ -4421,6 +6414,10 @@ class BackupServerApp(ctk.CTk, TkinterDnD.DnDWrapper):
                 device_names, device_id_map = self._history_device_options(devices)
                 fid = device_id_map.get(selected) if selected != "All Devices" else None
                 sessions = get_sync_sessions(device_id=fid, limit=500)
+                if status_filter == "Completed":
+                    sessions = [s for s in sessions if s.get("outcome") == "completed"]
+                elif status_filter == "Failed / Partial":
+                    sessions = [s for s in sessions if s.get("outcome") != "completed" or int(s.get("errors") or 0) > 0]
             except Exception:
                 devices, device_names, device_id_map, sessions = [], ["All Devices"], {}, []
 
@@ -4744,6 +6741,9 @@ class BackupServerApp(ctk.CTk, TkinterDnD.DnDWrapper):
             self._posts_cache_key = ""
             self._show_posts_loading_state()
             self.after(0, self._refresh_post_posts_list)
+        elif page == "all_posts":
+            self._refresh_in_flight["all_posts"] = False
+            self.after(0, lambda: self._refresh_all_posts(force=True))
         elif page == "shared_folders":
             self._refresh_shared_dirs_list()
         elif page == "settings":
@@ -4763,6 +6763,12 @@ class BackupServerApp(ctk.CTk, TkinterDnD.DnDWrapper):
             self._hist_cache_key = ""
             self._show_history_loading_state()
             self.after(0, lambda: self._refresh_history(force=True))
+        elif page == "sessions":
+            self._refresh_in_flight["sessions"] = False
+            self.after(0, self._refresh_sessions)
+        elif page == "cleanup_audit":
+            self._refresh_in_flight["cleanup_audit"] = False
+            self.after(0, lambda: self._refresh_cleanup_audit(reset=True))
 
     # ─── Auto-Refresh Loop ────────────────────────────────────────────────────
 
@@ -4775,6 +6781,12 @@ class BackupServerApp(ctk.CTk, TkinterDnD.DnDWrapper):
             (self._e_key,  "API_KEY",     "YOUR_SECRET_KEY"),
             (self._e_drive_key, "GOOGLE_DRIVE_API_KEY", ""),
             (self._e_desktop_name, "DESKTOP_NAME", ""),
+            (self._e_advertised_ips, "ADVERTISED_IPS", ""),
+            (self._e_advertised_port, "ADVERTISED_PORT", str(cfg.get("PORT", 8000))),
+            (self._e_tailscale_ips, "TAILSCALE_IPS", ""),
+            (self._e_tailscale_dns, "TAILSCALE_DNS_NAME", ""),
+            (self._e_cors_origins, "CORS_ORIGINS", ""),
+            (self._e_preview_cache_dir, "VIDEO_PREVIEW_CACHE_DIR", ""),
         ]:
             entry_widget.delete(0, "end")
             entry_widget.insert(0, str(cfg.get(key, default) or ""))
@@ -4787,15 +6799,33 @@ class BackupServerApp(ctk.CTk, TkinterDnD.DnDWrapper):
         self._e_preview_cache_limit_gb.delete(0, "end")
         self._e_preview_cache_limit_gb.insert(0, cache_limit_text)
 
-        if cfg.get("REQUIRE_APPROVAL", True):
-            self._sw_approval.select()
-        else:
-            self._sw_approval.deselect()
+        for sw, key, default in (
+            (self._sw_approval, "REQUIRE_APPROVAL", True),
+            (self._sw_cors_creds, "CORS_ALLOW_CREDENTIALS", False),
+            (self._sw_autostart, "START_WITH_WINDOWS", False),
+            (self._sw_tray, "MINIMIZE_TO_TRAY", True),
+        ):
+            if bool(cfg.get(key, default)):
+                sw.select()
+            else:
+                sw.deselect()
 
         if _normalize_theme_mode(cfg.get("THEME_MODE")) == "dark":
             self._sw_dark_mode.select()
         else:
             self._sw_dark_mode.deselect()
+
+        for fn in (
+            self._refresh_video_preview_cache_status,
+            self._refresh_rewind_cache_status,
+            self._refresh_thumbnail_cache_status,
+            self._refresh_memory_index_status,
+            self._refresh_upload_chunks_status,
+        ):
+            try:
+                fn()
+            except Exception:
+                pass
 
     def _auto_refresh(self):
         # Only the active page is refreshed; all other pages are skipped entirely.
@@ -4814,37 +6844,43 @@ class BackupServerApp(ctk.CTk, TkinterDnD.DnDWrapper):
         elif page == "history":
             if not self._refresh_in_flight.get("history"):
                 self._refresh_history()
+        elif page == "sessions":
+            if not self._refresh_in_flight.get("sessions"):
+                self._refresh_sessions()
         self.after(3000, self._auto_refresh)
 
     # ─── Server Lifecycle Control ─────────────────────────────────────────────
 
     def _start_server(self):
-        import importlib
-
         try:
             from rewind import terminate_active_rewind_ffmpeg
             terminate_active_rewind_ffmpeg()
         except Exception:
             pass
 
+        clear_config_cache()
         try:
-            if "video_preview" in sys.modules:
-                sys.modules["video_preview"].stop_preview_scheduler()
+            import network_info
+            network_info.clear_tailscale_cache()
+            network_info.clear_local_ips_cache()
+        except Exception:
+            pass
+        try:
+            from services import places_trips_cache
+            places_trips_cache.invalidate_places()
+            places_trips_cache.invalidate_trips()
         except Exception:
             pass
 
-        for mod_name in (
-            "config", "storage", "database", "ffmpeg_utils",
-            "video_preview", "memories", "rewind", "network_info", "upload", "server",
-        ):
-            if mod_name in sys.modules:
-                importlib.reload(sys.modules[mod_name])
+        import server as _server_mod
+        cfg = load_config()
+        HOST = str(cfg.get("HOST") or "0.0.0.0")
+        PORT = int(cfg.get("PORT") or 8000)
+        fastapi_app = _server_mod.create_app("all")
 
-        from server import app as fastapi_app
-        from config import HOST, PORT
-
-        # Pre-flight port check
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        # Pre-flight port check (supports both IPv4 and IPv6 HOST values)
+        af = socket.AF_INET6 if ":" in HOST else socket.AF_INET
+        with socket.socket(af, socket.SOCK_STREAM) as s:
             try:
                 s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
                 s.bind((HOST, PORT))
@@ -4866,13 +6902,24 @@ class BackupServerApp(ctk.CTk, TkinterDnD.DnDWrapper):
             log_config=None,
             timeout_keep_alive=15,
         )
-        self._uvicorn_server = uvicorn.Server(ucfg)
+        uv_srv = uvicorn.Server(ucfg)
+        self._uvicorn_server = uv_srv
 
         def _run():
             try:
-                self._uvicorn_server.run()
+                uv_srv.run()
             except Exception as e:
                 add_log(f"Server error: {e}")
+            finally:
+                if self._uvicorn_server is uv_srv and self._server_running and not uv_srv.should_exit:
+                    self._server_running = False
+                    self._server_start_time = None
+                    add_log("Server stopped unexpectedly.")
+                    try:
+                        self.after(0, lambda: self._set_status(False))
+                        self.after(0, self._configure_server_button)
+                    except RuntimeError:
+                        pass
 
         self._server_thread = threading.Thread(target=_run, daemon=True)
         self._server_thread.start()
@@ -4919,22 +6966,30 @@ class BackupServerApp(ctk.CTk, TkinterDnD.DnDWrapper):
             def _build_discovery_payload() -> bytes:
                 cfg = load_config()
                 try:
-                    from upload import APP_VERSION as _app_version
+                    from version import APP_VERSION as _app_version
                 except Exception:
                     _app_version = "0.0.0+unknown"
                 try:
-                    from network_info import get_tailscale_network_info
+                    from network_info import (
+                        get_all_local_ips as _net_local_ips,
+                        get_discovery_port as _net_discovery_port,
+                        get_tailscale_network_info,
+                    )
                     _ts_info = get_tailscale_network_info()
+                    _all_ips = _net_local_ips() or get_all_local_ips()
+                    _adv_port = _net_discovery_port()
                 except Exception:
                     _ts_info = None
+                    _all_ips = get_all_local_ips()
+                    _adv_port = port
                 return json.dumps({
                     "status": "ok",
                     "server_id": cfg.get("SERVER_ID", ""),
                     "name": cfg.get("DESKTOP_NAME") or socket.gethostname(),
                     "hostname": f"{socket.gethostname()}.local",
                     "version": _app_version,
-                    "all_ips": get_all_local_ips(),
-                    "port": port,
+                    "all_ips": _all_ips,
+                    "port": _adv_port,
                     "tailscale": _ts_info,
                 }).encode("utf-8")
 

@@ -58,7 +58,13 @@ async def lifespan(app: FastAPI):
     token_limit = _positive_int_env("API_THREADPOOL_WORKERS", default_threads)
     anyio.to_thread.current_default_thread_limiter().total_tokens = token_limit
     executor = ThreadPoolExecutor(max_workers=token_limit)
-    asyncio.get_running_loop().set_default_executor(executor)
+    running_loop = asyncio.get_running_loop()
+    running_loop.set_default_executor(executor)
+    try:
+        from services.ws_service import set_main_event_loop
+        set_main_event_loop(running_loop)
+    except Exception:
+        pass
     logger.info(
         "Configured API blocking-work pool with %s threads per process (SERVICE_ROLE=%s).",
         token_limit,
@@ -161,6 +167,11 @@ async def lifespan(app: FastAPI):
             except asyncio.CancelledError:
                 pass
         executor.shutdown(wait=False)
+        try:
+            from services.ws_service import set_main_event_loop
+            set_main_event_loop(None)
+        except Exception:
+            pass
         if role in ("all", "app"):
             try:
                 memories.release_scan_leader_if_held()
@@ -220,14 +231,18 @@ def create_app(service_role: str | None = None) -> FastAPI:
         # nginx routes those to sync_api so they are not exercised on app workers.
         application.include_router(legacy_router, include_in_schema=False)
 
-        # Web Admin Panel — zero-build SPA served at /admin
+        # User-facing web app and Web Admin Panel — separate zero-build SPAs.
         web_admin_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web_admin")
         if os.path.isdir(web_admin_dir):
             application.mount("/admin", StaticFiles(directory=web_admin_dir, html=True), name="web_admin")
 
+        web_app_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web_app")
+        if os.path.isdir(web_app_dir):
+            application.mount("/app", StaticFiles(directory=web_app_dir, html=True), name="web_app")
+
             @application.get("/", include_in_schema=False)
             async def root_redirect():
-                return RedirectResponse(url="/admin", status_code=302)
+                return RedirectResponse(url="/app", status_code=302)
 
     return application
 

@@ -81,7 +81,7 @@ function ensureWidgetReceiver(androidManifest, packageName) {
 }
 
 function getAndroidPackageName(config) {
-  return config.android?.package || 'com.abirsupta.phonebackup';
+  return config.android?.package || 'com.aabirshupto.phonebackup';
 }
 
 function getPackagePath(packageName) {

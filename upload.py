@@ -38,7 +38,7 @@ from repositories.device_repo import (
     upsert_device,
     set_device_username,
     ensure_device_token,
-    verify_device_token,
+    verify_registered_device_token,
 )
 from repositories.file_repo import (
     batch_check_files,
@@ -165,7 +165,7 @@ def verify_auth(authorization: str | None, device_id: str | None = None) -> None
     if token == current_key:
         return
 
-    if device_id and verify_device_token(device_id, token):
+    if device_id and verify_registered_device_token(device_id, token):
         return
 
     raise HTTPException(status_code=401, detail="Unauthorized")

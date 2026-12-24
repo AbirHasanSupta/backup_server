@@ -90,33 +90,37 @@ async def websocket_endpoint(websocket: WebSocket, client_id: str):
     await manager.connect(client_id, websocket)
 
     # Subscribe to Redis channels for cross-process event broadcasting
-    redis_client = get_redis_client()
+    from services.redis_service import get_redis_pubsub_client
+    redis_client = get_redis_pubsub_client()
     redis_task = None
 
     if redis_client:
-        pubsub = redis_client.pubsub()
-        pubsub.subscribe(f"channel:{client_id}", "channel:broadcast")
+        try:
+            pubsub = redis_client.pubsub()
+            await asyncio.to_thread(pubsub.subscribe, f"channel:{client_id}", "channel:broadcast")
 
-        async def redis_listener():
-            try:
-                while True:
-                    msg = await asyncio.to_thread(pubsub.get_message, ignore_subscribe_messages=True, timeout=1.0)
-                    if msg and msg.get("type") == "message":
-                        raw_data = msg.get("data")
-                        if isinstance(raw_data, bytes):
-                            raw_data = raw_data.decode("utf-8", errors="replace")
-                        if isinstance(raw_data, str):
-                            await websocket.send_text(raw_data)
-                    await asyncio.sleep(0.05)
-            except Exception:
-                pass
-            finally:
+            async def redis_listener():
                 try:
-                    pubsub.close()
+                    while True:
+                        msg = await asyncio.to_thread(pubsub.get_message, ignore_subscribe_messages=True, timeout=1.0)
+                        if msg and msg.get("type") == "message":
+                            raw_data = msg.get("data")
+                            if isinstance(raw_data, bytes):
+                                raw_data = raw_data.decode("utf-8", errors="replace")
+                            if isinstance(raw_data, str):
+                                await websocket.send_text(raw_data)
+                        await asyncio.sleep(0.05)
                 except Exception:
                     pass
+                finally:
+                    try:
+                        pubsub.close()
+                    except Exception:
+                        pass
 
-        redis_task = asyncio.create_task(redis_listener())
+            redis_task = asyncio.create_task(redis_listener())
+        except Exception as exc:
+            logger.warning("Redis pubsub subscribe failed for %s: %s", client_id, exc)
 
     try:
         while True:
