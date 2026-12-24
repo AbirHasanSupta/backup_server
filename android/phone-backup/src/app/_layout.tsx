@@ -46,6 +46,7 @@ import { AppColors, Radius, Shadows, TextScale } from '@/constants/theme';
 import { AppIcon } from '@/components/AppIcon';
 import { AppThemeProvider, useAppTheme } from '@/hooks/use-app-theme';
 import { ToastProvider } from '@/components/ui/Toast';
+import { P2PPairingRequestSheet } from '@/components/P2PPairingRequestSheet';
 import Animated, {
   useSharedValue,
   useAnimatedStyle,
@@ -191,6 +192,7 @@ export default function RootLayout() {
         <AppThemeProvider>
           <ToastProvider>
             <RootLayoutContent />
+            <P2PPairingRequestSheet />
           </ToastProvider>
         </AppThemeProvider>
       </SafeAreaProvider>

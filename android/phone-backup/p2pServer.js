@@ -1,4 +1,4 @@
-import { NativeModules, DeviceEventEmitter, Platform, Alert } from 'react-native';
+import { NativeModules, DeviceEventEmitter, Platform } from 'react-native';
 import * as MediaLibrary from 'expo-media-library/legacy';
 import {
   isP2PEnabled,
@@ -9,7 +9,6 @@ import {
   getLocalP2PFeed,
 } from './p2pSettings';
 import { showNewSharePostNotification, showDevicePairedNotification } from './notificationService';
-import { notifyPairAccepted } from './p2pClient';
 
 const P2PServerModule = NativeModules.PhoneBackupP2PServer;
 
@@ -171,10 +170,12 @@ export function initializeP2PServer() {
 
   let _activePairingPin = null;
 
-  // 2. Listen for incoming pairing requests
-  DeviceEventEmitter.addListener('p2p_pair_request', (data) => {
-    DeviceEventEmitter.emit('p2p-pair-requested', data);
+  DeviceEventEmitter.addListener('p2p-pair-request-dismissed', () => {
+    _activePairingPin = null;
+  });
 
+  // 2. Listen for incoming pairing requests — UI handled by global P2PPairingRequestSheet
+  DeviceEventEmitter.addListener('p2p_pair_request', (data) => {
     // Suppress duplicate popup for the same PIN / peer if already showing
     const activeKey = data.pin || data.deviceId;
     if (_activePairingPin && _activePairingPin === activeKey) {
@@ -185,56 +186,7 @@ export function initializeP2PServer() {
       if (_activePairingPin === activeKey) _activePairingPin = null;
     }, 60_000);
 
-    const displayName = data.username ? `${data.username} (${data.deviceName})` : data.deviceName || 'Nearby Device';
-    Alert.alert(
-      'Nearby Device Pairing Request',
-      `"${displayName}" wants to pair with your phone for direct Wi-Fi transfers.\n\nVerification PIN: ${data.pin}`,
-      [
-        {
-          text: 'Reject',
-          style: 'cancel',
-          onPress: () => {
-            _activePairingPin = null;
-          },
-        },
-        {
-          text: 'Accept & Pair',
-          onPress: async () => {
-            _activePairingPin = null;
-            try {
-              const peerToSave = {
-                peerId: data.deviceId,
-                deviceName: data.deviceName || 'Nearby Peer',
-                username: data.username || '',
-                ip: data.ip || '',
-                port: data.port || 8088,
-                pairedAt: Date.now(),
-                lastSeen: Date.now(),
-              };
-              await savePairedPeer(peerToSave);
-
-              // Bidirectional mutual pairing: notify requesting peer so they automatically pair too
-              const localIdentity = await getLocalPeerIdentity();
-              if (data.ip) {
-                notifyPairAccepted(data.ip, data.port || 8088, localIdentity, data.pin).catch(() => {});
-              }
-
-              showDevicePairedNotification(displayName).catch(() => {});
-              DeviceEventEmitter.emit('p2p-peer-paired', peerToSave);
-              DeviceEventEmitter.emit('p2p-peers-updated');
-            } catch (err) {
-              console.warn('[P2PServer] Failed to save paired peer:', err);
-            }
-          },
-        },
-      ],
-      {
-        cancelable: true,
-        onDismiss: () => {
-          _activePairingPin = null;
-        },
-      }
-    );
+    DeviceEventEmitter.emit('p2p-pair-requested', data);
   });
 
   // 3. Listen for pairing accepted callbacks from peers (mutual pairing)
