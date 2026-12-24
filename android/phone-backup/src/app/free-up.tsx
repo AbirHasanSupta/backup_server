@@ -7,9 +7,7 @@ import {
   ActivityIndicator,
   StatusBar,
   FlatList,
-  Alert,
   RefreshControl,
-  Modal,
   TextInput,
   ScrollView,
   BackHandler,
@@ -21,7 +19,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Animated, { FadeInDown } from 'react-native-reanimated';
 import { AppColors, Spacing, Radius, TextScale, Shadows } from '@/constants/theme';
 import { AppIcon } from '@/components/AppIcon';
-import { AppBottomSheet } from '@/components/ui';
+import { AppBottomSheet, ConfirmDialog, useToast } from '@/components/ui';
 import { MediaLightbox, LightboxMediaItem } from '@/components/MediaLightbox';
 import { AnimatedPressable } from '@/components/AnimatedPressable';
 import { AnimatedListItem } from '@/components/AnimatedListItem';
@@ -138,7 +136,9 @@ export default function FreeUpScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { colors, isDark } = useAppTheme();
+  const { showToast } = useToast();
   const styles = useMemo(() => createStyles(colors), [colors]);
+  const [singleDeleteTarget, setSingleDeleteTarget] = useState<CandidateFile | null>(null);
 
   const [files, setFiles] = useState<CandidateFile[]>([]);
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -435,54 +435,52 @@ export default function FreeUpScreen() {
 
   const handleDeleteSingleFile = useCallback((file: CandidateFile) => {
     hapticMedium();
-    const name = getDisplayName(file);
-    const sizeStr = formatFreeUpBytes(file.size || 0);
+    setSingleDeleteTarget(file);
+  }, []);
 
-    Alert.alert(
-      'Delete from phone?',
-      `Remove "${name}" (${sizeStr}) from your device?\n\n✓ Safe to delete: Your backup copy on the server remains 100% intact.`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Delete',
-          style: 'destructive',
-          onPress: async () => {
-            try {
-              await FileSystem.deleteAsync(file.uri, { idempotent: true });
-              hapticSuccess();
+  const executeDeleteSingleFile = useCallback(async () => {
+    const file = singleDeleteTarget;
+    if (!file) return;
+    setSingleDeleteTarget(null);
+    try {
+      await FileSystem.deleteAsync(file.uri, { idempotent: true });
+      hapticSuccess();
 
-              const k = fileKey(file);
-              setFiles((prev) => prev.filter((f) => fileKey(f) !== k));
-              setSelected((prev) => {
-                const next = new Set(prev);
-                next.delete(k);
-                return next;
-              });
+      const k = fileKey(file);
+      setFiles((prev) => prev.filter((f) => fileKey(f) !== k));
+      setSelected((prev) => {
+        const next = new Set(prev);
+        next.delete(k);
+        return next;
+      });
 
-              markAsCleanedLocally([file.relativePath]).catch(() => {});
-              reportDeletedFiles([{
-                relativePath: file.relativePath,
-                size: file.size || 0,
-                file_id: file.file_id ?? undefined,
-              }]).catch(() => {});
+      markAsCleanedLocally([file.relativePath]).catch(() => {});
+      reportDeletedFiles([{
+        relativePath: file.relativePath,
+        size: file.size || 0,
+        file_id: file.file_id ?? undefined,
+      }]).catch(() => {});
 
-              const currentIndex = filteredAndSortedFiles.findIndex((f) => fileKey(f) === k);
-              const remaining = filteredAndSortedFiles.filter((f) => fileKey(f) !== k);
-              if (remaining.length > 0) {
-                const nextIdx = Math.min(currentIndex, remaining.length - 1);
-                openPreview(remaining[nextIdx]);
-              } else {
-                closePreview();
-              }
-            } catch {
-              hapticError();
-              Alert.alert('Could not delete', 'The file could not be deleted. Check folder permissions.');
-            }
-          },
-        },
-      ]
-    );
-  }, [filteredAndSortedFiles, openPreview, closePreview]);
+      const currentIndex = filteredAndSortedFiles.findIndex((f) => fileKey(f) === k);
+      const remaining = filteredAndSortedFiles.filter((f) => fileKey(f) !== k);
+      if (remaining.length > 0) {
+        const nextIdx = Math.min(currentIndex, remaining.length - 1);
+        openPreview(remaining[nextIdx]);
+      } else {
+        closePreview();
+      }
+      showToast({
+        type: 'success',
+        message: `Removed "${getDisplayName(file)}" from phone`,
+      });
+    } catch {
+      hapticError();
+      showToast({
+        type: 'error',
+        message: 'Could not delete file. Check folder permissions.',
+      });
+    }
+  }, [singleDeleteTarget, filteredAndSortedFiles, openPreview, closePreview, showToast]);
 
   // ─── Delete ──────────────────────────────────────────────────────────────
 
@@ -565,27 +563,24 @@ export default function FreeUpScreen() {
 
     if (succeeded.length === 0) {
       hapticError();
-      Alert.alert(
-        'Could not delete files',
-        `${failed.length} file${failed.length === 1 ? '' : 's'} could not be removed. Check folder permissions.`,
-        [{ text: 'OK' }]
-      );
+      showToast({
+        type: 'error',
+        message: `Could not delete ${failed.length} file${failed.length === 1 ? '' : 's'}. Check permissions.`,
+      });
     } else if (failed.length > 0) {
       hapticMedium();
-      Alert.alert(
-        'Partially freed',
-        `Freed ${formatFreeUpBytes(freedAccumulator)} from ${succeeded.length} file${succeeded.length === 1 ? '' : 's'}. ${failed.length} file${failed.length === 1 ? '' : 's'} could not be deleted.`,
-        [{ text: 'OK' }]
-      );
+      showToast({
+        type: 'warning',
+        message: `Freed ${formatFreeUpBytes(freedAccumulator)} (${succeeded.length} removed, ${failed.length} failed).`,
+      });
     } else {
       hapticSuccess();
-      Alert.alert(
-        'Storage freed',
-        `Successfully removed ${succeeded.length} file${succeeded.length === 1 ? '' : 's'} and reclaimed ${formatFreeUpBytes(freedAccumulator)} of phone storage. Your backups remain safe on the server.`,
-        [{ text: 'Great' }]
-      );
+      showToast({
+        type: 'success',
+        message: `Freed ${formatFreeUpBytes(freedAccumulator)} · ${succeeded.length} file${succeeded.length === 1 ? '' : 's'} removed.`,
+      });
     }
-  }, [closePreview, files, selectedFiles]);
+  }, [closePreview, files, selectedFiles, showToast]);
 
   // ─── Render Item ──────────────────────────────────────────────────────────
 
@@ -1036,50 +1031,32 @@ export default function FreeUpScreen() {
       )}
 
       {/* Confirmation Dialog Modal */}
-      <Modal visible={confirmVisible} transparent animationType="fade" onRequestClose={() => setConfirmVisible(false)}>
-        <TouchableOpacity
-          style={styles.modalOverlay}
-          activeOpacity={1}
-          onPress={() => setConfirmVisible(false)}
-          accessibilityRole="button"
-          accessibilityLabel="Cancel deletion"
-        >
-          <TouchableOpacity activeOpacity={1} onPress={() => {}} style={[styles.modalCard, { backgroundColor: colors.surface }]}>
-            <View style={[styles.modalIconWrap, { backgroundColor: colors.errorSoft }]}>
-              <AppIcon androidName="delete_forever" iosName="trash.fill" color={colors.error} size={28} fallback="🗑" />
-            </View>
-            <Text style={styles.modalTitle}>
-              Delete {selectedFiles.length} backed-up file{selectedFiles.length === 1 ? '' : 's'}?
-            </Text>
-            <Text style={styles.modalBody}>
-              This will permanently remove {selectedFiles.length === 1 ? 'this file' : `these ${selectedFiles.length} files`} from your phone to free{' '}
-              <Text style={{ fontWeight: '800', color: colors.text }}>{formatFreeUpBytes(selectedBytes)}</Text>.
-              {'\n\n'}
-              <Text style={{ color: colors.success, fontWeight: '700' }}>Safe to delete:</Text> Your backup copies on your server remain 100% intact and unaffected.
-            </Text>
-            <View style={styles.modalActions}>
-              <TouchableOpacity
-                style={[styles.modalBtn, styles.modalBtnCancel, { borderColor: colors.surfaceBorder }]}
-                onPress={() => { hapticLight(); setConfirmVisible(false); }}
-                accessibilityRole="button"
-                accessibilityLabel="Cancel"
-              >
-                <Text style={[styles.modalBtnText, { color: colors.textSecondary }]}>Cancel</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[styles.modalBtn, styles.modalBtnDelete, { backgroundColor: colors.error }]}
-                onPress={handleConfirmDelete}
-                accessibilityRole="button"
-                accessibilityLabel={`Free up ${formatFreeUpBytes(selectedBytes)}`}
-              >
-                <Text style={[styles.modalBtnText, { color: colors.white }]}>
-                  Free up {formatFreeUpBytes(selectedBytes)}
-                </Text>
-              </TouchableOpacity>
-            </View>
-          </TouchableOpacity>
-        </TouchableOpacity>
-      </Modal>
+      <ConfirmDialog
+        visible={confirmVisible}
+        title={`Delete ${selectedFiles.length} backed-up file${selectedFiles.length === 1 ? '' : 's'}?`}
+        message={`This will permanently remove ${selectedFiles.length === 1 ? 'this file' : `these ${selectedFiles.length} files`} from your phone to free ${formatFreeUpBytes(selectedBytes)}.\n\nSafe to delete: Your backup copies on the server remain 100% intact.`}
+        confirmLabel={`Free up ${formatFreeUpBytes(selectedBytes)}`}
+        tone="danger"
+        icon="delete_forever"
+        iosIcon="trash.fill"
+        onCancel={() => {
+          hapticLight();
+          setConfirmVisible(false);
+        }}
+        onConfirm={() => { void handleConfirmDelete(); }}
+      />
+
+      <ConfirmDialog
+        visible={singleDeleteTarget !== null}
+        title="Delete from phone?"
+        message={`Remove "${singleDeleteTarget ? getDisplayName(singleDeleteTarget) : ''}" (${formatFreeUpBytes(singleDeleteTarget?.size || 0)}) from your device?\n\nSafe to delete: Your backup copy on the server remains 100% intact.`}
+        confirmLabel="Delete"
+        tone="danger"
+        icon="delete_forever"
+        iosIcon="trash.fill"
+        onCancel={() => setSingleDeleteTarget(null)}
+        onConfirm={() => { void executeDeleteSingleFile(); }}
+      />
 
       {/* Sort Option Sheet */}
       <AppBottomSheet

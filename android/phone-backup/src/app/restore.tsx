@@ -2186,7 +2186,10 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
     } catch (e: any) {
       if (generation !== sharedSourcesGen.current || !restoreMountedRef.current) return;
       if (sourceModeRef.current === 'shared') {
-        Alert.alert('Shared Folders', sanitizeErrorMessage(e, 'Server unreachable — check that the desktop server is running.'));
+        showToast({
+          type: 'error',
+          message: sanitizeErrorMessage(e, 'Server unreachable — check that the desktop server is running.'),
+        });
       }
       setSharedSources([]);
       setSelectedSourceId(null);
@@ -2195,7 +2198,7 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
         setIsLoadingSources(false);
       }
     }
-  }, []);
+  }, [showToast]);
 
   const handleAddDriveFolder = useCallback(async (link: string, apiKey: string) => {
     const source = await addGoogleDriveSource(link, '', apiKey);
@@ -2239,10 +2242,10 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
             setSearchResults([]);
             setIsSearching(false);
           }
-        }).catch(() => Alert.alert('Could not remove folder', 'Please try again.'));
+        }).catch(() => showToast({ type: 'error', message: 'Could not remove folder. Please try again.' }));
       } },
     ]);
-  }, [selectedSourceId]);
+  }, [selectedSourceId, showToast]);
 
   // Server connection check: fast probe (≤1500ms) with mutual exclusivity (server vs p2p)
   const checkServer = useCallback(async (alive?: () => boolean) => {
@@ -2438,12 +2441,12 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
       } catch (err: any) {
         if (generation !== searchGenRef.current || !restoreMountedRef.current) return;
         setSearchResults([]);
-        Alert.alert('Search Failed', sanitizeErrorMessage(err, 'Could not search files on server.'));
+        showToast({ type: 'error', message: sanitizeErrorMessage(err, 'Could not search files on server.') });
       } finally {
         if (generation === searchGenRef.current && restoreMountedRef.current) setIsSearching(false);
       }
     }, 350);
-  }, [isFeedMode, sourceMode, selectedSourceId]);
+  }, [isFeedMode, sourceMode, selectedSourceId, showToast]);
 
   useEffect(() => {
     return () => {
@@ -2676,7 +2679,7 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
     if (fetchingRef.current || isDownloading) return;
     if (!opts?.ignoreOffline && isOffline && !isFeedMode && !isLocalDriveSelection) return;
     if (sourceMode === 'shared' && !selectedSourceId) {
-      if (!opts?.quiet) Alert.alert('No Source', 'Please select a shared folder first.');
+      if (!opts?.quiet) showToast({ type: 'warning', message: 'Select a shared folder first.' });
       return;
     }
     fetchingRef.current = true;
@@ -2782,13 +2785,13 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
       }
     } catch (error: any) {
       if (restoreMountedRef.current && !opts?.quiet) {
-        Alert.alert('Fetch Failed', sanitizeErrorMessage(error, 'Could not fetch files from server.'));
+        showToast({ type: 'error', message: sanitizeErrorMessage(error, 'Could not fetch files from server.') });
       }
     } finally {
       fetchingRef.current = false;
       if (restoreMountedRef.current) setIsFetching(false);
     }
-  }, [isOffline, isDownloading, sourceMode, selectedSourceId, isFeedMode, sortField, sortDir, loadServerConfig, isLocalDriveSelection]);
+  }, [isOffline, isDownloading, sourceMode, selectedSourceId, isFeedMode, sortField, sortDir, loadServerConfig, isLocalDriveSelection, showToast]);
 
   // Real-time listener: refresh feed and update social metrics live
   useEffect(() => {
@@ -3384,7 +3387,7 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
           next.delete(nodeKey);
           return next;
         });
-        Alert.alert('Load Failed', sanitizeErrorMessage(err, 'Could not load this folder.'));
+        showToast({ type: 'error', message: sanitizeErrorMessage(err, 'Could not load this folder.') });
         return false;
       } finally {
         expandingFoldersRef.current.delete(nodeKey);
@@ -3399,7 +3402,7 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
       return next;
     });
     return true;
-  }, [expandedKeys, tree, sourceMode, selectedSourceId]);
+  }, [expandedKeys, tree, sourceMode, selectedSourceId, showToast]);
 
   const handleGridOpenFolder = useCallback(async (node: TreeNode) => {
     if (!node.isFolder) return;
@@ -3602,7 +3605,7 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
       if (reachableNow) {
         setServerStatus('connected');
       } else {
-        Alert.alert('Offline', 'Connect to a server before downloading files.');
+        showToast({ type: 'warning', message: 'Connect to a server before downloading files.' });
         return;
       }
     }
@@ -3769,14 +3772,17 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
       if (failed > 0) parts.push(`${failed} failed`);
       if (saved > 0) hapticSuccess();
       else if (failed > 0) hapticError();
-      Alert.alert('Restore Complete', parts.join('\n') || 'Nothing was downloaded.');
+      showToast({
+        type: failed > 0 ? 'warning' : saved > 0 ? 'success' : 'info',
+        message: parts.join(' · ') || 'Nothing was downloaded.',
+      });
       setSelectedPaths(new Set());
       setSelectionMode(false);
     } catch (e) {
       if (!downloadActiveRef.current || !restoreMountedRef.current) return;
       console.warn('Restore download aborted:', e);
       hapticError();
-      Alert.alert('Restore Failed', sanitizeErrorMessage(e, 'Could not complete the download.'));
+      showToast({ type: 'error', message: sanitizeErrorMessage(e, 'Could not complete the download.') });
     } finally {
       downloadActiveRef.current = false;
       if (restoreMountedRef.current) {
@@ -3784,7 +3790,7 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
         setDownloadProgress(null);
       }
     }
-  }, [filesByPath, sourceMode, selectedSourceId, sharedSources]);
+  }, [filesByPath, sourceMode, selectedSourceId, sharedSources, showToast]);
 
   const handleDownloadSingle = useCallback(async (file: RemoteFile) => {
     closePreview();
@@ -3868,10 +3874,10 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
 
       if (failedDiskPaths.length > 0) {
         hapticError();
-        Alert.alert(
-          'Completed with warnings',
-          `Removed ${removedDb} database ${removedDb === 1 ? 'entry' : 'entries'} and deleted ${deletedDiskCount} ${deletedDiskCount === 1 ? 'file' : 'files'} from disk, but ${failedDiskPaths.length} ${failedDiskPaths.length === 1 ? 'file' : 'files'} could not be deleted from disk.`
-        );
+        showToast({
+          type: 'warning',
+          message: `Removed ${removedDb}, deleted ${deletedDiskCount}, ${failedDiskPaths.length} failed.`,
+        });
       } else {
         hapticSuccess();
         const affected = deleteDisk ? (deletedDiskCount || removedDb) : removedDb;
@@ -3884,20 +3890,20 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
     } catch (err: any) {
       if (!restoreMountedRef.current) return;
       hapticError();
-      Alert.alert(
-        deleteDisk ? 'Delete Failed' : 'Remove Failed',
-        sanitizeErrorMessage(err, deleteDisk ? 'Could not delete selected files from disk.' : 'Could not remove selected files from the list.')
-      );
+      showToast({
+        type: 'error',
+        message: sanitizeErrorMessage(err, deleteDisk ? 'Could not delete selected files from disk.' : 'Could not remove selected files from the list.'),
+      });
     } finally {
       if (restoreMountedRef.current) setIsManagingFiles(false);
     }
-  }, [isPhoneBackupMode, isManagingFiles, selectedPaths, searchQuery, handleFetch, showManageFeedback]);
+  }, [isPhoneBackupMode, isManagingFiles, selectedPaths, searchQuery, handleFetch, showManageFeedback, showToast]);
 
   const handleConfirmManageFiles = useCallback((deleteDisk: boolean) => {
     setManageMenuVisible(false);
     if (!isPhoneBackupMode || isManagingFiles || selectedPaths.size === 0) return;
     if (isOffline) {
-      Alert.alert('Server Offline', 'Connect to the backup server to manage Phone backup files.');
+      showToast({ type: 'warning', message: 'Connect to the backup server to manage files.' });
       return;
     }
     const count = selectedPaths.size;
@@ -3921,7 +3927,7 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
         ]
       );
     }
-  }, [isPhoneBackupMode, isManagingFiles, selectedPaths.size, isOffline, executeManageSelectedFiles]);
+  }, [isPhoneBackupMode, isManagingFiles, selectedPaths.size, isOffline, executeManageSelectedFiles, showToast]);
 
   const selectedVideoFiles = useMemo<RemoteFile[]>(() => {
     if (selectedPaths.size === 0) return [];
@@ -4022,7 +4028,7 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
     hapticSelection();
     const cfg = serverConfig || await getConfig().catch(() => null);
     if (!cfg && videos.some(file => !file.uri)) {
-      Alert.alert('Server unavailable', 'Connect to the server to play these shared videos.');
+      showToast({ type: 'warning', message: 'Connect to the server to play these shared videos.' });
       return;
     }
     const reels: ReelItem[] = videos.map((file, idx) => {
@@ -4057,7 +4063,7 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
     });
     setCustomReelsSession({ reels, title: 'Post videos', sourceMode: 'phone', timestamp: Date.now() });
     router.push({ pathname: '/reels', params: { custom: String(Date.now()) } });
-  }, [serverConfig, selectedSourceId, router]);
+  }, [serverConfig, selectedSourceId, router, showToast]);
 
 
   const warmPreviewUrl = useMemo(() => {
@@ -4808,7 +4814,7 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
         const onSharePress = () => {
           hapticLight();
           if (selectedPaths.size > MAX_SHARE_POST_FILES) {
-            Alert.alert('Too many files', `You can share up to ${MAX_SHARE_POST_FILES} files in a single post.`);
+            showToast({ type: 'warning', message: `You can share up to ${MAX_SHARE_POST_FILES} files in a single post.` });
             return;
           }
           setShareModalVisible(true);

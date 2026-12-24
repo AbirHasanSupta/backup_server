@@ -5,7 +5,6 @@ import {
   ScrollView,
   StyleSheet,
   StatusBar,
-  Alert,
   DeviceEventEmitter,
   RefreshControl,
   TouchableOpacity,
@@ -45,7 +44,7 @@ import { AppColors, Spacing, Radius, TextScale, BottomTabInset, Shadows } from '
 import { SyncProgressRing, SyncPhase } from '@/components/SyncProgressRing';
 import { StatCard } from '@/components/StatCard';
 import { AppIcon } from '@/components/AppIcon';
-import { AppBottomSheet } from '@/components/ui';
+import { AppBottomSheet, useToast } from '@/components/ui';
 import { AnimatedPressable } from '@/components/AnimatedPressable';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { useCollapsibleHeader } from '@/hooks/useCollapsibleHeader';
@@ -164,6 +163,7 @@ export default function HomeScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { colors, isDark } = useAppTheme();
+  const { showToast } = useToast();
   const styles = useMemo(() => createStyles(colors), [colors]);
 
   const [syncing, setSyncing] = useState(false);
@@ -601,11 +601,12 @@ export default function HomeScreen() {
 
     const ip = await getServerIp();
     if (!ip) {
-      Alert.alert(
-        'No server configured',
-        'Open Settings to enter your server IP address, or use Discover to find it on your network.',
-        [{ text: 'OK' }]
-      );
+      showToast({
+        type: 'warning',
+        message: 'Connect a server in Settings to start backing up.',
+        actionLabel: 'Settings',
+        onAction: () => router.push('/settings'),
+      });
       return;
     }
 
@@ -613,34 +614,36 @@ export default function HomeScreen() {
       const status = await checkDeviceConnection();
       if (!status.connected) {
         setServerStatus('removed');
-        Alert.alert(
-          'Device disconnected',
-          'This phone was removed from the desktop app. Open Settings to connect again.',
-          [{ text: 'OK' }]
-        );
+        showToast({
+          type: 'error',
+          message: 'Device removed from server — reconnect in Settings.',
+          actionLabel: 'Settings',
+          onAction: () => router.push('/settings'),
+        });
         return;
       }
       setServerStatus('connected');
     } catch {
       const mode = await getConnectionMode();
       setServerStatus('disconnected');
-      Alert.alert(
-        'Server unreachable',
-        mode === 'private-network'
-          ? 'Make sure the desktop app is running and both devices are connected to Tailscale or WireGuard.'
-          : 'Make sure the desktop app is running and both devices are on the same Wi-Fi network.',
-        [{ text: 'OK' }]
-      );
+      showToast({
+        type: 'error',
+        message:
+          mode === 'private-network'
+            ? 'Server unreachable — check Tailscale/WireGuard.'
+            : 'Server unreachable — check Wi-Fi and server.',
+      });
       return;
     }
 
     const folders = await getFolders();
     if (folders.length === 0) {
-      Alert.alert(
-        'No folders selected',
-        'Open Folders and add at least one folder before starting a backup.',
-        [{ text: 'OK' }]
-      );
+      showToast({
+        type: 'warning',
+        message: 'Add at least one folder before backing up.',
+        actionLabel: 'Folders',
+        onAction: () => router.push('/folders'),
+      });
       return;
     }
 
