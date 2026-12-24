@@ -18,7 +18,6 @@ import {
   DeviceEventEmitter,
 } from 'react-native';
 import { Image } from 'expo-image';
-import { useEvent } from 'expo';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -26,6 +25,12 @@ import { Spacing, Radius, TextScale, Shadows } from '@/constants/theme';
 import { AppIcon } from '@/components/AppIcon';
 import { CommentsSheet } from '@/components/CommentsSheet';
 import { ReelSettingsSheet } from '@/components/ReelSettingsSheet';
+import {
+  ReelVideoPlayer,
+  isExpoVideoAvailable,
+  formatReelTime as formatMediaTime,
+  reelProgressStyles as progressStyles,
+} from '@/components/ReelVideoPlayer';
 import { ConfirmDialog, GradientScrim, useToast } from '@/components/ui';
 import { formatRelativeOrLocal } from '@/utils/dateFormat';
 import { ShareModal } from '@/components/ShareModal';
@@ -54,17 +59,7 @@ const { width: SCREEN_W, height: SCREEN_H } = Dimensions.get('window');
 // tab bar to keep the scrubber out of the system gesture area.
 const SEEK_DOCK_HEIGHT = 48;
 
-// ─── Optional expo-video ──────────────────────────────────────────────────────
-
-type ExpoVideoModule = typeof import('expo-video');
-type VideoSource = import('expo-video').VideoSource;
-let expoVideoModule: ExpoVideoModule | null = null;
-try {
-  /* eslint-disable-next-line @typescript-eslint/no-require-imports */
-  expoVideoModule = require('expo-video') as ExpoVideoModule;
-} catch {
-  console.warn('[SavedReels] expo-video unavailable – falling back to thumbnail-only view');
-}
+const expoVideoModule = isExpoVideoAvailable;
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -121,237 +116,8 @@ const SEGMENTS: { id: LibrarySegment; label: string; androidIcon: string; iosIco
 const MUTED_KEY = 'reels_muted_v1';
 const AUTO_SCROLL_KEY = 'reels_auto_scroll_v1';
 
-function formatMediaTime(sec: number): string {
-  const s = Math.max(0, Math.floor(sec || 0));
-  const m = Math.floor(s / 60);
-  return `${m}:${String(s % 60).padStart(2, '0')}`;
-}
-
 function formatTimeAgo(ts: number): string {
   return formatRelativeOrLocal(ts);
-}
-
-// ─── Progress bar styles ──────────────────────────────────────────────────────
-
-const progressStyles = StyleSheet.create({
-  track: {
-    height: 2.5,
-    width: '100%',
-    backgroundColor: 'rgba(255, 255, 255, 0.25)',
-    position: 'relative',
-    justifyContent: 'center',
-  },
-  trackActive: {
-    height: 6,
-    backgroundColor: 'rgba(255, 255, 255, 0.4)',
-  },
-  fill: {
-    height: '100%',
-    backgroundColor: '#FFFFFF',
-  },
-  fillActive: {
-    backgroundColor: '#FFFFFF',
-  },
-  thumb: {
-    position: 'absolute',
-    width: 14,
-    height: 14,
-    borderRadius: 7,
-    backgroundColor: '#FFFFFF',
-    top: '50%',
-    marginTop: -7,
-    marginLeft: -7,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.8,
-    shadowRadius: 4,
-    elevation: 6,
-  },
-});
-
-// ─── Full-screen Video Player Component ──────────────────────────────────────
-
-type VideoPlayerProps = {
-  uri: string;
-  isActive: boolean;
-  isPlaying: boolean;
-  speed: number;
-  muted: boolean;
-  autoScroll?: boolean;
-  onPlaybackComplete?: () => void;
-  onProgress: (current: number, total: number) => void;
-  onReady: () => void;
-  playerRef?: React.RefObject<any>;
-};
-
-function VideoPlayer({
-  uri,
-  isActive,
-  isPlaying,
-  speed,
-  muted,
-  autoScroll = false,
-  onPlaybackComplete,
-  onProgress,
-  onReady,
-  playerRef,
-}: VideoPlayerProps) {
-  const mod = expoVideoModule!;
-
-  const source = useMemo<VideoSource>(() => ({
-    uri,
-    useCaching: true,
-    contentType: 'progressive',
-  }), [uri]);
-
-  const player = mod.useVideoPlayer(source, (p) => {
-    p.loop = !autoScroll;
-    p.muted = muted;
-    p.preservesPitch = true;
-    p.bufferOptions = {
-      preferredForwardBufferDuration: 25,
-      minBufferForPlayback: 0.25,
-      prioritizeTimeOverSizeThreshold: true,
-    };
-  });
-
-  const { status } = useEvent(player, 'statusChange', { status: player.status });
-  const readyFiredRef = useRef(false);
-  const onReadyRef = useRef(onReady);
-  const onProgressRef = useRef(onProgress);
-  const onPlaybackCompleteRef = useRef(onPlaybackComplete);
-  const completionFiredRef = useRef(false);
-  const hasFinishedRef = useRef(false);
-
-  useEffect(() => {
-    if (playerRef) playerRef.current = player;
-  }, [player, playerRef]);
-
-  useEffect(() => {
-    onReadyRef.current = onReady;
-    onProgressRef.current = onProgress;
-    onPlaybackCompleteRef.current = onPlaybackComplete;
-  }, [onReady, onProgress, onPlaybackComplete]);
-
-  useEffect(() => {
-    try {
-      player.loop = !autoScroll;
-    } catch {}
-  }, [autoScroll, player]);
-
-  useEffect(() => {
-    completionFiredRef.current = false;
-    hasFinishedRef.current = false;
-  }, [uri]);
-
-  useEffect(() => {
-    if (!autoScroll || !isActive) return;
-    const sub = (player as any)?.addListener?.('playToEnd', () => {
-      hasFinishedRef.current = true;
-      if (!completionFiredRef.current) {
-        completionFiredRef.current = true;
-        onPlaybackCompleteRef.current?.();
-      }
-    });
-    return () => {
-      sub?.remove?.();
-    };
-  }, [player, autoScroll, isActive]);
-
-  useEffect(() => {
-    if (status === 'readyToPlay') {
-      if (!readyFiredRef.current) {
-        readyFiredRef.current = true;
-        onReadyRef.current();
-      }
-    }
-    if (isActive && isPlaying && status === 'readyToPlay') {
-      try {
-        const dur = player.duration || 0;
-        const cur = player.currentTime || 0;
-        if (hasFinishedRef.current || (dur > 0 && cur >= dur - 0.5)) {
-          player.currentTime = 0;
-          hasFinishedRef.current = false;
-        }
-        player.play();
-      } catch {}
-    } else {
-      try { player.pause(); } catch {}
-    }
-  }, [status, isActive, isPlaying, player]);
-
-  // Unmount cleanup: always pause to prevent ghost audio
-  useEffect(() => {
-    return () => {
-      try { player.pause(); } catch {}
-    };
-  }, [player]);
-
-  useEffect(() => {
-    readyFiredRef.current = false;
-  }, [uri]);
-
-  useEffect(() => {
-    if (!isActive || !isPlaying) return;
-    const interval = setInterval(() => {
-      try {
-        const dur = player.duration || 0;
-        const cur = player.currentTime || 0;
-        if (dur > 0) {
-          onProgressRef.current(cur, dur);
-          if (autoScroll && dur > 1.0 && cur >= dur - 0.25) {
-            hasFinishedRef.current = true;
-            if (!completionFiredRef.current) {
-              completionFiredRef.current = true;
-              onPlaybackCompleteRef.current?.();
-            }
-          }
-          if (cur < dur - 1.0) {
-            completionFiredRef.current = false;
-            hasFinishedRef.current = false;
-          }
-        }
-      } catch {}
-    }, 200);
-    return () => clearInterval(interval);
-  }, [player, isActive, isPlaying, autoScroll]);
-
-  useEffect(() => {
-    try {
-      player.preservesPitch = true;
-      player.playbackRate = speed;
-      if (isActive && isPlaying) {
-        completionFiredRef.current = false;
-        const dur = player.duration || 0;
-        const cur = player.currentTime || 0;
-        if (hasFinishedRef.current || (dur > 0 && cur >= dur - 0.5)) {
-          player.currentTime = 0;
-          hasFinishedRef.current = false;
-        }
-        player.play();
-      } else {
-        player.pause();
-        const dur = player.duration || 0;
-        const cur = player.currentTime || 0;
-        if (dur > 0 && cur >= dur - 0.5) {
-          hasFinishedRef.current = true;
-        }
-      }
-    } catch {}
-  }, [speed, player, isActive, isPlaying]);
-
-  useEffect(() => {
-    try { player.muted = muted; } catch {}
-  }, [muted, player]);
-
-  return (
-    <mod.VideoView
-      player={player}
-      style={StyleSheet.absoluteFill}
-      contentFit="contain"
-      nativeControls={false}
-    />
-  );
 }
 
 // ─── Saved Reel Fullscreen Card ──────────────────────────────────────────────
@@ -683,7 +449,7 @@ function SavedReelCardBase({
       ) : null}
 
       {expoVideoModule && videoUrl && isMounted ? (
-        <VideoPlayer
+        <ReelVideoPlayer
           uri={videoUrl}
           isActive={isActive}
           isPlaying={isPlaying && isActive}
