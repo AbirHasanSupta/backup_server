@@ -3,6 +3,7 @@ import { View, Text, StyleSheet } from 'react-native';
 import Animated, {
   Easing,
   useAnimatedStyle,
+  useReducedMotion,
   useSharedValue,
   withRepeat,
   withSequence,
@@ -37,6 +38,7 @@ export function SyncProgressRing({
   checkTotal = 0,
 }: Props) {
   const { colors } = useAppTheme();
+  const reducedMotion = useReducedMotion();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const pulse = useSharedValue(1);
   const sweep = useSharedValue(0);
@@ -44,8 +46,8 @@ export function SyncProgressRing({
   const activeSV = useSharedValue(isActive ? 1 : 0);
 
   useEffect(() => {
-    activeSV.value = withTiming(isActive ? 1 : 0, { duration: 200 });
-    if (isActive && phase !== 'stopping') {
+    activeSV.value = withTiming(isActive ? 1 : 0, { duration: reducedMotion ? 0 : 200 });
+    if (isActive && phase !== 'stopping' && !reducedMotion) {
       pulse.value = withRepeat(
         withSequence(
           withTiming(1.06, { duration: 800, easing: Easing.inOut(Easing.ease) }),
@@ -68,11 +70,11 @@ export function SyncProgressRing({
         true
       );
     } else {
-      pulse.value = withTiming(1, { duration: 300 });
-      sweep.value = withTiming(0, { duration: 300 });
-      glow.value = withTiming(0, { duration: 300 });
+      pulse.value = withTiming(1, { duration: reducedMotion ? 0 : 300 });
+      sweep.value = withTiming(0, { duration: reducedMotion ? 0 : 300 });
+      glow.value = withTiming(0, { duration: reducedMotion ? 0 : 300 });
     }
-  }, [isActive, phase, pulse, sweep, glow, activeSV]);
+  }, [isActive, phase, reducedMotion, pulse, sweep, glow, activeSV]);
 
   const pulseStyle = useAnimatedStyle(() => ({
     transform: [{ scale: pulse.value }],

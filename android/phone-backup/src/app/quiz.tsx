@@ -16,6 +16,7 @@ import {
 } from '@/components/QuizShareCards';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { sanitizeErrorMessage } from '@/utils/errorUtils';
+import { hapticError, hapticLight, hapticSuccess } from '@/utils/haptics';
 import { getQuizRound, getConfig, buildPreviewUrl, createQuizShare } from '../../downloader';
 import { setUIPriorityMode } from '../../backgroundTask';
 import { formatCaptureDateTime } from '@/utils/dateFormat';
@@ -130,7 +131,8 @@ export default function QuizScreen() {
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
       if (sharing) return true;
-      router.replace('/memories');
+      if (router.canGoBack()) router.back();
+      else router.replace('/memories');
       return true;
     });
     return () => sub.remove();
@@ -148,7 +150,12 @@ export default function QuizScreen() {
     setSelectedYear(year);
     const isCorrect = year === currentItem.correct_year;
     setAnswerState(isCorrect ? 'correct' : 'wrong');
-    if (isCorrect) setScore(s => s + 1);
+    if (isCorrect) {
+      hapticSuccess();
+      setScore(s => s + 1);
+    } else {
+      hapticError();
+    }
     setAnswers(prev => {
       const next = [...prev];
       next[roundIdx] = year;
@@ -157,6 +164,7 @@ export default function QuizScreen() {
   };
 
   const handleNext = useCallback(() => {
+    hapticLight();
     if (roundIdx + 1 >= items.length) {
       setFinished(true);
       return;
@@ -283,9 +291,15 @@ export default function QuizScreen() {
       <View style={styles.header}>
         <TouchableOpacity
           style={styles.closeBtn}
-          onPress={() => { if (!sharing) router.replace('/memories'); }}
+          onPress={() => {
+            if (sharing) return;
+            if (router.canGoBack()) router.back();
+            else router.replace('/memories');
+          }}
           disabled={sharing}
           hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+          accessibilityRole="button"
+          accessibilityLabel="Close quiz"
         >
           <AppIcon androidName="close" iosName="xmark" color="#fff" size={22} />
         </TouchableOpacity>
@@ -306,7 +320,12 @@ export default function QuizScreen() {
         <View style={styles.centered}>
           <AppIcon androidName="image_not_supported" iosName="exclamationmark.triangle" color="#fff" size={44} />
           <Text style={styles.errorText}>{error}</Text>
-          <TouchableOpacity style={styles.playAgainBtn} onPress={loadRound}>
+          <TouchableOpacity
+            style={styles.playAgainBtn}
+            onPress={loadRound}
+            accessibilityRole="button"
+            accessibilityLabel="Try loading quiz again"
+          >
             <AppIcon androidName="replay" iosName="arrow.clockwise" color="#fff" size={18} />
             <Text style={styles.playAgainText}>Try Again</Text>
           </TouchableOpacity>
@@ -321,6 +340,8 @@ export default function QuizScreen() {
             onPress={() => setFeedShareVisible(true)}
             disabled={sharing}
             activeOpacity={0.85}
+            accessibilityRole="button"
+            accessibilityLabel="Share quiz score to feed"
           >
             {sharing ? (
               <ActivityIndicator color="#fff" size="small" />
@@ -331,7 +352,13 @@ export default function QuizScreen() {
               </>
             )}
           </TouchableOpacity>
-          <TouchableOpacity style={styles.playAgainBtn} onPress={startNewRound} disabled={sharing}>
+          <TouchableOpacity
+            style={styles.playAgainBtn}
+            onPress={startNewRound}
+            disabled={sharing}
+            accessibilityRole="button"
+            accessibilityLabel="Play another quiz round"
+          >
             <AppIcon androidName="replay" iosName="arrow.clockwise" color="#fff" size={18} />
             <Text style={styles.playAgainText}>Play Again</Text>
           </TouchableOpacity>
@@ -352,7 +379,7 @@ export default function QuizScreen() {
           </View>
 
           <View style={styles.imageWrap}>
-            <Image source={{ uri: imageUrl }} style={styles.quizImage} contentFit="cover" transition={150} />
+            <Image source={{ uri: imageUrl }} style={styles.quizImage} contentFit="cover" transition={0} cachePolicy="memory-disk" />
           </View>
 
           <Text style={styles.prompt}>What year was this taken?</Text>
@@ -373,6 +400,9 @@ export default function QuizScreen() {
                   onPress={() => handleSelect(year)}
                   disabled={answerState !== 'unanswered'}
                   activeOpacity={0.85}
+                  accessibilityRole="button"
+                  accessibilityState={{ disabled: answerState !== 'unanswered', selected: isSelected }}
+                  accessibilityLabel={`Year ${year}`}
                 >
                   <Text style={styles.optionText}>{year}</Text>
                 </TouchableOpacity>
@@ -390,7 +420,12 @@ export default function QuizScreen() {
                 {captureDate ? (
                   <Text style={styles.feedbackDate}>{captureDate}</Text>
                 ) : null}
-                <TouchableOpacity style={styles.nextBtn} onPress={handleNext}>
+                <TouchableOpacity
+                  style={styles.nextBtn}
+                  onPress={handleNext}
+                  accessibilityRole="button"
+                  accessibilityLabel={roundIdx + 1 >= items.length ? 'See final score' : 'Next question'}
+                >
                   <Text style={styles.nextBtnText}>{roundIdx + 1 >= items.length ? 'See Score' : 'Next'}</Text>
                   <AppIcon androidName="arrow_forward" iosName="arrow.right" color="#000" size={16} />
                 </TouchableOpacity>

@@ -6,19 +6,16 @@ import {
   StyleSheet,
   TouchableOpacity,
   ActivityIndicator,
-  Modal,
-  Pressable,
   TextInput,
-  KeyboardAvoidingView,
-  Platform,
   Dimensions,
   Alert,
   ScrollView,
 } from 'react-native';
 import { Image } from 'expo-image';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppColors, Spacing, Radius, TextScale, Shadows } from '@/constants/theme';
 import { AppIcon } from '@/components/AppIcon';
+import { AppBottomSheet } from '@/components/ui/AppBottomSheet';
+import { useToast } from '@/components/ui/Toast';
 import {
   listShareTargetDevices,
   DIRECT_POST_MAX_FILES,
@@ -79,8 +76,8 @@ export function DirectPostModal({
   onAddFiles: () => void;
   onSubmit: (selectedFiles: DeviceFileItem[], targetIds: string[], caption: string, onProgress?: (statusText: string) => void) => Promise<void>;
 }) {
-  const insets = useSafeAreaInsets();
   const { keyboardHeight } = useModalKeyboardHeight();
+  const { showToast } = useToast();
   const [fileList, setFileList] = useState<DeviceFileItem[]>([]);
   const [devices, setDevices] = useState<ShareTargetDevice[]>([]);
   const [loadingDevices, setLoadingDevices] = useState(false);
@@ -122,7 +119,8 @@ export function DirectPostModal({
         excluded.add(DESKTOP_SHARE_DEVICE_ID);
         const filtered = filterShareRecipientDevices(list, excluded);
         setDevices(filtered);
-        setSelectedDevices(new Set(filtered.map((d) => d.device_id)));
+        // Only auto-select when there is a single recipient; avoid accidental broadcasts.
+        setSelectedDevices(filtered.length === 1 ? new Set([filtered[0].device_id]) : new Set());
       })
       .catch(() => {
         if (!active) return;
@@ -156,6 +154,10 @@ export function DirectPostModal({
       return merged;
     });
   }, [files, visible]);
+
+  const removeFile = useCallback((uri: string) => {
+    setFileList((prev) => prev.filter((f) => f.uri !== uri));
+  }, []);
 
   const toggleFile = useCallback((uri: string) => {
     setFileList((prev) =>
@@ -205,7 +207,7 @@ export function DirectPostModal({
 
   const handlePost = useCallback(async () => {
     if (loadingDevices) {
-      Alert.alert('Please wait', 'Still loading target devices…');
+      showToast({ type: 'info', message: 'Still loading target devices…' });
       return;
     }
     if (devicesError || devices.length === 0) {
@@ -216,11 +218,11 @@ export function DirectPostModal({
       return;
     }
     if (selectedFiles.length === 0) {
-      Alert.alert('No files selected', 'Please select at least one file to post.');
+      showToast({ type: 'warning', message: 'Select at least one file to post.' });
       return;
     }
     if (selectedDevices.size === 0) {
-      Alert.alert('No devices selected', 'Please select at least one target device to share with.');
+      showToast({ type: 'warning', message: 'Select at least one device to share with.' });
       return;
     }
     if (selectedFiles.length > DIRECT_POST_MAX_FILES) {
@@ -265,45 +267,19 @@ export function DirectPostModal({
     caption,
     onSubmit,
     onClose,
+    showToast,
   ]);
 
-  const androidKeyboardOffset = Platform.OS === 'android' ? keyboardHeight : 0;
-  const sheetMaxHeight = keyboardHeight > 0
-    ? Math.min(SCREEN_H * 0.88, SCREEN_H - keyboardHeight - 20)
-    : SCREEN_H * 0.88;
-
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={handleClose}>
-      <Pressable style={styles.backdrop} onPress={handleClose} />
-      <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        style={styles.avoider}
-        pointerEvents="box-none"
-      >
-        <View
-          style={[
-            styles.sheet,
-            {
-              backgroundColor: colors.surface,
-              paddingBottom: insets.bottom + Spacing.three,
-              marginBottom: androidKeyboardOffset,
-              maxHeight: sheetMaxHeight,
-            },
-          ]}
-        >
-          <View style={styles.handle} />
-          <View style={styles.header}>
-            <View>
-              <Text style={[styles.title, { color: colors.text }]}>New Post from Phone</Text>
-              <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
-                Share files directly from device storage to feed
-              </Text>
-            </View>
-            <TouchableOpacity onPress={handleClose} hitSlop={10} disabled={posting}>
-              <AppIcon androidName="close" iosName="xmark" color={colors.textSecondary} size={20} />
-            </TouchableOpacity>
-          </View>
-
+    <AppBottomSheet
+      visible={visible}
+      onClose={handleClose}
+      disableDismiss={posting}
+      title="New Post from Phone"
+      subtitle="Share files directly from device storage to feed"
+      maxHeightRatio={0.88}
+    >
+      <View style={styles.sheetBody}>
           <View style={[styles.folderBadge, { backgroundColor: colors.surfaceSoft, borderColor: colors.surfaceBorder }]}>
             <View style={styles.folderBadgeLeft}>
               <AppIcon androidName="attach_file" iosName="paperclip" color={colors.primary} size={18} />
@@ -394,6 +370,17 @@ export function DirectPostModal({
                           size={20}
                         />
                       </View>
+                      {!posting && (
+                        <TouchableOpacity
+                          onPress={() => removeFile(file.uri)}
+                          style={styles.fileRemoveBadge}
+                          hitSlop={6}
+                          accessibilityRole="button"
+                          accessibilityLabel={`Remove ${file.name}`}
+                        >
+                          <AppIcon androidName="close" iosName="xmark" color="#FFFFFF" size={12} />
+                        </TouchableOpacity>
+                      )}
                     </View>
                     <Text style={[styles.fileName, { color: colors.text }]} numberOfLines={1}>
                       {file.name}
@@ -506,13 +493,27 @@ export function DirectPostModal({
               </View>
             )}
           </TouchableOpacity>
-        </View>
-      </KeyboardAvoidingView>
-    </Modal>
+      </View>
+    </AppBottomSheet>
   );
 }
 
 const styles = StyleSheet.create({
+  sheetBody: {
+    paddingHorizontal: Spacing.four,
+    paddingTop: Spacing.three,
+  },
+  fileRemoveBadge: {
+    position: 'absolute',
+    top: 3,
+    left: 3,
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    backgroundColor: 'rgba(0,0,0,0.68)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   backdrop: {
     ...StyleSheet.absoluteFill,
     backgroundColor: 'rgba(0,0,0,0.55)',

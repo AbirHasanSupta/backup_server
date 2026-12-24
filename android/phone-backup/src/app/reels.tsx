@@ -8,9 +8,6 @@ import {
   FlatList,
   StatusBar,
   ActivityIndicator,
-  Modal,
-  TextInput,
-  KeyboardAvoidingView,
   Platform,
   Pressable,
   Animated,
@@ -21,7 +18,6 @@ import {
   BackHandler,
   DeviceEventEmitter,
   AppState,
-  Switch,
 } from 'react-native';
 import { Image } from 'expo-image';
 import { useEvent } from 'expo';
@@ -31,10 +27,12 @@ import { getCustomReelsSession, clearCustomReelsSession } from '@/utils/customRe
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { AppColors, Spacing, Radius, TextScale, Shadows } from '@/constants/theme';
 import { AppIcon } from '@/components/AppIcon';
-import { formatRelativeOrLocal } from '@/utils/dateFormat';
+import { CommentsSheet } from '@/components/CommentsSheet';
+import { ReelSettingsSheet } from '@/components/ReelSettingsSheet';
+import { AppBottomSheet } from '@/components/ui/AppBottomSheet';
+import { GradientScrim } from '@/components/ui/GradientScrim';
 import { ShareModal } from '@/components/ShareModal';
 import { useAppTheme } from '@/hooks/use-app-theme';
-import { useModalKeyboardHeight } from '@/hooks/useKeyboardHeight';
 import {
   getReelsFeed,
   getCachedReelsFeed,
@@ -46,9 +44,6 @@ import {
   buildVideoPreviewUrl,
   buildThumbnailUrl,
   reactToMedia,
-  getComments,
-  addComment,
-  deleteComment,
   repostReel,
   cancelRepostReel,
   createDeviceShare,
@@ -76,7 +71,7 @@ export type { ReelItem, ReelAuthorInfo };
 const { width: SCREEN_W, height: SCREEN_H } = Dimensions.get('window');
 
 // Tab bar height matching _layout.tsx
-const TAB_BAR_HEIGHT = Platform.OS === 'android' ? 82 : 88;
+const TAB_BAR_HEIGHT = Platform.OS === 'android' ? 74 : 80;
 const TAB_BAR_BOTTOM_OFFSET = 10;
 const TAB_BAR_TOTAL_CLEARANCE = TAB_BAR_HEIGHT + TAB_BAR_BOTTOM_OFFSET + 4;
 
@@ -133,15 +128,6 @@ function matchesLibrarySource(r: ReelItem, target: 'reel_backup' | 'reel_shared'
   }
   return false;
 }
-
-type Comment = {
-  id: number | string;
-  text: string;
-  source_id: string;
-  display_name?: string;
-  created_at: number;
-  is_own: boolean;
-};
 
 const MUTED_KEY = 'reels_muted_v1';
 const AUTO_SCROLL_KEY = 'reels_auto_scroll_v1';
@@ -205,6 +191,7 @@ type VideoPlayerProps = {
   onPlaybackComplete?: () => void;
   onProgress: (current: number, total: number) => void;
   onReady: () => void;
+  onError?: () => void;
   playerRef?: React.RefObject<any>;
 };
 
@@ -218,6 +205,7 @@ function VideoReelPlayer({
   onPlaybackComplete,
   onProgress,
   onReady,
+  onError,
   playerRef,
 }: VideoPlayerProps) {
   const mod = expoVideoModule!;
@@ -245,6 +233,7 @@ function VideoReelPlayer({
 
   const readyFiredRef = useRef(false);
   const onReadyRef = useRef(onReady);
+  const onErrorRef = useRef(onError);
   const onProgressRef = useRef(onProgress);
   const onPlaybackCompleteRef = useRef(onPlaybackComplete);
   const completionFiredRef = useRef(false);
@@ -258,9 +247,10 @@ function VideoReelPlayer({
 
   useEffect(() => {
     onReadyRef.current = onReady;
+    onErrorRef.current = onError;
     onProgressRef.current = onProgress;
     onPlaybackCompleteRef.current = onPlaybackComplete;
-  }, [onReady, onProgress, onPlaybackComplete]);
+  }, [onReady, onError, onProgress, onPlaybackComplete]);
 
   useEffect(() => {
     try {
@@ -311,7 +301,7 @@ function VideoReelPlayer({
   useEffect(() => {
     if (status === 'error' && !readyFiredRef.current) {
       readyFiredRef.current = true;
-      onReadyRef.current();
+      onErrorRef.current?.();
     }
   }, [status]);
 
@@ -405,8 +395,10 @@ type ReelCardProps = {
   serverConfig: ServerConfig;
   muted: boolean;
   autoScroll: boolean;
+  baseSpeed: number;
   onPlaybackComplete: () => void;
   onOpenSettings: (item: ReelItem) => void;
+  onToggleMute: () => void;
   onReact: (item: ReelItem, emoji: string) => void;
   onOpenComments: (item: ReelItem) => void;
   onOpenRepost?: (item: ReelItem) => void;
@@ -429,8 +421,10 @@ function ReelCardBase({
   serverConfig,
   muted,
   autoScroll,
+  baseSpeed,
   onPlaybackComplete,
   onOpenSettings,
+  onToggleMute,
   onReact,
   onOpenComments,
   onOpenRepost,
@@ -445,11 +439,17 @@ function ReelCardBase({
 }: ReelCardProps) {
   const isCustomSelection = Boolean(item.is_custom_selection);
   const [isPlaying, setIsPlaying] = useState(true);
-  const [speed, setSpeed] = useState(1.0);
+  const [speed, setSpeed] = useState(baseSpeed);
+  useEffect(() => {
+    if (!isLongPressingInternalRef.current) setSpeed(baseSpeed);
+  }, [baseSpeed]);
   const [progress, setProgress] = useState(0);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
+  const [hasPlaybackError, setHasPlaybackError] = useState(false);
+  const [captionExpanded, setCaptionExpanded] = useState(false);
+  const [retryToken, setRetryToken] = useState(0);
   const [showControls, setShowControls] = useState(false);
   const [show2x, setShow2x] = useState(false);
   const [showHeart, setShowHeart] = useState(false);
@@ -698,10 +698,10 @@ function ReelCardBase({
       isLongPressingInternalRef.current = false;
       lastLongPressEndRef.current = Date.now();
     }
-    setSpeed(1.0);
+    setSpeed(baseSpeed);
     setShow2x(false);
     onSpeedModeChange?.(item.reel_id, false);
-  }, [item.reel_id, onSpeedModeChange]);
+  }, [item.reel_id, onSpeedModeChange, baseSpeed]);
 
   useEffect(() => {
     if (isActive) {
@@ -716,7 +716,7 @@ function ReelCardBase({
     } else {
       setIsPlaying(false);
       setShow2x(false);
-      setSpeed(1.0);
+      setSpeed(baseSpeed);
       onSpeedModeChange?.(item.reel_id, false);
       setIsSeeking(false);
       isSeekingRef.current = false;
@@ -724,7 +724,7 @@ function ReelCardBase({
       if (controlsTimer.current) clearTimeout(controlsTimer.current);
       setShowControls(false);
     }
-  }, [isActive, item.reel_id, onSpeedModeChange]);
+  }, [isActive, item.reel_id, onSpeedModeChange, baseSpeed]);
 
   useEffect(() => () => {
     if (controlsTimer.current) clearTimeout(controlsTimer.current);
@@ -754,6 +754,20 @@ function ReelCardBase({
   const handleReady = useCallback(() => {
     readyOnceRef.current = true;
     setIsLoading(false);
+    setHasPlaybackError(false);
+  }, []);
+
+  const handlePlaybackError = useCallback(() => {
+    readyOnceRef.current = true;
+    setIsLoading(false);
+    setHasPlaybackError(true);
+  }, []);
+
+  const handleRetryPlayback = useCallback(() => {
+    readyOnceRef.current = false;
+    setHasPlaybackError(false);
+    setIsLoading(true);
+    setRetryToken(t => t + 1);
   }, []);
 
   const toggleHeartLike = useCallback(() => {
@@ -848,8 +862,9 @@ function ReelCardBase({
       ) : null}
 
       {/* Video View with contain fit and solid black letterboxing */}
-      {expoVideoModule && videoUrl && isMounted ? (
+      {expoVideoModule && videoUrl && isMounted && !hasPlaybackError ? (
         <VideoReelPlayer
+          key={`${item.reel_id}:${retryToken}`}
           uri={videoUrl}
           isActive={isActive}
           isPlaying={isPlaying && isActive}
@@ -859,9 +874,14 @@ function ReelCardBase({
           onPlaybackComplete={onPlaybackComplete}
           onProgress={handleProgress}
           onReady={handleReady}
+          onError={handlePlaybackError}
           playerRef={playerRef}
         />
       ) : null}
+
+      {/* Top & bottom gradient scrims for crisp readability over bright video */}
+      <GradientScrim direction="top" height={110} maxOpacity={0.62} />
+      <GradientScrim direction="bottom" height={220} maxOpacity={0.78} />
 
       {/* Full transparent touch receiver overlay */}
       <Pressable
@@ -902,9 +922,25 @@ function ReelCardBase({
       )}
 
       {/* Loading spinner */}
-      {!show2x && isLoading && isActive && isMounted && (
+      {!show2x && isLoading && !hasPlaybackError && isActive && isMounted && (
         <View style={s.loadingOverlay} pointerEvents="none">
           <ActivityIndicator color="#fff" size="large" />
+        </View>
+      )}
+
+      {/* Playback error recovery overlay */}
+      {hasPlaybackError && isActive && (
+        <View style={s.errorOverlay}>
+          <AppIcon androidName="error_outline" iosName="exclamationmark.triangle" color="#FFFFFF" size={38} />
+          <Text style={s.errorOverlayText}>Couldn&apos;t play this video</Text>
+          <TouchableOpacity
+            style={s.retryBtn}
+            onPress={handleRetryPlayback}
+            accessibilityRole="button"
+            accessibilityLabel="Retry video playback"
+          >
+            <Text style={s.retryText}>Retry</Text>
+          </TouchableOpacity>
         </View>
       )}
 
@@ -1029,6 +1065,25 @@ function ReelCardBase({
           </TouchableOpacity>
         )}
 
+        {/* On-screen Mute / Unmute toggle */}
+        <TouchableOpacity
+          style={s.actionBtn}
+          onPress={() => { hapticSelection(); onToggleMute(); }}
+          activeOpacity={0.75}
+          accessibilityRole="button"
+          accessibilityLabel={muted ? 'Unmute video' : 'Mute video'}
+        >
+          <View style={s.actionIconWrap}>
+            <AppIcon
+              androidName={muted ? 'volume_off' : 'volume_up'}
+              iosName={muted ? 'speaker.slash.fill' : 'speaker.wave.2.fill'}
+              color="#FFFFFF"
+              size={22}
+            />
+          </View>
+          <Text style={s.actionCount}>{muted ? 'Muted' : 'Sound'}</Text>
+        </TouchableOpacity>
+
         {/* Settings / Options Button (More) */}
         <TouchableOpacity
           style={s.actionBtn}
@@ -1102,9 +1157,16 @@ function ReelCardBase({
           </Text>
         </TouchableOpacity>
         {!!item.caption && (
-          <Text style={s.caption} numberOfLines={3}>
-            {item.caption}
-          </Text>
+          <TouchableOpacity
+            activeOpacity={0.85}
+            onPress={() => setCaptionExpanded(v => !v)}
+            accessibilityRole="button"
+            accessibilityLabel={captionExpanded ? 'Collapse caption' : 'Expand caption'}
+          >
+            <Text style={s.caption} numberOfLines={captionExpanded ? undefined : 3}>
+              {item.caption}
+            </Text>
+          </TouchableOpacity>
         )}
       </View>
 
@@ -1153,391 +1215,6 @@ function ReelCardBase({
 
 const ReelCard = React.memo(ReelCardBase);
 
-// ─── Comments sheet ───────────────────────────────────────────────────────────
-
-function formatTimeAgo(ts: number): string {
-  return formatRelativeOrLocal(ts);
-}
-
-function CommentsSheet({
-  visible,
-  mediaId,
-  isOwnReel,
-  colors,
-  onClose,
-  onCommentAdded,
-  onCommentDeleted,
-}: {
-  visible: boolean;
-  mediaId?: number | string | null;
-  /** True when the current user is the creator of the reel — lets them delete any comment. */
-  isOwnReel?: boolean;
-  colors: AppColors;
-  onClose: () => void;
-  onCommentAdded: (count: number) => void;
-  onCommentDeleted: (count: number) => void;
-}) {
-  const insets = useSafeAreaInsets();
-  const { keyboardHeight } = useModalKeyboardHeight();
-  const [comments, setComments] = useState<Comment[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [text, setText] = useState('');
-  const [submitting, setSubmitting] = useState(false);
-
-  useEffect(() => {
-    if (!visible || mediaId == null) return;
-    let active = true;
-    setLoading(true);
-    setComments([]);
-    getComments(mediaId, 'reel')
-      .then(res => { if (active) setComments(Array.isArray(res?.comments) ? res.comments : []); })
-      .catch(() => { if (active) setComments([]); })
-      .finally(() => { if (active) setLoading(false); });
-    return () => { active = false; };
-  }, [visible, mediaId]);
-
-  const handleSubmit = async () => {
-    if (!text.trim() || mediaId == null) return;
-    setSubmitting(true);
-    try {
-      await addComment(mediaId, text.trim(), 'reel');
-      setText('');
-      const res = await getComments(mediaId, 'reel');
-      const nextComments = Array.isArray(res?.comments) ? res.comments : [];
-      setComments(nextComments);
-      onCommentAdded(nextComments.length);
-      hapticSuccess();
-    } catch { hapticError(); }
-    finally { setSubmitting(false); }
-  };
-
-  const handleDelete = async (id: number | string) => {
-    try {
-      await deleteComment(id);
-      const nextComments = comments.filter(c => c.id !== id);
-      setComments(nextComments);
-      onCommentDeleted(nextComments.length);
-    } catch { hapticError(); }
-  };
-
-  return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <Pressable style={cs.backdrop} onPress={onClose} />
-      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={cs.kav}>
-        <View
-          style={[
-            cs.sheet,
-            {
-              backgroundColor: colors.surface,
-              paddingBottom: insets.bottom + Spacing.two,
-              marginBottom: Platform.OS === 'android' ? keyboardHeight : 0,
-              maxHeight: keyboardHeight > 0
-                ? Math.min(SCREEN_H * 0.85, SCREEN_H - keyboardHeight - 20)
-                : SCREEN_H * 0.85,
-            },
-          ]}
-        >
-          <View style={cs.handle} />
-          <View style={[cs.header, { borderBottomColor: colors.surfaceBorder }]}>
-            <Text style={[cs.title, { color: colors.text }]}>Comments</Text>
-            <TouchableOpacity onPress={onClose} hitSlop={12}>
-              <AppIcon androidName="close" iosName="xmark" color={colors.textSecondary} size={20} />
-            </TouchableOpacity>
-          </View>
-
-          {loading ? (
-            <View style={cs.center}><ActivityIndicator color={colors.primary} /></View>
-          ) : comments.length === 0 ? (
-            <View style={cs.center}>
-              <Text style={[cs.empty, { color: colors.textMuted }]}>No comments yet. Be first!</Text>
-            </View>
-          ) : (
-            <FlatList
-              data={comments}
-              keyExtractor={c => String(c.id)}
-              style={[cs.list, { maxHeight: keyboardHeight > 0 ? SCREEN_H * 0.25 : SCREEN_H * 0.42 }]}
-              contentContainerStyle={{ paddingBottom: Spacing.two }}
-              keyboardShouldPersistTaps="handled"
-              renderItem={({ item: c }) => (
-                <View style={cs.row}>
-                  <View style={cs.rowInfo}>
-                    <Text style={[cs.author, { color: colors.text }]}>
-                      {c.display_name || c.source_id}{c.is_own ? ' (You)' : ''}
-                    </Text>
-                    <Text style={[cs.cText, { color: colors.text }]}>{c.text}</Text>
-                    <Text style={[cs.cTime, { color: colors.textMuted }]}>{formatTimeAgo(c.created_at)}</Text>
-                  </View>
-                  {(c.is_own || isOwnReel) && (
-                    <TouchableOpacity onPress={() => handleDelete(c.id)} hitSlop={10}>
-                      <AppIcon androidName="delete" iosName="trash" color={colors.error} size={16} />
-                    </TouchableOpacity>
-                  )}
-                </View>
-              )}
-            />
-          )}
-
-          <View style={[cs.inputRow, { borderTopColor: colors.surfaceBorder }]}>
-            <TextInput
-              style={[cs.input, { color: colors.text, backgroundColor: colors.surfaceSoft, borderColor: colors.surfaceBorder }]}
-              placeholder="Add a comment…"
-              placeholderTextColor={colors.textMuted}
-              value={text}
-              onChangeText={setText}
-              returnKeyType="send"
-              onSubmitEditing={handleSubmit}
-            />
-            <TouchableOpacity onPress={handleSubmit} disabled={submitting || !text.trim()} style={cs.sendBtn}>
-              {submitting
-                ? <ActivityIndicator color={colors.primary} size="small" />
-                : <AppIcon androidName="send" iosName="paperplane.fill" color={text.trim() ? colors.primary : colors.textMuted} size={20} />
-              }
-            </TouchableOpacity>
-          </View>
-        </View>
-      </KeyboardAvoidingView>
-    </Modal>
-  );
-}
-
-const cs = StyleSheet.create({
-  backdrop: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(0,0,0,0.5)' },
-  kav: { flex: 1, justifyContent: 'flex-end' },
-  sheet: { borderTopLeftRadius: Radius.xl, borderTopRightRadius: Radius.xl, maxHeight: SCREEN_H * 0.72 },
-  handle: { alignSelf: 'center', width: 40, height: 4, borderRadius: 2, backgroundColor: 'rgba(128,128,128,0.35)', marginVertical: Spacing.two },
-  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: Spacing.four, paddingBottom: Spacing.three, borderBottomWidth: StyleSheet.hairlineWidth },
-  title: { fontSize: TextScale.base, fontWeight: '700' },
-  center: { paddingVertical: 48, alignItems: 'center' },
-  empty: { fontSize: TextScale.sm },
-  list: { maxHeight: SCREEN_H * 0.42, flexShrink: 1 },
-  row: { flexDirection: 'row', alignItems: 'flex-start', paddingHorizontal: Spacing.four, paddingVertical: Spacing.three, gap: Spacing.two },
-  rowInfo: { flex: 1, gap: 2 },
-  author: { fontSize: TextScale.sm, fontWeight: '700' },
-  cText: { fontSize: TextScale.sm, lineHeight: 19 },
-  cTime: { fontSize: TextScale.xs, marginTop: 2 },
-  inputRow: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: Spacing.three, paddingTop: Spacing.two, borderTopWidth: StyleSheet.hairlineWidth, gap: Spacing.two },
-  input: { flex: 1, borderRadius: Radius.full, borderWidth: 1, paddingHorizontal: Spacing.three, paddingVertical: Platform.OS === 'ios' ? 10 : 8, fontSize: TextScale.sm },
-  sendBtn: { padding: Spacing.two },
-});
-
-// ─── Reels Settings Modal ───────────────────────────────────────────────────
-
-type ReelsSettingsModalProps = {
-  visible: boolean;
-  item: ReelItem | null;
-  autoScroll: boolean;
-  onToggleAutoScroll: (val: boolean) => void;
-  muted: boolean;
-  onToggleMute: () => void;
-  colors: AppColors;
-  onClose: () => void;
-};
-
-function ReelsSettingsModal({
-  visible,
-  item,
-  autoScroll,
-  onToggleAutoScroll,
-  muted,
-  onToggleMute,
-  colors,
-  onClose,
-}: ReelsSettingsModalProps) {
-  const insets = useSafeAreaInsets();
-  const [saving, setSaving] = useState(false);
-  const [saveProgress, setSaveProgress] = useState(0);
-  const [saveSuccess, setSaveSuccess] = useState(false);
-
-  useEffect(() => {
-    if (!visible) {
-      setSaving(false);
-      setSaveProgress(0);
-      setSaveSuccess(false);
-    }
-  }, [visible]);
-
-  const handleSaveToDevice = async () => {
-    if (!item || saving) return;
-    setSaving(true);
-    setSaveProgress(0);
-    setSaveSuccess(false);
-    try {
-      const sourceUrl = item.download_url || (item.is_local_drive ? item.uri || undefined : undefined) || (item.uri && !item.uri.startsWith('http') ? item.uri : undefined);
-      await saveReelToDevice(item.share_id, item.path, (p) => {
-        setSaveProgress(p);
-      }, sourceUrl);
-      setSaveSuccess(true);
-      hapticSuccess();
-      Alert.alert('Saved to device', 'This reel video has been saved to your photo gallery.');
-    } catch (err: any) {
-      hapticError();
-      Alert.alert('Save failed', err?.message || 'Could not save video to device.');
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <Pressable style={sm.backdrop} onPress={onClose} />
-      <View
-        style={[
-          sm.sheet,
-          {
-            backgroundColor: colors.surface,
-            paddingBottom: Math.max(insets.bottom, Spacing.four) + Spacing.two,
-          },
-        ]}
-      >
-        <View style={sm.handle} />
-        <View style={[sm.header, { borderBottomColor: colors.surfaceBorder }]}>
-          <Text style={[sm.title, { color: colors.text }]}>Reel Options</Text>
-          <TouchableOpacity onPress={onClose} hitSlop={12}>
-            <AppIcon androidName="close" iosName="xmark" color={colors.textSecondary} size={20} />
-          </TouchableOpacity>
-        </View>
-
-        <View style={sm.optionsList}>
-          {/* Save to Device */}
-          <TouchableOpacity
-            style={[sm.optionRow, { borderBottomColor: colors.surfaceBorder }]}
-            onPress={handleSaveToDevice}
-            disabled={saving}
-            activeOpacity={0.7}
-          >
-            <View style={[sm.iconCircle, { backgroundColor: colors.surfaceSoft }]}>
-              {saving ? (
-                <ActivityIndicator size="small" color={colors.primary} />
-              ) : saveSuccess ? (
-                <AppIcon androidName="check" iosName="checkmark" color="#10B981" size={20} />
-              ) : (
-                <AppIcon androidName="file_download" iosName="arrow.down.to.line" color={colors.text} size={20} />
-              )}
-            </View>
-            <View style={sm.optionTextWrap}>
-              <Text style={[sm.optionTitle, { color: colors.text }]}>Save to device</Text>
-              <Text style={[sm.optionSubtitle, { color: colors.textMuted }]}>
-                {saving
-                  ? `Downloading… ${Math.round(saveProgress * 100)}%`
-                  : saveSuccess
-                    ? 'Saved to gallery'
-                    : 'Download reel to device gallery'}
-              </Text>
-            </View>
-            {!saving && !saveSuccess && (
-              <AppIcon androidName="chevron_right" iosName="chevron.right" color={colors.textMuted} size={18} />
-            )}
-          </TouchableOpacity>
-
-          {/* Auto Scroll */}
-          <View style={[sm.optionRow, { borderBottomColor: colors.surfaceBorder }]}>
-            <View style={[sm.iconCircle, { backgroundColor: colors.surfaceSoft }]}>
-              <AppIcon androidName="swipe_vertical" iosName="arrow.up.and.down" color={colors.text} size={20} />
-            </View>
-            <View style={sm.optionTextWrap}>
-              <Text style={[sm.optionTitle, { color: colors.text }]}>Auto-scroll</Text>
-              <Text style={[sm.optionSubtitle, { color: colors.textMuted }]}>
-                Play next reel when finished
-              </Text>
-            </View>
-            <Switch
-              value={autoScroll}
-              onValueChange={(val) => {
-                hapticSelection();
-                onToggleAutoScroll(val);
-              }}
-              trackColor={{ false: colors.surfaceBorder, true: colors.primary }}
-              thumbColor="#FFFFFF"
-            />
-          </View>
-
-          {/* Volume / Sound */}
-          <View style={sm.optionRow}>
-            <View style={[sm.iconCircle, { backgroundColor: colors.surfaceSoft }]}>
-              <AppIcon
-                androidName={muted ? 'volume_off' : 'volume_up'}
-                iosName={muted ? 'speaker.slash.fill' : 'speaker.wave.2.fill'}
-                color={colors.text}
-                size={20}
-              />
-            </View>
-            <View style={sm.optionTextWrap}>
-              <Text style={[sm.optionTitle, { color: colors.text }]}>Sound</Text>
-              <Text style={[sm.optionSubtitle, { color: colors.textMuted }]}>
-                {muted ? 'Audio is muted' : 'Playing with sound'}
-              </Text>
-            </View>
-            <Switch
-              value={!muted}
-              onValueChange={() => {
-                hapticSelection();
-                onToggleMute();
-              }}
-              trackColor={{ false: colors.surfaceBorder, true: colors.primary }}
-              thumbColor="#FFFFFF"
-            />
-          </View>
-        </View>
-      </View>
-    </Modal>
-  );
-}
-
-const sm = StyleSheet.create({
-  backdrop: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(0,0,0,0.5)' },
-  sheet: {
-    borderTopLeftRadius: Radius.xl,
-    borderTopRightRadius: Radius.xl,
-    marginTop: 'auto',
-  },
-  handle: {
-    alignSelf: 'center',
-    width: 40,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: 'rgba(128,128,128,0.35)',
-    marginVertical: Spacing.two,
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: Spacing.four,
-    paddingBottom: Spacing.three,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  title: { fontSize: TextScale.base, fontWeight: '700' },
-  optionsList: {
-    paddingHorizontal: Spacing.four,
-    paddingTop: Spacing.two,
-  },
-  optionRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: Spacing.three,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    gap: Spacing.three,
-  },
-  iconCircle: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  optionTextWrap: {
-    flex: 1,
-    gap: 2,
-  },
-  optionTitle: {
-    fontSize: TextScale.sm,
-    fontWeight: '600',
-  },
-  optionSubtitle: {
-    fontSize: TextScale.xs,
-  },
-});
-
 // ─── Main screen ─────────────────────────────────────────────────────────────
 
 export default function ReelsScreen() {
@@ -1560,6 +1237,7 @@ export default function ReelsScreen() {
   const [settingsTarget, setSettingsTarget] = useState<ReelItem | null>(null);
   const [muted, setMuted] = useState(false);
   const [autoScroll, setAutoScroll] = useState(false);
+  const [playbackSpeed, setPlaybackSpeed] = useState(1.0);
   const [fastForwardingReelId, setFastForwardingReelId] = useState<string | null>(null);
   const [reelSection, setReelSection] = useState<ReelSection>('for-you');
   const [sectionPickerVisible, setSectionPickerVisible] = useState(false);
@@ -2377,11 +2055,12 @@ export default function ReelsScreen() {
     screenFocused,
     muted,
     autoScroll,
+    playbackSpeed,
     viewportHeight,
     viewportWidth,
     reelSection,
     authorFilter,
-  }), [activeIndex, screenFocused, muted, autoScroll, viewportHeight, viewportWidth, reelSection, authorFilter]);
+  }), [activeIndex, screenFocused, muted, autoScroll, playbackSpeed, viewportHeight, viewportWidth, reelSection, authorFilter]);
 
   const getItemLayout = useCallback((_: unknown, index: number) => {
     const h = Math.round(viewportHeight);
@@ -2418,8 +2097,10 @@ export default function ReelsScreen() {
         serverConfig={serverConfig}
         muted={muted}
         autoScroll={autoScroll}
+        baseSpeed={playbackSpeed}
         onPlaybackComplete={() => handlePlaybackComplete(index)}
         onOpenSettings={setSettingsTarget}
+        onToggleMute={handleToggleMute}
         onReact={handleReact}
         onOpenComments={setCommentsTarget}
         onOpenRepost={isLibrary || isCustomSelection ? undefined : handleOpenRepost}
@@ -2441,7 +2122,9 @@ export default function ReelsScreen() {
     serverConfig,
     muted,
     autoScroll,
+    playbackSpeed,
     handlePlaybackComplete,
+    handleToggleMute,
     handleReact,
     isLibrary,
     handleOpenRepost,
@@ -2622,11 +2305,15 @@ export default function ReelsScreen() {
       <CommentsSheet
         visible={commentsTarget != null}
         mediaId={commentsTarget?.media_id ?? (commentsTarget as any)?.share_id ?? commentsTarget?.reel_id}
-        isOwnReel={commentsTarget?.is_own_post === true}
-        colors={colors}
+        scope="reel"
+        isOwner={commentsTarget?.is_own_post === true}
+        confirmDelete={false}
         onClose={() => setCommentsTarget(null)}
-        onCommentAdded={(count) => commentsTarget && handleCommentAdded(commentsTarget.reel_id, count)}
-        onCommentDeleted={(count) => commentsTarget && handleCommentDeleted(commentsTarget.reel_id, count)}
+        onCountChange={(count, delta) => {
+          if (!commentsTarget) return;
+          if (delta > 0) handleCommentAdded(commentsTarget.reel_id, count);
+          else handleCommentDeleted(commentsTarget.reel_id, count);
+        }}
       />
 
       <ShareModal
@@ -2655,68 +2342,57 @@ export default function ReelsScreen() {
         onSubmit={handleRepostSubmit}
       />
 
-      <ReelsSettingsModal
+      <ReelSettingsSheet
         visible={settingsTarget != null}
         item={settingsTarget}
         autoScroll={autoScroll}
         onToggleAutoScroll={handleToggleAutoScroll}
         muted={muted}
         onToggleMute={handleToggleMute}
+        playbackSpeed={playbackSpeed}
+        onPlaybackSpeedChange={setPlaybackSpeed}
         colors={colors}
         onClose={() => setSettingsTarget(null)}
       />
 
-      <Modal
+      <AppBottomSheet
         visible={sectionPickerVisible}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setSectionPickerVisible(false)}
+        onClose={() => setSectionPickerVisible(false)}
+        title="Choose reels"
+        maxHeightRatio={0.6}
       >
-        <Pressable style={s.sectionPickerBackdrop} onPress={() => setSectionPickerVisible(false)}>
-          <Pressable style={s.sectionPickerSheet} onPress={() => {}}>
-            <Text style={s.sectionPickerTitle}>Choose reels</Text>
-            <TouchableOpacity
-              style={[s.sectionPickerOption, reelSection === 'for-you' && s.sectionPickerOptionSelected]}
-              onPress={() => selectReelSection('for-you')}
-            >
-              <View style={s.sectionPickerOptionIcon}>
-                <AppIcon androidName="smart_display" iosName="sparkles" color="#fff" size={19} />
-              </View>
-              <View style={s.sectionPickerOptionText}>
-                <Text style={s.sectionPickerOptionTitle}>Reels</Text>
-                <Text style={s.sectionPickerOptionBody}>Videos shared with you, ranked for you.</Text>
-              </View>
-              {reelSection === 'for-you' && <AppIcon androidName="check" iosName="checkmark" color="#fff" size={18} />}
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={[s.sectionPickerOption, reelSection === 'backups' && s.sectionPickerOptionSelected]}
-              onPress={() => selectReelSection('backups')}
-            >
-              <View style={s.sectionPickerOptionIcon}>
-                <AppIcon androidName="backup" iosName="externaldrive.fill" color="#fff" size={19} />
-              </View>
-              <View style={s.sectionPickerOptionText}>
-                <Text style={s.sectionPickerOptionTitle}>Backup Folders</Text>
-                <Text style={s.sectionPickerOptionBody}>Only videos backed up from this device.</Text>
-              </View>
-              {reelSection === 'backups' && <AppIcon androidName="check" iosName="checkmark" color="#fff" size={18} />}
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={[s.sectionPickerOption, reelSection === 'shared' && s.sectionPickerOptionSelected]}
-              onPress={() => selectReelSection('shared')}
-            >
-              <View style={s.sectionPickerOptionIcon}>
-                <AppIcon androidName="folder_shared" iosName="folder.badge.person.crop" color="#fff" size={19} />
-              </View>
-              <View style={s.sectionPickerOptionText}>
-                <Text style={s.sectionPickerOptionTitle}>Shared Folders</Text>
-                <Text style={s.sectionPickerOptionBody}>Only videos from desktop folders tagged for this device.</Text>
-              </View>
-              {reelSection === 'shared' && <AppIcon androidName="check" iosName="checkmark" color="#fff" size={18} />}
-            </TouchableOpacity>
-          </Pressable>
-        </Pressable>
-      </Modal>
+        <View style={{ paddingHorizontal: Spacing.three, paddingVertical: Spacing.two, gap: Spacing.two }}>
+          {[
+            { id: 'for-you' as ReelSection, title: 'Reels', body: 'Videos shared with you, ranked for you.', icon: 'smart_display', ios: 'sparkles' },
+            { id: 'backups' as ReelSection, title: 'Backup Folders', body: 'Only videos backed up from this device.', icon: 'backup', ios: 'externaldrive.fill' },
+            { id: 'shared' as ReelSection, title: 'Shared Folders', body: 'Only videos from desktop folders tagged for this device.', icon: 'folder_shared', ios: 'folder.badge.person.crop' },
+          ].map((opt) => {
+            const active = reelSection === opt.id;
+            return (
+              <TouchableOpacity
+                key={opt.id}
+                style={[
+                  s.sectionPickerOption,
+                  { backgroundColor: active ? colors.primarySoft : colors.surfaceSoft, borderColor: active ? colors.primary : colors.surfaceBorder, borderWidth: 1 },
+                ]}
+                onPress={() => selectReelSection(opt.id)}
+                accessibilityRole="button"
+                accessibilityState={{ selected: active }}
+                accessibilityLabel={opt.title}
+              >
+                <View style={[s.sectionPickerOptionIcon, { backgroundColor: active ? colors.primary : colors.surfaceElevated }]}>
+                  <AppIcon androidName={opt.icon} iosName={opt.ios} color={active ? '#FFFFFF' : colors.textSecondary} size={19} />
+                </View>
+                <View style={s.sectionPickerOptionText}>
+                  <Text style={[s.sectionPickerOptionTitle, { color: active ? colors.primary : colors.text }]}>{opt.title}</Text>
+                  <Text style={[s.sectionPickerOptionBody, { color: colors.textSecondary }]}>{opt.body}</Text>
+                </View>
+                {active && <AppIcon androidName="check" iosName="checkmark" color={colors.primary} size={18} />}
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+      </AppBottomSheet>
     </View>
   );
 }
@@ -2978,6 +2654,19 @@ const s = StyleSheet.create({
     backgroundColor: 'transparent',
     zIndex: 11,
   },
+  errorOverlay: {
+    ...StyleSheet.absoluteFill,
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: Spacing.two,
+    backgroundColor: 'rgba(0,0,0,0.55)',
+    zIndex: 15,
+  },
+  errorOverlayText: {
+    color: '#FFFFFF',
+    fontSize: TextScale.sm,
+    fontWeight: '700',
+  },
 
   rightActions: {
     position: 'absolute',
@@ -3003,9 +2692,6 @@ const s = StyleSheet.create({
     shadowRadius: 3,
     elevation: 4,
   },
-  actionEmojiText: {
-    fontSize: 20,
-  },
   actionCount: {
     color: '#FFFFFF',
     fontSize: 11,
@@ -3013,38 +2699,6 @@ const s = StyleSheet.create({
     textShadowColor: 'rgba(0, 0, 0, 0.9)',
     textShadowOffset: { width: 0, height: 1 },
     textShadowRadius: 3,
-  },
-
-  emojiPicker: {
-    position: 'absolute',
-    right: Spacing.three,
-    bottom: 125,
-    flexDirection: 'column',
-    alignItems: 'center',
-    gap: Spacing.two,
-    backgroundColor: 'rgba(20, 20, 20, 0.85)',
-    padding: Spacing.two,
-    borderRadius: Radius.full,
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.2)',
-    zIndex: 45,
-    ...Shadows.card,
-  },
-  emojiBtn: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
-    backgroundColor: 'rgba(255, 255, 255, 0.1)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  emojiBtnActive: {
-    backgroundColor: 'rgba(255, 255, 255, 0.3)',
-    borderWidth: 1.5,
-    borderColor: '#FFFFFF',
-  },
-  emojiText: {
-    fontSize: 22,
   },
 
   authorInfo: {

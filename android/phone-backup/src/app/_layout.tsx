@@ -2,7 +2,7 @@ import { Tabs, useRouter } from 'expo-router';
 import { useEffect, useMemo } from 'react';
 import { Platform, View, StyleSheet } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import * as MediaLibrary from 'expo-media-library';
 import { registerBackgroundTask } from '../../backgroundTask';
@@ -45,6 +45,7 @@ import { syncWidgetServerConfig } from '../../widget';
 import { AppColors, Radius, Shadows, TextScale } from '@/constants/theme';
 import { AppIcon } from '@/components/AppIcon';
 import { AppThemeProvider, useAppTheme } from '@/hooks/use-app-theme';
+import { ToastProvider } from '@/components/ui/Toast';
 import Animated, {
   useSharedValue,
   useAnimatedStyle,
@@ -186,16 +187,21 @@ async function checkAndNotifyStreakRisk() {
 export default function RootLayout() {
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
-      <AppThemeProvider>
-        <RootLayoutContent />
-      </AppThemeProvider>
+      <SafeAreaProvider>
+        <AppThemeProvider>
+          <ToastProvider>
+            <RootLayoutContent />
+          </ToastProvider>
+        </AppThemeProvider>
+      </SafeAreaProvider>
     </GestureHandlerRootView>
   );
 }
 
 function RootLayoutContent() {
   const { colors } = useAppTheme();
-  const styles = useMemo(() => createStyles(colors), [colors]);
+  const insets = useSafeAreaInsets();
+  const styles = useMemo(() => createStyles(colors, insets.bottom), [colors, insets.bottom]);
   const router = useRouter();
 
   useEffect(() => {
@@ -285,11 +291,12 @@ function RootLayoutContent() {
   }, [router]);
 
   return (
-    <SafeAreaProvider>
       <Tabs
         screenOptions={{
           headerShown: false,
           tabBarShowLabel: true,
+          tabBarHideOnKeyboard: true,
+          animation: 'fade',
           tabBarStyle: styles.tabBar,
           tabBarBackground: () => <View style={styles.tabBarBg} />,
           tabBarLabelStyle: styles.tabLabel,
@@ -304,6 +311,7 @@ function RootLayoutContent() {
           name="index"
           options={{
             title: 'Backup',
+            tabBarAccessibilityLabel: 'Backup dashboard tab',
             tabBarIcon: ({ focused }) => (
               <TabIcon
                 androidName="cloud_upload"
@@ -320,6 +328,7 @@ function RootLayoutContent() {
           name="restore"
           options={{
             title: 'Library',
+            tabBarAccessibilityLabel: 'Library and restore tab',
             tabBarIcon: ({ focused }) => (
               <TabIcon
                 androidName="cloud_download"
@@ -336,6 +345,7 @@ function RootLayoutContent() {
           name="reels"
           options={{
             title: 'Reels',
+            tabBarAccessibilityLabel: 'Short video reels tab',
             tabBarIcon: ({ focused }) => (
               <TabIcon
                 androidName="movie"
@@ -353,6 +363,7 @@ function RootLayoutContent() {
           name="feed"
           options={{
             title: 'Feed',
+            tabBarAccessibilityLabel: 'Shared feed tab',
             tabBarIcon: ({ focused }) => (
               <TabIcon
                 androidName="dynamic_feed"
@@ -369,6 +380,7 @@ function RootLayoutContent() {
           name="settings"
           options={{
             title: 'Settings',
+            tabBarAccessibilityLabel: 'Settings tab',
             tabBarIcon: ({ focused }) => (
               <TabIcon
                 androidName="settings"
@@ -426,18 +438,17 @@ function RootLayoutContent() {
           options={{ href: null, tabBarStyle: { display: 'none' } }}
         />
       </Tabs>
-    </SafeAreaProvider>
   );
 }
 
-const TAB_BAR_HEIGHT = Platform.OS === 'android' ? 82 : 88;
+const TAB_BAR_HEIGHT = Platform.OS === 'android' ? 74 : 80;
 
-const createStyles = (colors: AppColors) => StyleSheet.create({
+const createStyles = (colors: AppColors, bottomInset: number) => StyleSheet.create({
   tabBar: {
     position: 'absolute',
-    bottom: 10,
-    left: 18,
-    right: 18,
+    bottom: Math.max(bottomInset, 10),
+    left: 16,
+    right: 16,
     height: TAB_BAR_HEIGHT,
     borderTopWidth: 0,
     borderRadius: Radius.xxl,
@@ -456,7 +467,7 @@ const createStyles = (colors: AppColors) => StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     paddingTop: 8,
-    paddingBottom: Platform.OS === 'android' ? 14 : 10,
+    paddingBottom: Platform.OS === 'android' ? 10 : 8,
   },
   tabIcon: {
     width: 44,

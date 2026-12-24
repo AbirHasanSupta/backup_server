@@ -1,16 +1,31 @@
 import React, { useRef, useState } from 'react';
-import { Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import {
+  Alert,
+  KeyboardAvoidingView,
+  Linking,
+  Platform,
+  Pressable,
+  ScrollView,
+  StatusBar,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { useRouter } from 'expo-router';
 import { getConfig } from '../../downloader';
-import { getDeviceToken } from '../../settings';
+import { formatHostForUrl, getDeviceToken } from '../../settings';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { AppIcon } from '@/components/AppIcon';
+import { useToast } from '@/components/ui/Toast';
+import { Radius, Spacing, TextScale } from '@/constants/theme';
 
 export default function LinkBrowserScreen() {
   const router = useRouter();
-  const { colors } = useAppTheme();
+  const { colors, isDark } = useAppTheme();
+  const { showToast } = useToast();
   const [permission, requestPermission] = useCameraPermissions();
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
@@ -40,8 +55,9 @@ export default function LinkBrowserScreen() {
       const timeout = setTimeout(() => controller.abort(), 15000);
       let response: Response;
       try {
+        const hostTarget = formatHostForUrl(config.ip);
         response = await fetch(
-          `http://${config.ip}:${config.port}/api/web-login/approve?device_id=${encodeURIComponent(config.deviceId)}`,
+          `http://${hostTarget}:${config.port}/api/web-login/approve?device_id=${encodeURIComponent(config.deviceId)}`,
           {
             method: 'POST',
             headers: { Authorization: `Bearer ${deviceToken}`, 'Content-Type': 'application/json' },
@@ -54,11 +70,11 @@ export default function LinkBrowserScreen() {
       }
       const result = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(result.detail || 'Could not link this browser.');
-      Alert.alert(
-        'Browser linked',
-        `This browser can now access ${result.device_name || 'your Phone Backup account'}.`,
-        [{ text: 'Done', onPress: () => router.back() }],
-      );
+      showToast({
+        type: 'success',
+        message: `Browser linked to ${result.device_name || 'your account'}.`,
+      });
+      router.back();
     } catch (error) {
       Alert.alert('Could not link browser', error instanceof Error ? error.message : 'Try again.');
       setScanned(false);
@@ -69,6 +85,17 @@ export default function LinkBrowserScreen() {
     }
   };
 
+  const confirmAndApprove = (targetCode: string) => {
+    Alert.alert(
+      'Link this browser?',
+      'The browser will be able to use this phone’s Phone Backup account until you sign out there.',
+      [
+        { text: 'Cancel', style: 'cancel', onPress: () => { setScanned(false); scannedRef.current = false; } },
+        { text: 'Link browser', onPress: () => { void approve(targetCode); } },
+      ],
+    );
+  };
+
   const handleScan = (data: string) => {
     if (scannedRef.current || busy) return;
     let parsed: { type?: string; code?: string };
@@ -76,99 +103,159 @@ export default function LinkBrowserScreen() {
     if (parsed.type !== 'phone_backup_web_login' || typeof parsed.code !== 'string') return;
     scannedRef.current = true;
     setScanned(true);
-    Alert.alert(
-      'Link this browser?',
-      'The browser will be able to use this phone’s Phone Backup account until you sign out there.',
-      [
-        { text: 'Cancel', style: 'cancel', onPress: () => { setScanned(false); scannedRef.current = false; } },
-        { text: 'Link browser', onPress: () => { void approve(parsed.code!); } },
-      ],
-    );
+    confirmAndApprove(parsed.code);
   };
 
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: colors.bg }]}>
+      <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} backgroundColor={colors.bg} />
       <View style={[styles.header, { borderBottomColor: colors.surfaceBorder }]}>
-        <Pressable onPress={() => router.back()} style={styles.back} accessibilityLabel="Back">
+        <Pressable
+          onPress={() => (router.canGoBack() ? router.back() : router.replace('/settings'))}
+          style={[styles.back, { backgroundColor: colors.surfaceSoft }]}
+          accessibilityRole="button"
+          accessibilityLabel="Back to settings"
+        >
           <AppIcon androidName="arrow_back" iosName="chevron.left" color={colors.text} size={22} />
         </Pressable>
         <View style={styles.headerText}>
           <Text style={[styles.title, { color: colors.text }]}>Link a browser</Text>
-          <Text style={[styles.subtitle, { color: colors.textMuted }]}>Approve a secure web session</Text>
+          <Text style={[styles.subtitle, { color: colors.textSecondary }]}>Approve a secure web session</Text>
         </View>
       </View>
-      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-        <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.surfaceBorder }]}>
-          <Text style={[styles.sectionTitle, { color: colors.text }]}>Scan the browser QR code</Text>
-          {!permission ? (
-            <View style={styles.cameraPlaceholder}><Text style={{ color: colors.textMuted }}>Checking camera permission…</Text></View>
-          ) : !permission.granted ? (
-            <Pressable onPress={() => void requestPermission()} style={[styles.permissionButton, { backgroundColor: colors.primary }]}>
-              <Text style={styles.permissionText}>Allow camera access</Text>
-            </Pressable>
-          ) : (
-            <View style={styles.cameraFrame}>
-              <CameraView
-                style={StyleSheet.absoluteFill}
-                facing="back"
-                barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
-                onBarcodeScanned={scanned ? undefined : ({ data }) => handleScan(data)}
-              />
-              <View pointerEvents="none" style={styles.scanGuide} />
-            </View>
-          )}
-          <Text style={[styles.helper, { color: colors.textMuted }]}>Keep both devices connected to the same Phone Backup server.</Text>
-        </View>
 
-        <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.surfaceBorder }]}>
-          <Text style={[styles.sectionTitle, { color: colors.text }]}>Or enter the code</Text>
-          <TextInput
-            value={code}
-            onChangeText={value => setCode(value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8))}
-            placeholder="8-character browser code"
-            placeholderTextColor={colors.textMuted}
-            autoCapitalize="characters"
-            autoCorrect={false}
-            maxLength={8}
-            style={[styles.input, { color: colors.text, borderColor: colors.surfaceBorder, backgroundColor: colors.bg }]}
-          />
-          <Pressable
-            disabled={busy || code.length !== 8}
-            onPress={() => {
-              if (busy || approvingRef.current) return;
-              scannedRef.current = true;
-              Alert.alert('Link this browser?', 'The browser will be able to use this phone’s Phone Backup account until you sign out there.', [
-                { text: 'Cancel', style: 'cancel', onPress: () => { setScanned(false); scannedRef.current = false; } },
-                { text: 'Link browser', onPress: () => { void approve(code); } },
-              ]);
-            }}
-            style={[styles.linkButton, { backgroundColor: colors.primary, opacity: busy || code.length !== 8 ? 0.5 : 1 }]}
-          >
-            <Text style={styles.linkButtonText}>{busy ? 'Linking…' : 'Link browser'}</Text>
-          </Pressable>
-        </View>
-      </ScrollView>
+      <KeyboardAvoidingView
+        style={{ flex: 1 }}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      >
+        <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+          <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.surfaceBorder }]}>
+            <Text style={[styles.sectionTitle, { color: colors.text }]}>Scan the browser QR code</Text>
+            {!permission ? (
+              <View style={styles.cameraPlaceholder}>
+                <Text style={{ color: colors.textMuted, fontSize: TextScale.sm }}>Checking camera permission…</Text>
+              </View>
+            ) : !permission.granted ? (
+              <View style={styles.permissionWrap}>
+                <Text style={[styles.helper, { color: colors.textSecondary, textAlign: 'center' }]}>
+                  Camera access is required to scan the login QR code shown in your browser.
+                </Text>
+                <Pressable
+                  onPress={() => {
+                    if (permission.canAskAgain) void requestPermission();
+                    else void Linking.openSettings();
+                  }}
+                  style={[styles.permissionButton, { backgroundColor: colors.primary }]}
+                  accessibilityRole="button"
+                  accessibilityLabel={permission.canAskAgain ? 'Allow camera access' : 'Open app settings'}
+                >
+                  <Text style={styles.permissionText}>
+                    {permission.canAskAgain ? 'Allow camera access' : 'Open app settings'}
+                  </Text>
+                </Pressable>
+              </View>
+            ) : (
+              <View style={[styles.cameraFrame, { backgroundColor: colors.mediaBg }]}>
+                <CameraView
+                  style={StyleSheet.absoluteFill}
+                  facing="back"
+                  barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
+                  onBarcodeScanned={scanned ? undefined : ({ data }) => handleScan(data)}
+                />
+                <View pointerEvents="none" style={[styles.scanGuide, { borderColor: colors.primaryLight }]} />
+              </View>
+            )}
+            <Text style={[styles.helper, { color: colors.textMuted }]}>
+              Keep both devices connected to the same Phone Backup server.
+            </Text>
+          </View>
+
+          <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.surfaceBorder }]}>
+            <Text style={[styles.sectionTitle, { color: colors.text }]}>Or enter the code</Text>
+            <TextInput
+              value={code}
+              onChangeText={(value) => setCode(value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8))}
+              placeholder="8-character browser code"
+              placeholderTextColor={colors.textMuted}
+              autoCapitalize="characters"
+              autoCorrect={false}
+              maxLength={8}
+              returnKeyType="done"
+              accessibilityLabel="8-character browser code"
+              style={[
+                styles.input,
+                { color: colors.text, borderColor: colors.surfaceBorder, backgroundColor: colors.surfaceSoft },
+              ]}
+            />
+            <Pressable
+              disabled={busy || code.length !== 8}
+              onPress={() => {
+                if (busy || approvingRef.current) return;
+                scannedRef.current = true;
+                confirmAndApprove(code);
+              }}
+              style={[
+                styles.linkButton,
+                { backgroundColor: colors.primary, opacity: busy || code.length !== 8 ? 0.5 : 1 },
+              ]}
+              accessibilityRole="button"
+              accessibilityLabel="Link browser using entered code"
+            >
+              <Text style={styles.linkButtonText}>{busy ? 'Linking…' : 'Link browser'}</Text>
+            </Pressable>
+          </View>
+        </ScrollView>
+      </KeyboardAvoidingView>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
   safe: { flex: 1 },
-  header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingVertical: 12, borderBottomWidth: StyleSheet.hairlineWidth, gap: 12 },
-  back: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: Spacing.four,
+    paddingVertical: Spacing.three,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    gap: Spacing.three,
+  },
+  back: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   headerText: { flex: 1 },
-  title: { fontSize: 20, fontWeight: '700' },
-  subtitle: { fontSize: 12, marginTop: 3 },
-  content: { padding: 18, gap: 16, paddingBottom: 36 },
-  card: { borderWidth: 1, borderRadius: 18, padding: 16, gap: 13 },
-  sectionTitle: { fontSize: 15, fontWeight: '700' },
-  cameraFrame: { width: '100%', height: 300, overflow: 'hidden', borderRadius: 14, backgroundColor: '#080908', alignItems: 'center', justifyContent: 'center' },
+  title: { fontSize: TextScale.lg, fontWeight: '800' },
+  subtitle: { fontSize: TextScale.xs, marginTop: 2, fontWeight: '500' },
+  content: { padding: Spacing.four, gap: Spacing.four, paddingBottom: Spacing.seven },
+  card: { borderWidth: 1, borderRadius: Radius.xl, padding: Spacing.four, gap: Spacing.three },
+  sectionTitle: { fontSize: TextScale.base, fontWeight: '800' },
+  cameraFrame: {
+    width: '100%',
+    height: 290,
+    overflow: 'hidden',
+    borderRadius: Radius.lg,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   cameraPlaceholder: { height: 180, alignItems: 'center', justifyContent: 'center' },
-  scanGuide: { width: 210, height: 210, borderWidth: 3, borderColor: '#D6FA78', borderRadius: 24 },
-  helper: { fontSize: 12, lineHeight: 18 },
-  permissionButton: { minHeight: 46, alignItems: 'center', justifyContent: 'center', borderRadius: 12 },
-  permissionText: { color: '#fff', fontWeight: '700' },
-  input: { minHeight: 50, borderWidth: 1, borderRadius: 12, paddingHorizontal: 14, fontSize: 17, letterSpacing: 2 },
-  linkButton: { minHeight: 48, alignItems: 'center', justifyContent: 'center', borderRadius: 12 },
-  linkButtonText: { color: '#fff', fontWeight: '700' },
+  permissionWrap: { gap: Spacing.three, paddingVertical: Spacing.two },
+  scanGuide: { width: 204, height: 204, borderWidth: 3, borderRadius: Radius.xl },
+  helper: { fontSize: TextScale.xs, lineHeight: 18 },
+  permissionButton: { minHeight: 48, alignItems: 'center', justifyContent: 'center', borderRadius: Radius.lg },
+  permissionText: { color: '#FFFFFF', fontWeight: '800', fontSize: TextScale.sm },
+  input: {
+    minHeight: 50,
+    borderWidth: 1,
+    borderRadius: Radius.lg,
+    paddingHorizontal: Spacing.four,
+    fontSize: TextScale.md,
+    fontWeight: '700',
+    letterSpacing: 2.5,
+  },
+  linkButton: { minHeight: 48, alignItems: 'center', justifyContent: 'center', borderRadius: Radius.lg },
+  linkButtonText: { color: '#FFFFFF', fontWeight: '800', fontSize: TextScale.sm },
 });

@@ -127,7 +127,8 @@ export default function FoldersScreen() {
   useFocusEffect(
     useCallback(() => {
       const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-        router.replace('/settings');
+        if (router.canGoBack()) router.back();
+        else router.replace('/settings');
         return true;
       });
       return () => sub.remove();
@@ -205,7 +206,7 @@ export default function FoldersScreen() {
         style={[styles.header, headerAnimatedStyle, { backgroundColor: colors.bg }]}
       >
         <TouchableOpacity
-          onPress={() => router.replace('/settings')}
+          onPress={() => (router.canGoBack() ? router.back() : router.replace('/settings'))}
           style={styles.backBtn}
           hitSlop={12}
           accessibilityLabel="Back to settings"

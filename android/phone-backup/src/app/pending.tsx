@@ -8,17 +8,17 @@ import {
   StatusBar,
   FlatList,
   ScrollView,
-  Modal,
   Alert,
   RefreshControl,
   DeviceEventEmitter,
+  BackHandler,
 } from 'react-native';
-import { Image } from 'expo-image';
 import * as FileSystem from 'expo-file-system/legacy';
 import { useRouter, useFocusEffect } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppColors, Spacing, Radius, TextScale } from '@/constants/theme';
 import { AppIcon } from '@/components/AppIcon';
+import { MediaLightbox, LightboxMediaItem } from '@/components/MediaLightbox';
 import { AnimatedPressable } from '@/components/AnimatedPressable';
 import { AnimatedListItem } from '@/components/AnimatedListItem';
 import { useAppTheme } from '@/hooks/use-app-theme';
@@ -59,6 +59,14 @@ function getFileCategory(name: string): 'image' | 'video' | 'other' {
   return 'other';
 }
 
+
+function formatBytes(bytes: number): string {
+  if (!bytes || bytes <= 0) return '';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
 
 function formatDate(ts: number): string {
   if (!ts) return 'Unknown date';
@@ -110,6 +118,12 @@ export default function PendingBackupScreen() {
   const abortRef = useRef(false);
   const genRef = useRef(0);
   const previewUriRef = useRef<string | null>(null);
+  const previewFileRef = useRef<PendingFile | null>(null);
+  const closePreviewRef = useRef<() => void>(() => {});
+
+  useEffect(() => {
+    previewFileRef.current = previewFile;
+  }, [previewFile]);
 
   const loadCachedSnapshot = useCallback(async () => {
     const [summary, cached] = await Promise.all([
@@ -126,7 +140,15 @@ export default function PendingBackupScreen() {
     useCallback(() => {
       abortRef.current = false;
       loadCachedSnapshot();
+      const backSub = BackHandler.addEventListener('hardwareBackPress', () => {
+        if (previewFileRef.current) {
+          closePreviewRef.current();
+          return true;
+        }
+        return false;
+      });
       return () => {
+        backSub.remove();
         abortRef.current = true;
         genRef.current += 1;
       };
@@ -310,18 +332,19 @@ export default function PendingBackupScreen() {
     setPreviewLoading(false);
   }, []);
 
+  useEffect(() => {
+    closePreviewRef.current = closePreview;
+  }, [closePreview]);
+
   const previewableFiles = useMemo(
     () => files.filter((file) => getFileCategory(getDisplayName(file)) !== 'other'),
     [files]
   );
 
-  const navigatePreview = useCallback(async (direction: -1 | 1) => {
-    if (!previewFile || !previewableFiles.length) return;
-    const currentIndex = previewableFiles.findIndex((file) => fileKey(file) === fileKey(previewFile));
-    const nextIndex = currentIndex + direction;
-    if (nextIndex < 0 || nextIndex >= previewableFiles.length) return;
-    await openPreview(previewableFiles[nextIndex]);
-  }, [openPreview, previewFile, previewableFiles]);
+  const totalPendingBytes = useMemo(
+    () => files.reduce((sum, f) => sum + (Number(f.size) || 0), 0),
+    [files],
+  );
 
   const busy = scanning || backingUp;
   const allSelected = files.length > 0 && selected.size === files.length;
@@ -340,7 +363,7 @@ export default function PendingBackupScreen() {
             {scanning
               ? scanStatus || 'Scanning…'
               : hasSnapshot
-                ? `${files.length} not backed up yet`
+                ? `${files.length} not backed up${totalPendingBytes > 0 ? ` · ${formatBytes(totalPendingBytes)}` : ''}`
                 : 'Pull down to scan'}
           </Text>
         </View>
@@ -445,6 +468,8 @@ export default function PendingBackupScreen() {
                     <Text style={styles.fileName} numberOfLines={1}>{getDisplayName(item)}</Text>
                     <Text style={styles.fileMeta} numberOfLines={1}>
                       {getFolderLabel(item.relativePath)}
+                      {item.size > 0 ? ` · ${formatBytes(item.size)}` : ''}
+                      {item.modifiedTime ? ` · ${formatDate(item.modifiedTime)}` : ''}
                     </Text>
                   </TouchableOpacity>
                   <TouchableOpacity
@@ -490,51 +515,62 @@ export default function PendingBackupScreen() {
             <ActivityIndicator size="large" color={colors.primary} />
             <Text style={styles.uploadTitle}>Backing up…</Text>
             <Text style={styles.uploadSubtitle}>
-              {backupProgress.done} / {backupProgress.total}
+              {backupProgress.done} of {backupProgress.total} files
+            </Text>
+            <View style={[styles.progressTrack, { backgroundColor: colors.surfaceSoft }]}>
+              <View
+                style={[
+                  styles.progressFill,
+                  {
+                    backgroundColor: colors.primary,
+                    width: `${Math.min(100, Math.round((backupProgress.done / Math.max(1, backupProgress.total)) * 100))}%`,
+                  },
+                ]}
+              />
+            </View>
+            <Text style={styles.uploadPct}>
+              {Math.min(100, Math.round((backupProgress.done / Math.max(1, backupProgress.total)) * 100))}%
             </Text>
           </View>
         </View>
       )}
 
-      <Modal visible={!!previewFile} transparent animationType="fade" onRequestClose={closePreview}>
-        <View style={styles.previewOverlay}>
-          <TouchableOpacity style={styles.previewClose} onPress={closePreview}>
-            <AppIcon androidName="close" iosName="xmark" color="#fff" size={24} />
-          </TouchableOpacity>
-
-          {previewFile && getFileCategory(getDisplayName(previewFile)) === 'other' ? (
-            <View style={styles.previewUnsupported}>
-              <AppIcon androidName="description" iosName="doc.fill" color="#fff" size={40} />
-              <Text style={styles.previewUnsupportedTitle}>{getDisplayName(previewFile)}</Text>
-              <Text style={styles.previewUnsupportedBody}>This file type cannot be previewed.</Text>
-            </View>
-          ) : previewLoading ? (
-            <ActivityIndicator size="large" color="#fff" />
-          ) : previewUri && previewFile ? (
-            <>
-              {getFileCategory(getDisplayName(previewFile)) === 'image' ? (
-                <Image source={{ uri: previewUri }} style={styles.previewMedia} contentFit="contain" />
-              ) : (
-                <PreviewVideo uri={previewUri} />
-              )}
-              <View style={styles.previewFooter}>
-                <TouchableOpacity onPress={() => navigatePreview(-1)} disabled={!previewableFiles.length}>
-                  <AppIcon androidName="chevron_left" iosName="chevron.left" color="#fff" size={28} />
-                </TouchableOpacity>
-                <View style={styles.previewMeta}>
-                  <Text style={styles.previewName} numberOfLines={1}>{getDisplayName(previewFile)}</Text>
-                  <Text style={styles.previewDetails}>{getFolderLabel(previewFile.relativePath)}</Text>
-                </View>
-                <TouchableOpacity onPress={() => navigatePreview(1)} disabled={!previewableFiles.length}>
-                  <AppIcon androidName="chevron_right" iosName="chevron.right" color="#fff" size={28} />
-                </TouchableOpacity>
-              </View>
-            </>
-          ) : (
-            <Text style={styles.previewUnsupportedBody}>Could not load preview.</Text>
-          )}
-        </View>
-      </Modal>
+      {previewFile && (() => {
+        const initialIdx = Math.max(0, previewableFiles.findIndex((f) => fileKey(f) === fileKey(previewFile)));
+        const lbItems: LightboxMediaItem[] = previewableFiles.map((f) => {
+          const cat = getFileCategory(getDisplayName(f));
+          return {
+            key: fileKey(f),
+            uri: f.uri,
+            thumbUri: cat === 'image' ? f.uri : undefined,
+            title: getDisplayName(f),
+            subtitle: `${getFolderLabel(f.relativePath)}${f.size > 0 ? ` · ${formatBytes(f.size)}` : ''}`,
+            isVideo: cat === 'video',
+            isUnsupported: cat === 'other',
+            raw: f,
+          };
+        });
+        return (
+          <MediaLightbox
+            visible
+            items={lbItems}
+            initialIndex={initialIdx}
+            onClose={closePreview}
+            onIndexChange={(idx) => {
+              const target = previewableFiles[idx];
+              if (target && fileKey(target) !== fileKey(previewFile)) {
+                void openPreview(target);
+              }
+            }}
+            renderCustomMedia={(item, isActive) => {
+              const f = item.raw as PendingFile;
+              if (isActive && previewLoading) return <ActivityIndicator size="large" color="#fff" />;
+              if (isActive && previewUri && fileKey(f) === fileKey(previewFile)) return <PreviewVideo uri={previewUri} />;
+              return <PreviewVideo uri={f.uri} />;
+            }}
+          />
+        );
+      })()}
     </View>
   );
 }
@@ -724,6 +760,22 @@ const createStyles = (colors: AppColors) => StyleSheet.create({
   },
   uploadTitle: { fontSize: TextScale.base, fontWeight: '800', color: colors.text },
   uploadSubtitle: { fontSize: TextScale.sm, color: colors.textSecondary, fontWeight: '600' },
+  progressTrack: {
+    width: '100%',
+    height: 8,
+    borderRadius: Radius.full,
+    overflow: 'hidden',
+    marginTop: Spacing.one,
+  },
+  progressFill: {
+    height: '100%',
+    borderRadius: Radius.full,
+  },
+  uploadPct: {
+    fontSize: TextScale.xs,
+    fontWeight: '800',
+    color: colors.primary,
+  },
   previewOverlay: {
     flex: 1,
     backgroundColor: 'rgba(0,0,0,0.92)',

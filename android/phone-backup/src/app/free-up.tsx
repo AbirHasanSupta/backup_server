@@ -12,6 +12,7 @@ import {
   Modal,
   TextInput,
   ScrollView,
+  BackHandler,
 } from 'react-native';
 import { Image } from 'expo-image';
 import * as FileSystem from 'expo-file-system/legacy';
@@ -20,6 +21,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Animated, { FadeInDown } from 'react-native-reanimated';
 import { AppColors, Spacing, Radius, TextScale, Shadows } from '@/constants/theme';
 import { AppIcon } from '@/components/AppIcon';
+import { MediaLightbox, LightboxMediaItem } from '@/components/MediaLightbox';
 import { AnimatedPressable } from '@/components/AnimatedPressable';
 import { AnimatedListItem } from '@/components/AnimatedListItem';
 import { useAppTheme } from '@/hooks/use-app-theme';
@@ -161,6 +163,16 @@ export default function FreeUpScreen() {
   const scanningRef = useRef(false);
   const deletingRef = useRef(false);
   const previewUriRef = useRef<string | null>(null);
+  const previewFileRef = useRef<CandidateFile | null>(null);
+  const confirmVisibleRef = useRef(false);
+  const sortModalVisibleRef = useRef(false);
+  const closePreviewRef = useRef<() => void>(() => {});
+
+  useFocusEffect(useCallback(() => {
+    previewFileRef.current = previewFile;
+    confirmVisibleRef.current = confirmVisible;
+    sortModalVisibleRef.current = sortModalVisible;
+  }, [previewFile, confirmVisible, sortModalVisible]));
 
   // ─── Scan ────────────────────────────────────────────────────────────────
 
@@ -176,7 +188,8 @@ export default function FreeUpScreen() {
       const cached = getCleanupCandidateFiles() as CandidateFile[];
       if (cached.length > 0 && !isRefresh) {
         setFiles(cached);
-        setSelected(new Set(cached.map(fileKey)));
+        // Safety: never auto-select all files for deletion on entry.
+        setSelected(new Set());
         setHasScanned(true);
         setStatusMsg('');
         return;
@@ -199,7 +212,7 @@ export default function FreeUpScreen() {
 
       const resultFiles = result.files as CandidateFile[];
       setFiles(resultFiles);
-      setSelected(new Set(resultFiles.map(fileKey)));
+      setSelected(new Set());
       setHasScanned(true);
       setReferenceTime(Date.now());
       setStatusMsg('');
@@ -219,10 +232,26 @@ export default function FreeUpScreen() {
     const cached = getCleanupCandidateFiles() as CandidateFile[];
     if (cached.length > 0) {
       setFiles(cached);
-      setSelected(new Set(cached.map(fileKey)));
+      setSelected(new Set());
       setHasScanned(true);
     }
+    const backSub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (previewFileRef.current) {
+        closePreviewRef.current();
+        return true;
+      }
+      if (confirmVisibleRef.current) {
+        setConfirmVisible(false);
+        return true;
+      }
+      if (sortModalVisibleRef.current) {
+        setSortModalVisible(false);
+        return true;
+      }
+      return false;
+    });
     return () => {
+      backSub.remove();
       shouldStopRef.current = true;
       if (previewUriRef.current) {
         FileSystem.deleteAsync(previewUriRef.current, { idempotent: true }).catch(() => {});
@@ -399,13 +428,9 @@ export default function FreeUpScreen() {
     setPreviewLoading(false);
   }, []);
 
-  const navigatePreview = useCallback(async (direction: -1 | 1) => {
-    if (!previewFile || !filteredAndSortedFiles.length) return;
-    const currentIndex = filteredAndSortedFiles.findIndex((f) => fileKey(f) === fileKey(previewFile));
-    const nextIndex = currentIndex + direction;
-    if (nextIndex < 0 || nextIndex >= filteredAndSortedFiles.length) return;
-    await openPreview(filteredAndSortedFiles[nextIndex]);
-  }, [filteredAndSortedFiles, openPreview, previewFile]);
+  React.useEffect(() => {
+    closePreviewRef.current = closePreview;
+  }, [closePreview]);
 
   const handleDeleteSingleFile = useCallback((file: CandidateFile) => {
     hapticMedium();
@@ -469,6 +494,8 @@ export default function FreeUpScreen() {
     () => selectedFiles.reduce((s, f) => s + (Number(f.size) || 0), 0),
     [selectedFiles]
   );
+
+  const hiddenSelectedCount = Math.max(0, selectedFiles.length - visibleSelectedCount);
 
   const handleDeletePress = useCallback(() => {
     if (selectedFiles.length === 0) return;
@@ -552,7 +579,7 @@ export default function FreeUpScreen() {
     } else {
       hapticSuccess();
       Alert.alert(
-        'Storage freed! 🎉',
+        'Storage freed',
         `Successfully removed ${succeeded.length} file${succeeded.length === 1 ? '' : 's'} and reclaimed ${formatFreeUpBytes(freedAccumulator)} of phone storage. Your backups remain safe on the server.`,
         [{ text: 'Great' }]
       );
@@ -745,6 +772,54 @@ export default function FreeUpScreen() {
           )}
         </ScrollView>
 
+        {/* Quick Safety Preset Selector */}
+        {countsAndSizes.olderCount > 0 || countsAndSizes.largeCount > 0 ? (
+          <View style={styles.breakdownRow}>
+            {countsAndSizes.olderCount > 0 && (
+              <TouchableOpacity
+                style={[styles.breakdownPill, { backgroundColor: colors.primarySoft }]}
+                onPress={() => {
+                  hapticSelection();
+                  const thresholdSec = referenceTime / 1000 - THIRTY_DAYS_SEC;
+                  const keys = files
+                    .filter((f) => {
+                      const mtimeSec = f.modifiedTime > 1e11 ? f.modifiedTime / 1000 : f.modifiedTime;
+                      return mtimeSec > 0 && mtimeSec <= thresholdSec;
+                    })
+                    .map(fileKey);
+                  setSelected(new Set(keys));
+                }}
+                accessibilityRole="button"
+                accessibilityLabel={`Select ${countsAndSizes.olderCount} files older than 30 days`}
+              >
+                <AppIcon androidName="history" iosName="clock" color={colors.primary} size={13} />
+                <Text style={[styles.breakdownPillText, { color: colors.primary }]}>
+                  Select &gt;30d ({countsAndSizes.olderCount})
+                </Text>
+              </TouchableOpacity>
+            )}
+            {countsAndSizes.largeCount > 0 && (
+              <TouchableOpacity
+                style={[styles.breakdownPill, { backgroundColor: colors.warningSoft }]}
+                onPress={() => {
+                  hapticSelection();
+                  const keys = files
+                    .filter((f) => (Number(f.size) || 0) >= LARGE_FILE_THRESHOLD)
+                    .map(fileKey);
+                  setSelected(new Set(keys));
+                }}
+                accessibilityRole="button"
+                accessibilityLabel={`Select ${countsAndSizes.largeCount} files larger than 50 MB`}
+              >
+                <AppIcon androidName="storage" iosName="internaldrive" color={colors.warning} size={13} />
+                <Text style={[styles.breakdownPillText, { color: colors.warning }]}>
+                  Select &gt;50MB ({countsAndSizes.largeCount})
+                </Text>
+              </TouchableOpacity>
+            )}
+          </View>
+        ) : null}
+
         {/* Toolbar: Selection & Sorting */}
         <View style={styles.listToolbar}>
           <TouchableOpacity onPress={toggleSelectAllVisible} style={styles.toolbarSelectBtn}>
@@ -806,7 +881,7 @@ export default function FreeUpScreen() {
           <View style={[styles.emptyIcon, { backgroundColor: colors.successSoft }]}>
             <AppIcon androidName="check_circle" iosName="checkmark.circle.fill" color={colors.success} size={40} fallback="✓" />
           </View>
-          <Text style={styles.emptyTitle}>All clean! 🎉</Text>
+          <Text style={styles.emptyTitle}>All clean</Text>
           <Text style={styles.emptyBody}>
             No backed-up files are currently taking up space on your phone, or all eligible files have already been cleaned.
           </Text>
@@ -920,10 +995,12 @@ export default function FreeUpScreen() {
             style={[styles.deleteBtn, { backgroundColor: colors.error }]}
             onPress={handleDeletePress}
             scaleDown={0.98}
+            accessibilityLabel={`Delete ${selectedFiles.length} files to free ${formatFreeUpBytes(selectedBytes)}`}
           >
             <AppIcon androidName="delete_sweep" iosName="trash.fill" color={colors.white} size={18} fallback="🗑" />
             <Text style={styles.deleteBtnText} numberOfLines={1}>
-              Delete {selectedFiles.length} file{selectedFiles.length === 1 ? '' : 's'} · Free {formatFreeUpBytes(selectedBytes)}
+              Delete {selectedFiles.length} · {formatFreeUpBytes(selectedBytes)}
+              {hiddenSelectedCount > 0 ? ` (${hiddenSelectedCount} filtered)` : ''}
             </Text>
           </AnimatedPressable>
         </Animated.View>
@@ -1027,91 +1104,92 @@ export default function FreeUpScreen() {
         </TouchableOpacity>
       </Modal>
 
-      {/* Full-Screen Media Preview Modal */}
-      <Modal visible={!!previewFile} transparent animationType="fade" onRequestClose={closePreview}>
-        <View style={styles.previewOverlay}>
-          <View style={[styles.previewHeader, { paddingTop: insets.top + Spacing.two }]}>
-            <TouchableOpacity style={styles.previewClose} onPress={closePreview} accessibilityLabel="Close preview">
-              <AppIcon androidName="close" iosName="xmark" color="#fff" size={22} fallback="✕" />
-            </TouchableOpacity>
-            <View style={styles.previewHeaderMeta}>
-              <Text style={styles.previewName} numberOfLines={1}>
-                {previewFile ? getDisplayName(previewFile) : ''}
-              </Text>
-              <Text style={styles.previewDetails}>
-                {previewFile ? `${getFolderLabel(previewFile.relativePath)} · ${formatFreeUpBytes(previewFile.size || 0)} · Backed Up` : ''}
-              </Text>
-            </View>
-            <TouchableOpacity
-              style={styles.previewDeleteBtn}
-              onPress={() => previewFile && handleDeleteSingleFile(previewFile)}
-              accessibilityLabel="Delete this file"
-            >
-              <AppIcon androidName="delete" iosName="trash.fill" color="#fff" size={20} fallback="🗑" />
-            </TouchableOpacity>
-          </View>
-
-          <View style={styles.previewBody}>
-            {previewFile && getFileCategory(getDisplayName(previewFile)) === 'other' ? (
-              <View style={styles.previewUnsupported}>
-                <AppIcon androidName="description" iosName="doc.fill" color="#fff" size={48} fallback="📄" />
-                <Text style={styles.previewUnsupportedTitle}>{getDisplayName(previewFile)}</Text>
-                <Text style={styles.previewUnsupportedBody}>This file type cannot be visually previewed.</Text>
-              </View>
-            ) : previewLoading ? (
-              <ActivityIndicator size="large" color="#fff" />
-            ) : previewUri && previewFile ? (
-              getFileCategory(getDisplayName(previewFile)) === 'image' ? (
-                <Image source={{ uri: previewUri }} style={styles.previewMedia} contentFit="contain" />
-              ) : (
-                <PreviewVideo uri={previewUri} />
-              )
-            ) : (
-              <Text style={styles.previewUnsupportedBody}>Could not load media preview.</Text>
+      {/* Full-Screen Zero-Blink Gesture Media Preview (no nav arrows, dynamic pinch/double-tap zoom) */}
+      {previewFile && (() => {
+        const initialIdx = Math.max(0, filteredAndSortedFiles.findIndex((f) => fileKey(f) === fileKey(previewFile)));
+        const lbItems: LightboxMediaItem[] = filteredAndSortedFiles.map((f) => {
+          const cat = getFileCategory(getDisplayName(f));
+          return {
+            key: fileKey(f),
+            uri: f.uri,
+            thumbUri: cat === 'image' ? f.uri : undefined,
+            title: getDisplayName(f),
+            subtitle: `${getFolderLabel(f.relativePath)} · ${formatFreeUpBytes(f.size || 0)} · Backed up`,
+            isVideo: cat === 'video',
+            isUnsupported: cat === 'other',
+            raw: f,
+          };
+        });
+        return (
+          <MediaLightbox
+            visible
+            items={lbItems}
+            initialIndex={initialIdx}
+            onClose={closePreview}
+            onIndexChange={(idx) => {
+              const target = filteredAndSortedFiles[idx];
+              if (target && fileKey(target) !== fileKey(previewFile)) {
+                void openPreview(target);
+              }
+            }}
+            renderHeaderExtra={(item) => (
+              <TouchableOpacity
+                style={styles.previewDeleteBtn}
+                onPress={() => handleDeleteSingleFile(item.raw as CandidateFile)}
+                accessibilityRole="button"
+                accessibilityLabel="Delete this file from phone"
+              >
+                <AppIcon androidName="delete" iosName="trash.fill" color="#fff" size={19} fallback="🗑" />
+              </TouchableOpacity>
             )}
-          </View>
-
-          {/* Preview Footer Controls */}
-          {previewFile && (
-            <View style={[styles.previewFooter, { paddingBottom: insets.bottom + Spacing.four }]}>
-              <TouchableOpacity
-                style={styles.previewNavBtn}
-                onPress={() => navigatePreview(-1)}
-                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-              >
-                <AppIcon androidName="chevron_left" iosName="chevron.left" color="#fff" size={30} fallback="‹" />
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={[
-                  styles.previewSelectToggle,
-                  selected.has(fileKey(previewFile)) && { backgroundColor: colors.primary },
-                ]}
-                onPress={() => toggleFile(previewFile)}
-              >
-                <AppIcon
-                  androidName={selected.has(fileKey(previewFile)) ? 'check' : 'add'}
-                  iosName={selected.has(fileKey(previewFile)) ? 'checkmark' : 'plus'}
-                  color="#fff"
-                  size={16}
-                  fallback="✓"
-                />
-                <Text style={styles.previewSelectToggleText}>
-                  {selected.has(fileKey(previewFile)) ? 'Selected for cleanup' : 'Select to clean'}
-                </Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={styles.previewNavBtn}
-                onPress={() => navigatePreview(1)}
-                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-              >
-                <AppIcon androidName="chevron_right" iosName="chevron.right" color="#fff" size={30} fallback="›" />
-              </TouchableOpacity>
-            </View>
-          )}
-        </View>
-      </Modal>
+            renderFooterExtra={(item) => {
+              const f = item.raw as CandidateFile;
+              const isSel = selected.has(fileKey(f));
+              return (
+                <TouchableOpacity
+                  style={[
+                    styles.previewSelectToggle,
+                    isSel && { backgroundColor: colors.primary },
+                  ]}
+                  onPress={() => toggleFile(f)}
+                  accessibilityRole="checkbox"
+                  accessibilityState={{ checked: isSel }}
+                >
+                  <AppIcon
+                    androidName={isSel ? 'check' : 'add'}
+                    iosName={isSel ? 'checkmark' : 'plus'}
+                    color="#fff"
+                    size={16}
+                    fallback="✓"
+                  />
+                  <Text style={styles.previewSelectToggleText}>
+                    {isSel ? 'Selected for cleanup' : 'Select to clean'}
+                  </Text>
+                </TouchableOpacity>
+              );
+            }}
+            renderCustomMedia={(item, isActive) => {
+              const f = item.raw as CandidateFile;
+              if (item.isUnsupported) {
+                return (
+                  <View style={styles.previewUnsupported}>
+                    <AppIcon androidName="description" iosName="doc.fill" color="#fff" size={48} fallback="📄" />
+                    <Text style={styles.previewUnsupportedTitle}>{item.title}</Text>
+                    <Text style={styles.previewUnsupportedBody}>This file type cannot be visually previewed.</Text>
+                  </View>
+                );
+              }
+              if (isActive && previewLoading) {
+                return <ActivityIndicator size="large" color="#fff" />;
+              }
+              if (isActive && previewUri && fileKey(f) === fileKey(previewFile)) {
+                return <PreviewVideo uri={previewUri} />;
+              }
+              return <PreviewVideo uri={f.uri} />;
+            }}
+          />
+        );
+      })()}
     </View>
   );
 }

@@ -13,7 +13,6 @@ import {
   Pressable,
   PanResponder,
   Animated,
-  Easing,
   Linking,
   TextInput,
   RefreshControl,
@@ -32,14 +31,18 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect, useRouter, useNavigation } from 'expo-router';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { addSharedPostTapListener } from '../../notificationService';
-import { getPairedPeers, getLocalP2PFeed, saveP2PFeedItem, deleteP2PFeedItem } from '../../p2pSettings';
+import { getPairedPeers, deleteP2PFeedItem } from '../../p2pSettings';
 import { setUIPriorityMode, getCurrentSyncState } from '../../backgroundTask';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as MediaLibrary from 'expo-media-library/legacy';
 import { AppColors, Spacing, Radius, TextScale, BottomTabInset, Shadows } from '@/constants/theme';
+import { PostKindBadge, ReactionEmojiBar, ManageShareSheet } from '@/features/feed';
 import { AppIcon } from '@/components/AppIcon';
 import { ShareModal } from '@/components/ShareModal';
-import { formatCaptureDateTime, formatRelativeOrLocal } from '@/utils/dateFormat';
+import { CommentsSheet } from '@/components/CommentsSheet';
+import { MediaLightbox, LightboxMediaItem } from '@/components/MediaLightbox';
+import { useToast } from '@/components/ui/Toast';
+import { formatCaptureDateTime } from '@/utils/dateFormat';
 import { ReactorsListSheet } from '@/components/ReactorsListSheet';
 import { DirectPostModal, DeviceFileItem } from '@/components/DirectPostModal';
 import { AnimatedPressable } from '@/components/AnimatedPressable';
@@ -47,7 +50,6 @@ import { setCustomReelsSession } from '@/utils/customReelsQueue';
 import { ReelItem } from '@/utils/reelEngine';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { useCollapsibleHeader } from '@/hooks/useCollapsibleHeader';
-import { useModalKeyboardHeight } from '@/hooks/useKeyboardHeight';
 import {
   downloadFile,
   listSharedSources,
@@ -61,7 +63,6 @@ import {
   buildPreviewUrl,
   buildThumbnailUrl,
   buildVideoPreviewUrl,
-  warmVideoPreviews,
   getTodaysMemories,
   browseFiles,
   browseSharedFiles,
@@ -81,19 +82,7 @@ import {
   DIRECT_POST_MAX_FILES,
   MAX_SHARE_POST_FILES,
   DIRECT_POST_MAX_FILE_BYTES,
-  getComments,
-  addComment,
-  deleteComment,
-  deleteShareGroup,
   removeShareTarget,
-  getShareGroupTargets,
-  getAllDevices,
-  DESKTOP_SHARE_DEVICE_ID,
-  resolveExcludedShareRecipientIds,
-  filterShareRecipientDevices,
-  addShareGroupTarget,
-  editShareGroupCaption,
-  deleteShare,
   buildShareThumbnailUrl,
   buildSharePreviewUrl,
   buildShareDownloadUrl,
@@ -101,7 +90,6 @@ import {
 } from '../../downloader';
 import { getServerIp } from '../../settings';
 import { checkServerReachable, setServerAvailable } from '../../connectionMode';
-import { prunePreviewCache } from '@/utils/previewCacheManager';
 import { sanitizeErrorMessage } from '@/utils/errorUtils';
 import { hapticSelection, hapticLongPress, hapticSuccess, hapticError, hapticLight } from '@/utils/haptics';
 
@@ -291,11 +279,6 @@ function formatSize(bytes: number) {
 function formatDate(ts: number | undefined): string {
   if (!ts) return '—';
   return formatCaptureDateTime(ts) || '—';
-}
-
-// Relative time for comments (created_at is a unix second timestamp).
-function formatTimeAgo(ts: number | undefined): string {
-  return formatRelativeOrLocal(ts);
 }
 
 function formatMediaTime(sec: number): string {
@@ -605,34 +588,6 @@ function mapFeedItem(f: any): RemoteFile {
   };
 }
 
-const POST_KIND_BADGES: Record<string, { emoji: string; label: string; bg: string; fg: string }> = {
-  memory: { emoji: '📅', label: 'Memory', bg: 'rgba(139, 92, 246, 0.15)', fg: '#8B5CF6' },
-  flashback: { emoji: '⚡', label: 'Flashback', bg: 'rgba(245, 158, 11, 0.15)', fg: '#F59E0B' },
-  rewind: { emoji: '🎬', label: 'Rewind Reel', bg: 'rgba(236, 72, 153, 0.15)', fg: '#EC4899' },
-  roulette: { emoji: '🎲', label: 'Roulette', bg: 'rgba(99, 102, 241, 0.15)', fg: '#6366F1' },
-  quiz: { emoji: '🧠', label: 'Guess the Year', bg: 'rgba(168, 85, 247, 0.15)', fg: '#A855F7' },
-  trip: { emoji: '🧭', label: 'Trip', bg: 'rgba(16, 185, 129, 0.15)', fg: '#10B981' },
-  place: { emoji: '📍', label: 'Place', bg: 'rgba(59, 130, 246, 0.15)', fg: '#3B82F6' },
-};
-
-function getPostKindBadge(item: RemoteFile): { emoji: string; text: string; bg: string; fg: string } | null {
-  const kind = item.post_kind;
-  const total = Object.values(item.reaction_counts || {}).reduce((a, b) => a + b, 0);
-  const trending = total >= 5;
-  if (!kind) {
-    return trending ? { emoji: '🔥', text: 'Trending', bg: 'rgba(239, 68, 68, 0.15)', fg: '#EF4444' } : null;
-  }
-  const def = POST_KIND_BADGES[kind];
-  if (!def) return null;
-  const title = (item.post_title || '').trim();
-  return {
-    emoji: trending ? '🔥' : def.emoji,
-    text: title ? `${def.label} · ${title}` : def.label,
-    bg: def.bg,
-    fg: def.fg,
-  };
-}
-
 // Group feed items: unreacted on top, reacted at bottom.
 function buildFeedDisplayList(rawItems: any[], field: SortField, dir: SortDir): RemoteFile[] {
   const mapped = (rawItems || []).map(mapFeedItem);
@@ -644,72 +599,8 @@ function buildFeedDisplayList(rawItems: any[], field: SortField, dir: SortDir): 
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Reaction Bar & Feed Card Components
+// Feed Card Component
 // ─────────────────────────────────────────────────────────────────────────────
-
-const REACTION_EMOJIS = ['❤️', '😂', '😮', '👍'];
-
-function ReactionEmojiBar({
-  reactionCounts,
-  userReactions,
-  onReact,
-  onShowReactors,
-  colors,
-}: {
-  reactionCounts?: Record<string, number>;
-  userReactions?: string[];
-  onReact: (emoji: string) => void;
-  onShowReactors?: () => void;
-  colors: AppColors;
-}) {
-  const total = Object.values(reactionCounts || {}).reduce((a, b) => a + b, 0);
-  return (
-    <View style={reactionStyles.bar}>
-      {REACTION_EMOJIS.map((emoji) => {
-        const count = reactionCounts?.[emoji] || 0;
-        const active = userReactions?.includes(emoji) || false;
-        return (
-          <TouchableOpacity
-            key={emoji}
-            onPress={() => onReact(emoji)}
-            onLongPress={total > 0 ? onShowReactors : undefined}
-            style={[
-              reactionStyles.emojiBtn,
-              {
-                backgroundColor: active ? colors.primarySoft : colors.surfaceSoft,
-                borderColor: active ? colors.primary : colors.surfaceBorder,
-              },
-            ]}
-            activeOpacity={0.7}
-          >
-            <Text style={reactionStyles.emojiText}>{emoji}</Text>
-            {count > 0 && (
-              <Text
-                style={[
-                  reactionStyles.countText,
-                  { color: active ? colors.primary : colors.textSecondary },
-                ]}
-              >
-                {count}
-              </Text>
-            )}
-          </TouchableOpacity>
-        );
-      })}
-      {total > 0 && onShowReactors && (
-        <TouchableOpacity
-          onPress={onShowReactors}
-          hitSlop={8}
-          style={[reactionStyles.totalBtn, { backgroundColor: colors.surfaceSoft, borderColor: colors.surfaceBorder }]}
-          activeOpacity={0.7}
-        >
-          <AppIcon androidName="people" iosName="person.2.fill" color={colors.textSecondary} size={13} />
-          <Text style={[reactionStyles.totalText, { color: colors.textSecondary }]}>{total}</Text>
-        </TouchableOpacity>
-      )}
-    </View>
-  );
-}
 
 function SharedFeedCard({
   item,
@@ -741,6 +632,7 @@ function SharedFeedCard({
   colors: AppColors;
 }) {
   const items = item.group_items && item.group_items.length > 0 ? item.group_items : [item];
+  const insets = useSafeAreaInsets();
   const [activeIndex, setActiveIndex] = useState(0);
   const [cardWidth, setCardWidth] = useState(SCREEN_W);
   const [mediaAspectRatio, setMediaAspectRatio] = useState<number | null>(null);
@@ -865,7 +757,7 @@ function SharedFeedCard({
             }
           }}
           scrollEventThrottle={32}
-          renderItem={({ item: subItem }) => {
+          renderItem={({ item: subItem, index: slideIndex }) => {
             const category = getFileCategory(subItem.path);
             const isVideo = subItem.is_video ?? category === 'video';
             const thumbUrl = getThumbnail(subItem);
@@ -881,7 +773,8 @@ function SharedFeedCard({
                   source={{ uri: thumbUrl }}
                   style={feedCardStyles.mediaImage}
                   contentFit="cover"
-                  transition={150}
+                  transition={0}
+                  cachePolicy="memory-disk"
                   onLoad={handleImageLoad}
                   onError={() => { if (!mediaAspectRatio) setMediaAspectRatio(1.0); }}
                 />
@@ -890,7 +783,7 @@ function SharedFeedCard({
                     <AppIcon androidName="play_arrow" iosName="play.fill" color="#fff" size={24} />
                   </View>
                 )}
-                {showHeart && (
+                {showHeart && slideIndex === activeIndex && (
                   <Animated.View
                     pointerEvents="none"
                     style={[
@@ -898,7 +791,7 @@ function SharedFeedCard({
                       { transform: [{ scale: heartScale }], opacity: heartScale },
                     ]}
                   >
-                    <AppIcon androidName="favorite" iosName="heart.fill" color="#fff" size={72} />
+                    <AppIcon androidName="favorite" iosName="heart.fill" color="#FF2D55" size={76} />
                   </Animated.View>
                 )}
               </TouchableOpacity>
@@ -945,7 +838,7 @@ function SharedFeedCard({
       )}
 
       {allItemsVisible && <Modal visible animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setAllItemsVisible(false)}>
-        <View style={[feedCardStyles.itemsModal, { backgroundColor: colors.bg }]}>
+        <View style={[feedCardStyles.itemsModal, { backgroundColor: colors.bg, paddingTop: Math.max(insets.top, 12), paddingBottom: Math.max(insets.bottom, 12) }]}>
           <View style={[feedCardStyles.itemsModalHeader, { borderBottomColor: colors.surfaceBorder }]}>
             <View style={{ flex: 1 }}>
               <Text style={[feedCardStyles.itemsModalTitle, { color: colors.text }]}>Post items</Text>
@@ -1001,19 +894,21 @@ function SharedFeedCard({
       </Modal>}
 
       <View style={feedCardStyles.body}>
-        <View style={feedCardStyles.actionRow}>
-          <ReactionEmojiBar
-            reactionCounts={item.reaction_counts}
-            userReactions={item.user_reactions}
-            onReact={(emoji) => onReact(item, emoji)}
-            onShowReactors={() => onShowReactors(item)}
-            colors={colors}
-          />
+        <ReactionEmojiBar
+          reactionCounts={item.reaction_counts}
+          userReactions={item.user_reactions}
+          onReact={(emoji) => onReact(item, emoji)}
+          onShowReactors={() => onShowReactors(item)}
+          colors={colors}
+        />
 
+        <View style={feedCardStyles.actionRow}>
           <TouchableOpacity
             onPress={() => onOpenComments(item)}
             style={[feedCardStyles.commentBtn, { backgroundColor: colors.surfaceSoft, borderColor: colors.surfaceBorder }]}
             activeOpacity={0.7}
+            accessibilityRole="button"
+            accessibilityLabel={commentCount > 0 ? `Open ${commentCount} comments` : 'Add a comment'}
           >
             <AppIcon androidName="chat_bubble_outline" iosName="bubble.left" color={colors.textSecondary} size={15} />
             <Text style={[feedCardStyles.commentBtnText, { color: colors.textSecondary }]}>
@@ -1022,17 +917,7 @@ function SharedFeedCard({
           </TouchableOpacity>
         </View>
 
-        {(() => {
-          const badge = getPostKindBadge(item);
-          return badge ? (
-            <View style={[feedCardStyles.postKindBadge, { backgroundColor: badge.bg }]}>
-              <Text style={feedCardStyles.postKindBadgeEmoji}>{badge.emoji}</Text>
-              <Text style={[feedCardStyles.postKindBadgeText, { color: badge.fg }]} numberOfLines={1}>
-                {badge.text}
-              </Text>
-            </View>
-          ) : null;
-        })()}
+        <PostKindBadge item={item} colors={colors} />
 
         {!!(item.group_caption || item.caption) && (
           <Text style={[feedCardStyles.caption, { color: colors.text }]}>
@@ -1060,1018 +945,6 @@ function SharedFeedCard({
     </View>
   );
 }
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Comments & Share Modals
-// ─────────────────────────────────────────────────────────────────────────────
-
-type CommentItem = {
-  id: number | string;
-  media_id: number | string;
-  source_id: string;
-  device_name?: string | null;
-  username?: string | null;
-  display_name?: string | null;
-  text: string;
-  created_at: number;
-  is_own?: boolean;
-  can_delete?: boolean;
-};
-
-function CommentsModal({
-  visible,
-  item,
-  serverConfig,
-  colors,
-  onClose,
-  onCountChange,
-}: {
-  visible: boolean;
-  item: RemoteFile | null;
-  serverConfig?: ServerConfig;
-  colors: AppColors;
-  onClose: () => void;
-  onCountChange: (mediaId: number | string, delta: number) => void;
-}) {
-  const insets = useSafeAreaInsets();
-  const { keyboardHeight } = useModalKeyboardHeight();
-  const [comments, setComments] = useState<CommentItem[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [draft, setDraft] = useState('');
-  const [sending, setSending] = useState(false);
-  const mediaId = item?.media_id ?? (item as any)?.group_id ?? (item as any)?.share_id;
-  const isPostCreator = Boolean(
-    item?.is_own_post ||
-    (serverConfig?.deviceId && item?.shared_by_device_id === serverConfig.deviceId)
-  );
-  const canDeleteComment = (c: CommentItem) => Boolean(c.can_delete || c.is_own || isPostCreator);
-
-  useEffect(() => {
-    if (!visible || mediaId == null) return;
-    let active = true;
-    // Reset the sheet's UI state each time it opens (or the item changes), then
-    // load fresh comments. These synchronous resets are intentional — a clean
-    // sheet per open — and the fetch below is the external-sync work this effect exists for.
-    setLoading(true);
-    setComments([]);
-    setDraft('');
-    getComments(mediaId)
-      .then((res) => { if (active) setComments(Array.isArray(res?.comments) ? res.comments : []); })
-      .catch(() => { if (active) setComments([]); })
-      .finally(() => { if (active) setLoading(false); });
-    return () => { active = false; };
-  }, [visible, mediaId]);
-
-  const handleSend = useCallback(async () => {
-    const text = draft.trim();
-    if (!text || mediaId == null || sending) return;
-    setSending(true);
-    try {
-      const created: CommentItem = await addComment(mediaId, text);
-      setComments((prev) => [...prev, created]);
-      setDraft('');
-      onCountChange(mediaId, 1);
-    } catch {
-      Alert.alert('Error', 'Could not post your comment. Check your connection and try again.');
-    } finally {
-      setSending(false);
-    }
-  }, [draft, mediaId, sending, onCountChange]);
-
-  const handleDelete = useCallback((c: CommentItem) => {
-    Alert.alert('Delete comment', 'Remove this comment?', [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Delete',
-        style: 'destructive',
-        onPress: async () => {
-          try {
-            await deleteComment(c.id);
-            setComments((prev) => prev.filter((x) => x.id !== c.id));
-            if (mediaId != null) onCountChange(mediaId, -1);
-          } catch {
-            Alert.alert('Error', 'Could not delete the comment.');
-          }
-        },
-      },
-    ]);
-  }, [mediaId, onCountChange]);
-
-  return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <Pressable style={modalSheetStyles.backdrop} onPress={onClose} />
-      <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        style={modalSheetStyles.avoider}
-        pointerEvents="box-none"
-      >
-        <View
-          style={[
-            modalSheetStyles.sheet,
-            {
-              backgroundColor: colors.surface,
-              ...modalSheetKeyboardStyle(keyboardHeight, insets.bottom, 0.88),
-            },
-          ]}
-        >
-          <View style={modalSheetStyles.handle} />
-          <View style={modalSheetStyles.header}>
-            <Text style={[modalSheetStyles.title, { color: colors.text }]}>Comments</Text>
-            <TouchableOpacity onPress={onClose} hitSlop={10}>
-              <AppIcon androidName="close" iosName="xmark" color={colors.textSecondary} size={20} />
-            </TouchableOpacity>
-          </View>
-
-          {loading ? (
-            <View style={modalSheetStyles.centerPad}>
-              <ActivityIndicator color={colors.primary} />
-            </View>
-          ) : comments.length === 0 ? (
-            <View style={modalSheetStyles.centerPad}>
-              <Text style={[modalSheetStyles.emptyText, { color: colors.textMuted }]}>
-                No comments yet. Be the first to comment.
-              </Text>
-            </View>
-          ) : (
-            <FlatList
-              data={comments}
-              keyExtractor={(c) => String(c.id)}
-              style={[modalSheetStyles.list, { maxHeight: keyboardHeight > 0 ? SCREEN_H * 0.24 : SCREEN_H * 0.45 }]}
-              contentContainerStyle={modalSheetStyles.listContent}
-              keyboardShouldPersistTaps="handled"
-              renderItem={({ item: c }) => (
-                <View style={modalSheetStyles.commentRow}>
-                  <View style={modalSheetStyles.commentBody}>
-                    <View style={modalSheetStyles.commentMeta}>
-                      <Text style={[modalSheetStyles.commentAuthor, { color: colors.text }]} numberOfLines={1}>
-                        {c.display_name || c.device_name || (c as any).author_name || (c as any).author_device_name || (c.is_own ? 'You' : 'Nearby Peer')}
-                      </Text>
-                      <Text style={[modalSheetStyles.commentTime, { color: colors.textMuted }]}>
-                        {formatTimeAgo(c.created_at)}
-                      </Text>
-                    </View>
-                    <Text style={[modalSheetStyles.commentText, { color: colors.textSecondary }]}>{c.text}</Text>
-                  </View>
-                  {canDeleteComment(c) && (
-                    <TouchableOpacity onPress={() => handleDelete(c)} hitSlop={8} style={modalSheetStyles.deleteBtn}>
-                      <AppIcon androidName="delete_outline" iosName="trash" color={colors.textMuted} size={17} />
-                    </TouchableOpacity>
-                  )}
-                </View>
-              )}
-            />
-          )}
-
-          <View style={[modalSheetStyles.inputRow, { borderTopColor: colors.surfaceBorder }]}>
-            <TextInput
-              value={draft}
-              onChangeText={setDraft}
-              placeholder="Add a comment…"
-              placeholderTextColor={colors.textMuted}
-              style={[modalSheetStyles.input, { backgroundColor: colors.surfaceSoft, color: colors.text, borderColor: colors.surfaceBorder }]}
-              multiline
-              maxLength={2000}
-            />
-            <TouchableOpacity
-              onPress={handleSend}
-              disabled={!draft.trim() || sending}
-              style={[modalSheetStyles.sendBtn, { backgroundColor: draft.trim() && !sending ? colors.primary : colors.surfaceSoft }]}
-              activeOpacity={0.8}
-            >
-              {sending ? (
-                <ActivityIndicator color="#fff" size="small" />
-              ) : (
-                <AppIcon androidName="send" iosName="paperplane.fill" color={draft.trim() ? '#fff' : colors.textMuted} size={18} />
-              )}
-            </TouchableOpacity>
-          </View>
-        </View>
-      </KeyboardAvoidingView>
-    </Modal>
-  );
-}
-
-function ManageShareModal({
-  visible,
-  item,
-  serverConfig,
-  colors,
-  onClose,
-  onDeleted,
-  onUpdated,
-}: {
-  visible: boolean;
-  item: RemoteFile | null;
-  serverConfig?: ServerConfig;
-  colors: AppColors;
-  onClose: () => void;
-  onDeleted: () => void;
-  onUpdated?: (updated: { caption?: string; removedShareId?: number | string }) => void;
-}) {
-  const insets = useSafeAreaInsets();
-  const { keyboardHeight } = useModalKeyboardHeight();
-  const groupId = item?.group_id || null;
-  const initialCaption = item?.group_caption || item?.caption || '';
-  // Determine whether this post lives in the local P2P feed (no server round-trip needed).
-  const isP2PPost =
-    item?.is_p2p === true ||
-    (typeof groupId === 'string' && groupId.startsWith('p2p_')) ||
-    (item?.share_id != null && String(item.share_id).startsWith('p2p_'));
-  // Stable identifier for P2P operations — prefer group_id, fall back to share_id.
-  const p2pPostId = groupId || (item?.share_id != null ? String(item.share_id) : null);
-
-  const [caption, setCaption] = useState(initialCaption);
-  const [savingCaption, setSavingCaption] = useState(false);
-  const [allDevices, setAllDevices] = useState<{ device_id: string; device_name: string; display_name?: string; device_model?: string; username?: string }[]>([]);
-  const [targets, setTargets] = useState<{ target_device_id: string; device_name: string; device_model?: string; username?: string; display_name?: string }[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [deleting, setDeleting] = useState(false);
-  const [togglingId, setTogglingId] = useState<string | null>(null);
-  const [removingFileId, setRemovingFileId] = useState<number | string | null>(null);
-  const [files, setFiles] = useState<RemoteFile[]>([]);
-
-  useEffect(() => {
-    if (!visible || !item) return;
-    let active = true;
-    setLoading(true);
-    setDeleting(false);
-    setTogglingId(null);
-    setRemovingFileId(null);
-    setSavingCaption(false);
-    setCaption(item.group_caption || item.caption || '');
-    setFiles(item.group_items && item.group_items.length > 0 ? item.group_items : [item]);
-
-    // Use p2pPostId (group_id or share_id) for P2P target lookup so it works
-    // even when groupId and share_id differ in prefix format.
-    const targetsQueryId = isP2PPost ? p2pPostId : groupId;
-    Promise.all([
-      getAllDevices().catch(() => ({ devices: [] })),
-      targetsQueryId ? getShareGroupTargets(targetsQueryId).catch(() => ({ targets: [] })) : Promise.resolve({ targets: [] }),
-      resolveExcludedShareRecipientIds(serverConfig?.deviceId ? [serverConfig.deviceId] : []),
-    ])
-      .then(([devRes, tgtRes, excluded]) => {
-        if (!active) return;
-        excluded.add(DESKTOP_SHARE_DEVICE_ID);
-        setAllDevices(filterShareRecipientDevices(Array.isArray(devRes?.devices) ? devRes.devices : [], excluded));
-        setTargets(filterShareRecipientDevices(Array.isArray(tgtRes?.targets) ? tgtRes.targets : [], excluded));
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-
-    return () => { active = false; };
-  }, [visible, item, groupId, isP2PPost, p2pPostId, serverConfig?.deviceId]);
-
-  const handleSaveCaption = useCallback(async () => {
-    // For P2P posts use p2pPostId (group_id or share_id); for server posts require groupId.
-    const targetId = isP2PPost ? p2pPostId : groupId;
-    if (!targetId) return;
-    setSavingCaption(true);
-    try {
-      await editShareGroupCaption(targetId, caption.trim() || null);
-      hapticSuccess();
-      onUpdated?.({ caption: caption.trim() });
-      Alert.alert('Saved', 'Post caption updated successfully.');
-    } catch {
-      hapticError();
-      Alert.alert('Error', 'Could not update caption. Please try again.');
-    } finally {
-      setSavingCaption(false);
-    }
-  }, [isP2PPost, p2pPostId, groupId, caption, onUpdated]);
-
-  const handleToggleRecipient = useCallback(async (dev: { device_id: string; device_name: string; display_name?: string }) => {
-    // For P2P posts use p2pPostId; for server posts require groupId.
-    const targetId = isP2PPost ? p2pPostId : groupId;
-    if (!targetId) return;
-    if (dev.device_id === DESKTOP_SHARE_DEVICE_ID || (serverConfig?.deviceId && dev.device_id === serverConfig.deviceId)) {
-      return;
-    }
-    const isCurrent = targets.some((t) => t.target_device_id === dev.device_id);
-    setTogglingId(dev.device_id);
-    try {
-      if (isCurrent) {
-        await removeShareTarget(targetId, dev.device_id);
-        setTargets((prev) => prev.filter((t) => t.target_device_id !== dev.device_id));
-      } else {
-        await addShareGroupTarget(targetId, dev.device_id);
-        setTargets((prev) => [
-          ...prev,
-          {
-            target_device_id: dev.device_id,
-            device_name: dev.device_name,
-            display_name: dev.display_name,
-          },
-        ]);
-      }
-      hapticSuccess();
-    } catch {
-      hapticError();
-      Alert.alert('Error', `Could not ${isCurrent ? 'remove' : 'add'} recipient. Please try again.`);
-    } finally {
-      setTogglingId(null);
-    }
-  }, [isP2PPost, p2pPostId, groupId, targets, serverConfig]);
-
-  const handleRemoveFile = useCallback((file: RemoteFile) => {
-    if (file.share_id == null) return;
-    const fileName = (file.path ? file.path.split(/[\\/]/).pop() : '') || 'this file';
-    Alert.alert(
-      'Remove File',
-      `Remove "${fileName}" from this post?`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Remove',
-          style: 'destructive',
-          onPress: async () => {
-            const isLastFile = files.length <= 1;
-            setRemovingFileId(file.share_id!);
-            try {
-              const isP2P = isP2PPost || (typeof file.share_id === 'string' && file.share_id.startsWith('p2p_')) || (typeof groupId === 'string' && groupId.startsWith('p2p_'));
-              if (isP2P) {
-                const p2pId = p2pPostId || (typeof groupId === 'string' ? groupId : null) || String(file.share_id);
-                if (isLastFile) {
-                  await deleteShareGroup(p2pId);
-                } else {
-                  const feed = await getLocalP2PFeed();
-                  const targetPost = (feed || []).find((p: any) => String(p.id) === String(p2pId) || String(p.id) === String(item?.group_id));
-                  if (targetPost && Array.isArray(targetPost.files)) {
-                    targetPost.files = targetPost.files.filter((f: any, idx: number) => {
-                      const fId = `${targetPost.id}_${idx}`;
-                      return fId !== String(file.share_id) && f.name !== file.path;
-                    });
-                    await saveP2PFeedItem(targetPost);
-                  }
-                }
-              } else {
-                await deleteShare(file.share_id!);
-              }
-              hapticSuccess();
-              if (isLastFile) {
-                onClose();
-                onDeleted();
-              } else {
-                setFiles((prev) => prev.filter((f) => f.share_id !== file.share_id));
-                onUpdated?.({ removedShareId: file.share_id! });
-              }
-            } catch {
-              hapticError();
-              Alert.alert('Error', 'Could not remove file. Please try again.');
-            } finally {
-              setRemovingFileId(null);
-            }
-          },
-        },
-      ]
-    );
-  }, [files.length, onClose, onDeleted, onUpdated, isP2PPost, p2pPostId, groupId, item?.group_id]);
-
-  const handleDeletePost = useCallback(() => {
-    if (deleting) return;
-    Alert.alert(
-      'Delete post',
-      'Are you sure you want to delete this shared post? It will be removed for all recipients.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Delete',
-          style: 'destructive',
-          onPress: async () => {
-            setDeleting(true);
-            try {
-              // For P2P posts use p2pPostId (group_id or share_id); server posts use groupId.
-              const deleteId = isP2PPost ? p2pPostId : groupId;
-              if (deleteId) {
-                await deleteShareGroup(deleteId);
-              } else if (!isP2PPost && item?.share_id != null) {
-                await deleteShare(item.share_id);
-              }
-              hapticSuccess();
-              onClose();
-              onDeleted();
-            } catch {
-              hapticError();
-              Alert.alert('Error', 'Could not delete the post.');
-            } finally {
-              setDeleting(false);
-            }
-          },
-        },
-      ]
-    );
-  }, [isP2PPost, p2pPostId, groupId, item, deleting, onClose, onDeleted]);
-
-  return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <Pressable style={modalSheetStyles.backdrop} onPress={onClose} />
-      <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        style={modalSheetStyles.avoider}
-        pointerEvents="box-none"
-      >
-        <View
-          style={[
-            modalSheetStyles.sheet,
-            {
-              backgroundColor: colors.surface,
-              ...modalSheetKeyboardStyle(keyboardHeight, insets.bottom, 0.88),
-            },
-          ]}
-        >
-          <View style={modalSheetStyles.handle} />
-          <View style={modalSheetStyles.header}>
-            <Text style={[modalSheetStyles.title, { color: colors.text }]}>Manage Post</Text>
-            <TouchableOpacity onPress={onClose} hitSlop={10}>
-              <AppIcon androidName="close" iosName="xmark" color={colors.textSecondary} size={20} />
-            </TouchableOpacity>
-          </View>
-
-          <ScrollView
-            style={[modalSheetStyles.scrollArea, { maxHeight: keyboardHeight > 0 ? SCREEN_H * 0.3 : SCREEN_H * 0.72 }]}
-            contentContainerStyle={modalSheetStyles.scrollContent}
-            showsVerticalScrollIndicator={false}
-            keyboardShouldPersistTaps="handled"
-          >
-            {/* Caption Section */}
-            {groupId ? (
-              <View style={modalSheetStyles.sectionContainer}>
-                <Text style={[modalSheetStyles.sectionLabel, { color: colors.textSecondary }]}>Edit Caption</Text>
-                <View style={modalSheetStyles.captionEditBox}>
-                  <TextInput
-                    style={[
-                      modalSheetStyles.captionInput,
-                      {
-                        backgroundColor: colors.surfaceSoft,
-                        borderColor: colors.surfaceBorder,
-                        color: colors.text,
-                      },
-                    ]}
-                    value={caption}
-                    onChangeText={setCaption}
-                    placeholder="Write a caption..."
-                    placeholderTextColor={colors.textMuted}
-                    multiline
-                    maxLength={1000}
-                  />
-                  <TouchableOpacity
-                    onPress={handleSaveCaption}
-                    disabled={savingCaption || caption === initialCaption}
-                    style={[
-                      modalSheetStyles.captionSaveBtn,
-                      {
-                        backgroundColor: caption !== initialCaption ? colors.primary : colors.surfaceSoft,
-                        borderColor: colors.surfaceBorder,
-                      },
-                    ]}
-                    activeOpacity={0.75}
-                  >
-                    {savingCaption ? (
-                      <ActivityIndicator size="small" color="#fff" />
-                    ) : (
-                      <>
-                        <AppIcon
-                          androidName="check"
-                          iosName="checkmark"
-                          color={caption !== initialCaption ? '#fff' : colors.textMuted}
-                          size={16}
-                        />
-                        <Text
-                          style={[
-                            modalSheetStyles.captionSaveBtnText,
-                            { color: caption !== initialCaption ? '#fff' : colors.textMuted },
-                          ]}
-                        >
-                          Save Caption
-                        </Text>
-                      </>
-                    )}
-                  </TouchableOpacity>
-                </View>
-              </View>
-            ) : null}
-
-            {/* Recipients Section */}
-            <View style={modalSheetStyles.sectionContainer}>
-              <View style={modalSheetStyles.sectionHeaderRow}>
-                <Text style={[modalSheetStyles.sectionLabel, { color: colors.textSecondary }]}>
-                  Recipients ({targets.length} / {allDevices.length})
-                </Text>
-              </View>
-
-              {loading ? (
-                <View style={modalSheetStyles.centerPad}>
-                  <ActivityIndicator color={colors.primary} />
-                </View>
-              ) : allDevices.length === 0 ? (
-                <View style={modalSheetStyles.centerPad}>
-                  <Text style={[modalSheetStyles.emptyText, { color: colors.textMuted }]}>
-                    No other devices discovered yet.
-                  </Text>
-                </View>
-              ) : (
-                <View style={modalSheetStyles.deviceListContainer}>
-                  {allDevices.map((dev) => {
-                    const isRecipient = targets.some((t) => t.target_device_id === dev.device_id);
-                    const isToggling = togglingId === dev.device_id;
-                    const displayName = dev.display_name || dev.device_name || dev.device_id;
-                    const initial = displayName.trim().charAt(0).toUpperCase();
-
-                    return (
-                      <View
-                        key={dev.device_id}
-                        style={[
-                          modalSheetStyles.deviceRow,
-                          {
-                            borderColor: isRecipient ? colors.primarySoft : colors.surfaceBorder,
-                            backgroundColor: isRecipient ? colors.surfaceSoft : colors.surface,
-                          },
-                        ]}
-                      >
-                        <View style={[modalSheetStyles.avatarCircleSmall, { backgroundColor: isRecipient ? colors.primarySoft : colors.surfaceSoft }]}>
-                          <Text style={[modalSheetStyles.avatarInitialSmall, { color: isRecipient ? colors.primary : colors.textSecondary }]}>
-                            {initial || 'D'}
-                          </Text>
-                        </View>
-                        <View style={modalSheetStyles.deviceInfo}>
-                          <Text style={[modalSheetStyles.deviceName, { color: colors.text }]} numberOfLines={1}>
-                            {displayName}
-                          </Text>
-                          {!!dev.device_model && (
-                            <Text style={[modalSheetStyles.deviceModel, { color: colors.textMuted }]} numberOfLines={1}>
-                              {dev.device_model}
-                            </Text>
-                          )}
-                        </View>
-                        <TouchableOpacity
-                          onPress={() => handleToggleRecipient(dev)}
-                          disabled={isToggling}
-                          style={[
-                            modalSheetStyles.recipientToggleBtn,
-                            isRecipient
-                              ? { backgroundColor: 'rgba(229, 57, 53, 0.1)', borderColor: 'rgba(229, 57, 53, 0.25)' }
-                              : { backgroundColor: colors.primarySoft, borderColor: colors.primary },
-                          ]}
-                          activeOpacity={0.75}
-                        >
-                          {isToggling ? (
-                            <ActivityIndicator size="small" color={isRecipient ? '#e53935' : colors.primary} />
-                          ) : isRecipient ? (
-                            <>
-                              <AppIcon androidName="person_remove" iosName="person.badge.minus" color="#e53935" size={15} />
-                              <Text style={[modalSheetStyles.recipientToggleBtnText, { color: '#e53935' }]}>Remove</Text>
-                            </>
-                          ) : (
-                            <>
-                              <AppIcon androidName="person_add" iosName="person.badge.plus" color={colors.primary} size={15} />
-                              <Text style={[modalSheetStyles.recipientToggleBtnText, { color: colors.primary }]}>+ Add</Text>
-                            </>
-                          )}
-                        </TouchableOpacity>
-                      </View>
-                    );
-                  })}
-                </View>
-              )}
-            </View>
-
-            {/* Files in Post Section */}
-            {files.length > 0 && (
-              <View style={modalSheetStyles.sectionContainer}>
-                <Text style={[modalSheetStyles.sectionLabel, { color: colors.textSecondary }]}>
-                  Files in Post ({files.length})
-                </Text>
-                <View style={modalSheetStyles.fileListContainer}>
-                  {files.map((file, idx) => {
-                    const thumbUrl = (file as any).uri
-                      ? (file as any).uri
-                      : file.share_id != null && serverConfig
-                        ? buildShareThumbnailUrl(serverConfig, file.share_id)
-                        : null;
-                    const fileName = (file.path ? file.path.split(/[\\/]/).pop() : '') || `File ${idx + 1}`;
-                    const isRemoving = removingFileId === file.share_id;
-                    const category = getFileCategory(file.path);
-                    const isVideo = file.is_video ?? category === 'video';
-
-                    return (
-                      <View
-                        key={file.share_id != null ? String(file.share_id) : `${file.path}_${idx}`}
-                        style={[modalSheetStyles.fileRow, { borderColor: colors.surfaceBorder, backgroundColor: colors.surfaceSoft }]}
-                      >
-                        {thumbUrl && (category === 'image' || isVideo) ? (
-                          <Image
-                            source={{ uri: thumbUrl }}
-                            style={modalSheetStyles.fileThumb}
-                            contentFit="cover"
-                            transition={150}
-                          />
-                        ) : (
-                          <View style={[modalSheetStyles.fileThumbPlaceholder, { backgroundColor: colors.surfaceElevated }]}>
-                            <AppIcon
-                              androidName={isVideo ? 'videocam' : 'image'}
-                              iosName={isVideo ? 'video' : 'photo'}
-                              color={colors.textSecondary}
-                              size={20}
-                            />
-                          </View>
-                        )}
-                        <View style={modalSheetStyles.fileInfo}>
-                          <Text style={[modalSheetStyles.fileName, { color: colors.text }]} numberOfLines={1}>
-                            {fileName}
-                          </Text>
-                          {file.size != null && (
-                            <Text style={[modalSheetStyles.fileSize, { color: colors.textMuted }]}>
-                              {formatSize(file.size)}
-                            </Text>
-                          )}
-                        </View>
-                        {file.share_id != null && (
-                          <TouchableOpacity
-                            onPress={() => handleRemoveFile(file)}
-                            disabled={isRemoving}
-                            style={[modalSheetStyles.removeFileBtn, { backgroundColor: 'rgba(229, 57, 53, 0.1)', borderColor: 'rgba(229, 57, 53, 0.25)' }]}
-                            hitSlop={6}
-                            activeOpacity={0.75}
-                          >
-                            {isRemoving ? (
-                              <ActivityIndicator size="small" color="#e53935" />
-                            ) : (
-                              <AppIcon androidName="delete_outline" iosName="trash" color="#e53935" size={16} />
-                            )}
-                          </TouchableOpacity>
-                        )}
-                      </View>
-                    );
-                  })}
-                </View>
-              </View>
-            )}
-
-            {/* Delete Post Button */}
-            <TouchableOpacity
-              onPress={handleDeletePost}
-              disabled={deleting}
-              style={[
-                modalSheetStyles.deletePostBtn,
-                { backgroundColor: 'rgba(229, 57, 53, 0.12)', borderColor: 'rgba(229, 57, 53, 0.3)' },
-              ]}
-              activeOpacity={0.8}
-            >
-              {deleting ? (
-                <ActivityIndicator color="#e53935" />
-              ) : (
-                <>
-                  <AppIcon androidName="delete_forever" iosName="trash.fill" color="#e53935" size={18} />
-                  <Text style={[modalSheetStyles.deletePostBtnText, { color: '#e53935' }]}>Delete post for everyone</Text>
-                </>
-              )}
-            </TouchableOpacity>
-          </ScrollView>
-        </View>
-      </KeyboardAvoidingView>
-    </Modal>
-  );
-}
-
-function modalSheetKeyboardStyle(
-  keyboardHeight: number,
-  insetsBottom: number,
-  maxFraction = 0.88,
-) {
-  const kb = Math.max(0, keyboardHeight);
-  return {
-    paddingBottom: insetsBottom + Spacing.three,
-    marginBottom: Platform.OS === 'android' ? kb : 0,
-    maxHeight: kb > 0
-      ? Math.min(SCREEN_H * maxFraction, SCREEN_H - kb - 20)
-      : SCREEN_H * maxFraction,
-  };
-}
-
-const modalSheetStyles = StyleSheet.create({
-  backdrop: {
-    ...StyleSheet.absoluteFill,
-    backgroundColor: 'rgba(0,0,0,0.5)',
-  },
-  avoider: {
-    flex: 1,
-    justifyContent: 'flex-end',
-  },
-  sheet: {
-    borderTopLeftRadius: Radius.xl,
-    borderTopRightRadius: Radius.xl,
-    paddingHorizontal: Spacing.four,
-    paddingTop: Spacing.two,
-    maxHeight: SCREEN_H * 0.85,
-  },
-  scrollArea: {
-    maxHeight: SCREEN_H * 0.72,
-  },
-  scrollContent: {
-    paddingBottom: Spacing.four,
-  },
-  handle: {
-    alignSelf: 'center',
-    width: 40,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: 'rgba(128,128,128,0.4)',
-    marginBottom: Spacing.two,
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: Spacing.three,
-  },
-  title: {
-    fontSize: TextScale.lg,
-    fontWeight: '800',
-  },
-  sectionContainer: {
-    marginBottom: Spacing.four,
-  },
-  sectionHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: Spacing.two,
-  },
-  centerPad: {
-    paddingVertical: Spacing.four,
-    alignItems: 'center',
-  },
-  emptyText: {
-    fontSize: TextScale.sm,
-    textAlign: 'center',
-  },
-  list: {
-    maxHeight: SCREEN_H * 0.45,
-  },
-  listContent: {
-    paddingBottom: Spacing.two,
-    gap: Spacing.two,
-  },
-  commentRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: Spacing.two,
-    paddingVertical: Spacing.two,
-  },
-  commentBody: {
-    flex: 1,
-  },
-  commentMeta: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: Spacing.two,
-  },
-  commentAuthor: {
-    fontSize: TextScale.sm,
-    fontWeight: '700',
-    flexShrink: 1,
-  },
-  commentTime: {
-    fontSize: TextScale.xs,
-  },
-  commentText: {
-    fontSize: TextScale.sm,
-    marginTop: 2,
-    lineHeight: 19,
-  },
-  deleteBtn: {
-    padding: 2,
-  },
-  inputRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-end',
-    gap: Spacing.two,
-    paddingTop: Spacing.two,
-    borderTopWidth: StyleSheet.hairlineWidth,
-  },
-  input: {
-    flex: 1,
-    borderWidth: 1,
-    borderRadius: Radius.lg,
-    paddingHorizontal: Spacing.three,
-    paddingVertical: Spacing.two + 2,
-    fontSize: TextScale.sm,
-    maxHeight: 110,
-  },
-  sendBtn: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  captionEditBox: {
-    gap: Spacing.two,
-  },
-  captionInput: {
-    borderWidth: 1,
-    borderRadius: Radius.lg,
-    paddingHorizontal: Spacing.three,
-    paddingVertical: Spacing.two + 2,
-    fontSize: TextScale.sm,
-    minHeight: 56,
-    maxHeight: 120,
-    textAlignVertical: 'top',
-  },
-  captionSaveBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    paddingVertical: Spacing.two + 2,
-    borderRadius: Radius.lg,
-    borderWidth: 1,
-  },
-  captionSaveBtnText: {
-    fontSize: TextScale.sm,
-    fontWeight: '700',
-  },
-  sectionLabel: {
-    fontSize: TextScale.xs,
-    fontWeight: '700',
-    textTransform: 'uppercase',
-    letterSpacing: 0.5,
-    marginBottom: Spacing.two,
-  },
-  deviceListContainer: {
-    gap: Spacing.two,
-  },
-  deviceRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: Spacing.two,
-    paddingHorizontal: Spacing.three,
-    paddingVertical: Spacing.two + 2,
-    borderRadius: Radius.lg,
-    borderWidth: 1,
-  },
-  avatarCircleSmall: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  avatarInitialSmall: {
-    fontSize: TextScale.sm,
-    fontWeight: '700',
-  },
-  deviceInfo: {
-    flex: 1,
-  },
-  deviceName: {
-    fontSize: TextScale.sm,
-    fontWeight: '700',
-  },
-  deviceModel: {
-    fontSize: TextScale.xs,
-    marginTop: 1,
-  },
-  recipientToggleBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: Spacing.two + 2,
-    paddingVertical: 6,
-    borderRadius: Radius.md,
-    borderWidth: 1,
-  },
-  recipientToggleBtnText: {
-    fontSize: TextScale.xs,
-    fontWeight: '700',
-  },
-  removeTargetBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: Spacing.two + 2,
-    paddingVertical: 6,
-    borderRadius: Radius.md,
-    borderWidth: 1,
-  },
-  removeTargetBtnText: {
-    fontSize: TextScale.xs,
-    fontWeight: '700',
-  },
-  fileListContainer: {
-    gap: Spacing.two,
-  },
-  fileRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.two,
-    paddingHorizontal: Spacing.two + 2,
-    paddingVertical: Spacing.two,
-    borderRadius: Radius.lg,
-    borderWidth: 1,
-  },
-  fileThumb: {
-    width: 42,
-    height: 42,
-    borderRadius: Radius.md,
-  },
-  fileThumbPlaceholder: {
-    width: 42,
-    height: 42,
-    borderRadius: Radius.md,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  fileInfo: {
-    flex: 1,
-  },
-  fileName: {
-    fontSize: TextScale.sm,
-    fontWeight: '600',
-  },
-  fileSize: {
-    fontSize: TextScale.xs,
-    marginTop: 2,
-  },
-  removeFileBtn: {
-    padding: Spacing.two,
-    borderRadius: Radius.md,
-    borderWidth: 1,
-  },
-  primaryBtn: {
-    marginTop: Spacing.three,
-    borderRadius: Radius.full,
-    paddingVertical: Spacing.three + 2,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  primaryBtnText: {
-    fontSize: TextScale.base,
-    fontWeight: '800',
-  },
-  deletePostBtn: {
-    marginTop: Spacing.three,
-    borderRadius: Radius.full,
-    paddingVertical: Spacing.three,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: Spacing.two,
-    borderWidth: 1,
-  },
-  deletePostBtnText: {
-    fontSize: TextScale.sm,
-    fontWeight: '700',
-  },
-});
-
-const reactionStyles = StyleSheet.create({
-  bar: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.two,
-    flexShrink: 1,
-    minWidth: 0,
-  },
-  emojiBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: Spacing.two + 2,
-    paddingVertical: 5,
-    borderRadius: Radius.full,
-    borderWidth: 1,
-  },
-  emojiText: {
-    fontSize: TextScale.sm,
-    lineHeight: TextScale.sm + 2,
-    includeFontPadding: false,
-  },
-  countText: {
-    fontSize: TextScale.xs,
-    lineHeight: TextScale.sm + 2,
-    fontWeight: '700',
-    includeFontPadding: false,
-  },
-  totalBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: Spacing.two + 2,
-    paddingVertical: 5,
-    borderRadius: Radius.full,
-    borderWidth: 1,
-  },
-  totalText: {
-    fontSize: TextScale.xs,
-    lineHeight: TextScale.sm + 2,
-    fontWeight: '700',
-    includeFontPadding: false,
-  },
-});
 
 const feedCardStyles = StyleSheet.create({
   card: {
@@ -2209,26 +1082,6 @@ const feedCardStyles = StyleSheet.create({
   fileDate: {
     fontSize: TextScale.xs,
   },
-  postKindBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    alignSelf: 'flex-start',
-    gap: 4,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: Radius.full,
-  },
-  postKindBadgeEmoji: {
-    fontSize: TextScale.xs,
-    lineHeight: TextScale.sm,
-    includeFontPadding: false,
-  },
-  postKindBadgeText: {
-    fontSize: TextScale.xs,
-    fontWeight: '700',
-    lineHeight: TextScale.sm,
-    includeFontPadding: false,
-  },
   menuBtn: {
     padding: 4,
   },
@@ -2291,6 +1144,8 @@ function SourceSelector({
   const [showDriveModal, setShowDriveModal] = useState(false);
   const [driveLink, setDriveLink] = useState('');
   const [driveApiKey, setDriveApiKey] = useState('');
+  const [showDriveKey, setShowDriveKey] = useState(false);
+  const { showToast } = useToast();
   const driveApiKeyRef = useRef(driveApiKey);
   const [driveBusy, setDriveBusy] = useState(false);
   const selectedSource = sharedSources.find(s => s.id === selectedSourceId);
@@ -2528,8 +1383,20 @@ function SourceSelector({
             void saveGoogleDriveApiKey(driveApiKey).catch(() => {});
             setShowDriveModal(false);
           }}>
-            <View style={srcStyles.driveModalBackdrop}>
-              <View style={[srcStyles.driveModal, { backgroundColor: colors.surface, borderColor: colors.surfaceBorder }]}>
+            <KeyboardAvoidingView
+              style={srcStyles.driveModalBackdrop}
+              behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+            >
+              <Pressable
+                style={StyleSheet.absoluteFill}
+                onPress={() => {
+                  void saveGoogleDriveApiKey(driveApiKey).catch(() => {});
+                  setShowDriveModal(false);
+                }}
+                accessibilityRole="button"
+                accessibilityLabel="Close Google Drive dialog"
+              />
+              <Pressable onPress={() => {}} style={[srcStyles.driveModal, { backgroundColor: colors.surface, borderColor: colors.surfaceBorder }]}>
                 <Text style={[srcStyles.driveModalTitle, { color: colors.text }]}>Add Google Drive folder</Text>
                 <Text style={[srcStyles.driveModalHint, { color: colors.textSecondary }]}>Share the folder as “Anyone with the link”. Google also requires an API key for apps to list its contents.</Text>
                 <TextInput
@@ -2541,19 +1408,37 @@ function SourceSelector({
                   autoCorrect={false}
                   style={[srcStyles.driveInput, { color: colors.text, borderColor: colors.surfaceBorder, backgroundColor: colors.surfaceElevated }]}
                 />
-                <TextInput
-                  value={driveApiKey}
-                  onChangeText={value => {
-                    driveApiKeyRef.current = value;
-                    setDriveApiKey(value);
-                  }}
-                  onEndEditing={() => { void saveGoogleDriveApiKey(driveApiKey).catch(() => {}); }}
-                  placeholder="Google Drive API key (needed for offline/P2P)"
-                  placeholderTextColor={colors.textMuted}
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  style={[srcStyles.driveInput, { color: colors.text, borderColor: colors.surfaceBorder, backgroundColor: colors.surfaceElevated }]}
-                />
+                <View style={[srcStyles.driveInputRow, { borderColor: colors.surfaceBorder, backgroundColor: colors.surfaceElevated }]}>
+                  <TextInput
+                    value={driveApiKey}
+                    onChangeText={value => {
+                      driveApiKeyRef.current = value;
+                      setDriveApiKey(value);
+                    }}
+                    onEndEditing={() => {
+                      void saveGoogleDriveApiKey(driveApiKey).catch(() => {});
+                    }}
+                    placeholder="Google Drive API key (needed for offline/P2P)"
+                    placeholderTextColor={colors.textMuted}
+                    secureTextEntry={!showDriveKey}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    style={[srcStyles.driveInputFlex, { color: colors.text }]}
+                  />
+                  <TouchableOpacity
+                    onPress={() => setShowDriveKey(v => !v)}
+                    hitSlop={8}
+                    accessibilityRole="button"
+                    accessibilityLabel={showDriveKey ? 'Hide API key' : 'Show API key'}
+                  >
+                    <AppIcon
+                      androidName={showDriveKey ? 'visibility_off' : 'visibility'}
+                      iosName={showDriveKey ? 'eye.slash' : 'eye'}
+                      color={colors.textSecondary}
+                      size={18}
+                    />
+                  </TouchableOpacity>
+                </View>
                 <Text style={[srcStyles.driveModalHint, { color: colors.textMuted }]}>Optional when the connected server already has a key. Add one here for offline and P2P use; it is saved in the app.</Text>
                 <Text
                   onPress={() => Linking.openURL('https://console.cloud.google.com/apis/credentials').catch(() => {})}
@@ -2575,6 +1460,7 @@ function SourceSelector({
                         await onAddDriveFolder(driveLink.trim(), driveApiKey.trim());
                         setDriveLink('');
                         setShowDriveModal(false);
+                        showToast({ type: 'success', message: 'Google Drive folder added.' });
                       } catch (err: any) {
                         Alert.alert('Google Drive folder', sanitizeErrorMessage(err, 'Could not access this folder.'));
                       } finally {
@@ -2585,8 +1471,8 @@ function SourceSelector({
                     {driveBusy ? <ActivityIndicator color="#fff" /> : <Text style={{ color: '#fff', fontWeight: '700' }}>Add folder</Text>}
                   </TouchableOpacity>
                 </View>
-              </View>
-            </View>
+              </Pressable>
+            </KeyboardAvoidingView>
           </Modal>
         </View>
       )}
@@ -2647,6 +1533,8 @@ const srcStyles = StyleSheet.create({
   driveModalHint: { fontSize: 13, lineHeight: 18 },
   driveHelpLink: { fontSize: 12, fontWeight: '700', textDecorationLine: 'underline' },
   driveInput: { borderWidth: 1, borderRadius: Radius.md, paddingHorizontal: 12, paddingVertical: 11, fontSize: 14 },
+  driveInputRow: { flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderRadius: Radius.md, paddingHorizontal: 12, gap: 8 },
+  driveInputFlex: { flex: 1, paddingVertical: 11, fontSize: 14 },
   driveModalActions: { flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center', gap: 8, marginTop: 4 },
   driveAction: { paddingHorizontal: 13, paddingVertical: 10, minWidth: 70, alignItems: 'center' },
   sourceLoadingBox: { justifyContent: 'flex-start' },
@@ -2953,692 +1841,6 @@ const filterStyles = StyleSheet.create({
 // ─────────────────────────────────────────────────────────────────────────────
 // Preview Modal
 // ─────────────────────────────────────────────────────────────────────────────
-
-type PreviewModalProps = {
-  file: RemoteFile | null;
-  fileList: RemoteFile[];      // ordered flat list of all previewable files
-  currentIndex: number;        // index of `file` in fileList
-  sourceMode: SourceMode;
-  selectedSourceId: string | null;
-  serverConfig: ServerConfig;
-  onClose: () => void;
-  onNavigate: (index: number) => void;  // called when user navigates
-  onDownload: (file: RemoteFile) => void;
-  onShare?: (file: RemoteFile) => void;
-  colors: AppColors;
-};
-
-type TransitionState = {
-  toIndex: number;
-};
-
-const PreviewModal = React.memo(function PreviewModal({
-  file, fileList, currentIndex, sourceMode, selectedSourceId, serverConfig,
-  onClose, onNavigate, onDownload, onShare, colors,
-}: PreviewModalProps) {
-  const insets = useSafeAreaInsets();
-
-  // Keep a local override only while this modal is driving navigation.
-  const [internalActiveIdx, setInternalActiveIdx] = useState<number | null>(null);
-  const activeIdx = internalActiveIdx ?? currentIndex;
-
-  const currentFile = fileList[activeIdx] ?? file;
-  const category = currentFile ? getFileCategory(currentFile.path) : 'other';
-  const fileName = currentFile ? (currentFile.path.split(/[/\\]/).pop() ?? currentFile.path) : '';
-
-  // Synchronous preview URL generator. Feed items address media differently:
-  // device-to-device shares by share_id; PC shared-folder media always in
-  // 'shared' mode with the item's own source_id (the modal's sourceMode is
-  // 'phone' in the Feed tab). Library rows keep the modal's sourceMode.
-  const getUrlForFile = useCallback((f: RemoteFile | null): string => {
-    if (!f) return '';
-    if ((f as any).uri) return (f as any).uri;
-    if (!serverConfig) return '';
-    if (f.kind === 'share' && f.share_id != null) {
-      return buildShareDownloadUrl(serverConfig, f.share_id);
-    }
-    if (f.kind === 'shared') {
-      return buildPreviewUrl(serverConfig, f.path, 'shared', f.source_id ?? selectedSourceId);
-    }
-    return buildPreviewUrl(serverConfig, f.path, sourceMode, selectedSourceId);
-  }, [serverConfig, sourceMode, selectedSourceId]);
-
-  const getVideoPreviewUrlForFile = useCallback((f: RemoteFile | null): string => {
-    if (!f) return '';
-    if ((f as any).uri) return (f as any).uri;
-    if (!serverConfig) return '';
-    if (f.kind === 'share' && f.share_id != null) {
-      return buildSharePreviewUrl(serverConfig, f.share_id);
-    }
-    if (f.kind === 'shared') {
-      return buildVideoPreviewUrl(serverConfig, f.path, 'shared', f.source_id ?? selectedSourceId);
-    }
-    return buildVideoPreviewUrl(serverConfig, f.path, sourceMode, selectedSourceId);
-  }, [serverConfig, sourceMode, selectedSourceId]);
-
-  const previewUrl = useMemo(() => getUrlForFile(currentFile), [getUrlForFile, currentFile]);
-  const prevFile = fileList[activeIdx - 1] ?? null;
-  const nextFile = fileList[activeIdx + 1] ?? null;
-  const prevVideoPreviewUrl = useMemo(() => getVideoPreviewUrlForFile(prevFile), [getVideoPreviewUrlForFile, prevFile]);
-  const nextVideoPreviewUrl = useMemo(() => getVideoPreviewUrlForFile(nextFile), [getVideoPreviewUrlForFile, nextFile]);
-
-  // Loading state for images
-  const [imgLoading, setImgLoading] = useState(category === 'image');
-  const [transition, setTransition] = useState<TransitionState | null>(null);
-  // Pause native players while still mounted, then unmount — avoids the
-  // close/swipe crash from controlling a player mid-teardown.
-  const [isDismissing, setIsDismissing] = useState(false);
-  const mediaActive = !transition && !isDismissing;
-
-  // Session-level de-dupe so we don't repeatedly warm the same video.
-  const warmedPreviewPathsRef = useRef<Set<string>>(new Set());
-
-  // Warm current/adjacent videos when the user navigates via swipe.
-  useEffect(() => {
-    if (sourceMode === 'shared' && !selectedSourceId) return;
-
-    const candidates = [
-      fileList[activeIdx],
-      fileList[activeIdx - 1],
-      fileList[activeIdx + 1],
-    ].filter(Boolean) as RemoteFile[];
-
-    const newlyWarm = candidates
-      // Feed items (kind set) address media by share_id / per-item source_id,
-      // not the modal's sourceMode — skip them here (they warm on demand via
-      // the /share and /shared preview endpoints).
-      .filter(f => !f.kind)
-      .filter(f => getFileCategory(f.path) === 'video')
-      .filter(f => !warmedPreviewPathsRef.current.has(f.path))
-      .slice(0, 3);
-
-    if (newlyWarm.length === 0) return;
-
-    newlyWarm.forEach(f => warmedPreviewPathsRef.current.add(f.path));
-    void warmVideoPreviews(
-      newlyWarm.map(f => f.path),
-      sourceMode,
-      sourceMode === 'shared' ? selectedSourceId : null,
-    ).catch(() => undefined);
-  }, [activeIdx, fileList, sourceMode, selectedSourceId]);
-
-  // ── Swipe navigation animation ──────────────────────────────────────────────
-  const [slideAnim] = useState(() => new Animated.Value(0));
-  const [incomingSlideAnim] = useState(() => new Animated.Value(0));
-  const [isAnimating, setIsAnimating] = useState(false);
-
-  // Automatically prune disk cache to last 10 preview items
-  useEffect(() => {
-    prunePreviewCache(10);
-  }, [activeIdx]);
-
-  // Prefetch adjacent image files to make preview swiping instantaneous
-  useEffect(() => {
-    const nextFile = fileList[activeIdx + 1];
-    const prevFile = fileList[activeIdx - 1];
-    [nextFile, prevFile].forEach(f => {
-      if (f && (getFileCategory(f.path) === 'image')) {
-        const url = getUrlForFile(f);
-        if (url) {
-          Image.prefetch(url);
-        }
-      }
-    });
-  }, [activeIdx, fileList, getUrlForFile]);
-
-  const hasPrev = activeIdx > 0;
-  const hasNext = activeIdx < fileList.length - 1;
-  // Zoom (pinch + double-tap) is image-only — kept off for video so it can't
-  // clash with swipe-to-change-file or seekbar dragging.
-  const canZoom = category === 'image';
-  const canZoomUI = category === 'image';
-
-  // Zoom parameters
-  const ZOOM_MIN = 1;
-  const ZOOM_MAX = 5;
-  const DOUBLE_TAP_ZOOM = 2.5;
-
-  const [scaleAnim] = useState(() => new Animated.Value(1));
-  const [translateXAnim] = useState(() => new Animated.Value(0));
-  const [translateYAnim] = useState(() => new Animated.Value(0));
-
-  const scaleRef = useRef(1);
-  const translateRef = useRef({ x: 0, y: 0 });
-  const isVideoSeekingRef = useRef(false);
-  const handleVideoSeekingChange = useCallback((seeking: boolean) => {
-    isVideoSeekingRef.current = seeking;
-  }, []);
-  const panStartRef = useRef({ x: 0, y: 0 });
-  const pinchStartRef = useRef<{ distance: number; scale: number } | null>(null);
-  const lastTapRef = useRef(0);
-  const tapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const scaleDisplayRafRef = useRef<number | null>(null);
-
-  const [currentScaleDisplay, setCurrentScaleDisplay] = useState(1);
-
-  useEffect(() => {
-    return () => {
-      if (tapTimerRef.current) {
-        clearTimeout(tapTimerRef.current);
-        tapTimerRef.current = null;
-      }
-      if (scaleDisplayRafRef.current != null) {
-        cancelAnimationFrame(scaleDisplayRafRef.current);
-        scaleDisplayRafRef.current = null;
-      }
-    };
-  }, []);
-
-  const scheduleScaleDisplay = useCallback((nextScale: number) => {
-    if (scaleDisplayRafRef.current != null) return;
-    scaleDisplayRafRef.current = requestAnimationFrame(() => {
-      scaleDisplayRafRef.current = null;
-      setCurrentScaleDisplay(nextScale);
-    });
-  }, []);
-
-  const resetZoom = useCallback((animated: boolean) => {
-    scaleRef.current = 1;
-    translateRef.current = { x: 0, y: 0 };
-    setCurrentScaleDisplay(1);
-    if (animated) {
-      Animated.parallel([
-        Animated.spring(scaleAnim, { toValue: 1, useNativeDriver: true, speed: 22, bounciness: 0 }),
-        Animated.spring(translateXAnim, { toValue: 0, useNativeDriver: true, speed: 22, bounciness: 0 }),
-        Animated.spring(translateYAnim, { toValue: 0, useNativeDriver: true, speed: 22, bounciness: 0 }),
-      ]).start();
-    } else {
-      scaleAnim.setValue(1);
-      translateXAnim.setValue(0);
-      translateYAnim.setValue(0);
-    }
-  }, [scaleAnim, translateXAnim, translateYAnim]);
-
-  // Fullscreen mode state
-  const [isFullscreen, setIsFullscreen] = useState(false);
-  const [chromeAnim] = useState(() => new Animated.Value(0));
-
-  // Reset zoom and fullscreen when file changes
-  useEffect(() => {
-    setIsFullscreen(false);
-    scaleAnim.setValue(1);
-    translateXAnim.setValue(0);
-    translateYAnim.setValue(0);
-    scaleRef.current = 1;
-    translateRef.current = { x: 0, y: 0 };
-    isVideoSeekingRef.current = false;
-  }, [currentFile?.path, scaleAnim, translateXAnim, translateYAnim]);
-
-  const setZoomTo = useCallback((targetScale: number) => {
-    const nextScale = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, targetScale));
-    scaleRef.current = nextScale;
-    setCurrentScaleDisplay(nextScale);
-    if (nextScale === 1) {
-      translateRef.current = { x: 0, y: 0 };
-    }
-    Animated.parallel([
-      Animated.spring(scaleAnim, { toValue: nextScale, useNativeDriver: true, speed: 22, bounciness: 0 }),
-      Animated.spring(translateXAnim, { toValue: translateRef.current.x, useNativeDriver: true, speed: 22, bounciness: 0 }),
-      Animated.spring(translateYAnim, { toValue: translateRef.current.y, useNativeDriver: true, speed: 22, bounciness: 0 }),
-    ]).start();
-  }, [scaleAnim, translateXAnim, translateYAnim]);
-
-  const zoomIn = useCallback(() => {
-    setZoomTo(scaleRef.current + 0.5);
-  }, [setZoomTo]);
-
-  const zoomOut = useCallback(() => {
-    setZoomTo(scaleRef.current - 0.5);
-  }, [setZoomTo]);
-
-  // Smooth slide navigation helper
-  const animateToFile = useCallback((targetIndex: number, startDx?: number) => {
-    if (isDismissing || isAnimating || targetIndex < 0 || targetIndex >= fileList.length || targetIndex === activeIdx) return;
-    setIsAnimating(true);
-
-    const isNext = targetIndex > activeIdx;
-    const direction: 1 | -1 = isNext ? 1 : -1;
-    const slideOutVal = direction === 1 ? -SCREEN_W : SCREEN_W;
-    const slideInStartVal = direction === 1 ? SCREEN_W : -SCREEN_W;
-
-    const fromVal = startDx !== undefined ? startDx : 0;
-    slideAnim.setValue(fromVal);
-    incomingSlideAnim.setValue(slideInStartVal + fromVal);
-    setTransition({ toIndex: targetIndex });
-
-    Animated.parallel([
-      Animated.timing(slideAnim, {
-        toValue: slideOutVal,
-        duration: 210,
-        easing: Easing.out(Easing.cubic),
-        useNativeDriver: true,
-      }),
-      Animated.timing(incomingSlideAnim, {
-        toValue: 0,
-        duration: 210,
-        easing: Easing.out(Easing.cubic),
-        useNativeDriver: true,
-      }),
-    ]).start(() => {
-      setInternalActiveIdx(targetIndex);
-      onNavigate(targetIndex);
-      setTransition(null);
-      setIsAnimating(false);
-      slideAnim.setValue(0);
-      incomingSlideAnim.setValue(0);
-      scaleAnim.setValue(1);
-      translateXAnim.setValue(0);
-      translateYAnim.setValue(0);
-      scaleRef.current = 1;
-      translateRef.current = { x: 0, y: 0 };
-    });
-  }, [isDismissing, isAnimating, fileList.length, activeIdx, slideAnim, incomingSlideAnim, onNavigate, scaleAnim, translateXAnim, translateYAnim]);
-
-  const handleClose = useCallback(() => {
-    if (isDismissing) return;
-    setIsDismissing(true);
-  }, [isDismissing]);
-
-  useEffect(() => {
-    if (!isDismissing) return;
-    // After players observe isActive=false and pause, unmount the modal.
-    const timer = setTimeout(() => {
-      onClose();
-    }, 60);
-    return () => clearTimeout(timer);
-  }, [isDismissing, onClose]);
-
-  // ── Fullscreen mode (tap content to hide/show chrome) ──────────────────────
-  useEffect(() => {
-    Animated.timing(chromeAnim, {
-      toValue: isFullscreen ? 1 : 0,
-      duration: 220,
-      easing: Easing.out(Easing.cubic),
-      useNativeDriver: true,
-    }).start();
-  }, [isFullscreen, chromeAnim]);
-
-  const latestRef = useRef({ activeIdx, category, fileListLen: fileList.length, animateToFile, hasNext, hasPrev, canZoom, resetZoom, setZoomTo, slideAnim, scaleAnim, translateXAnim, translateYAnim, isAnimating });
-  useEffect(() => {
-    latestRef.current = { activeIdx, category, fileListLen: fileList.length, animateToFile, hasNext, hasPrev, canZoom, resetZoom, setZoomTo, slideAnim, scaleAnim, translateXAnim, translateYAnim, isAnimating };
-  }, [activeIdx, category, fileList.length, animateToFile, hasNext, hasPrev, canZoom, resetZoom, setZoomTo, slideAnim, scaleAnim, translateXAnim, translateYAnim, isAnimating]);
-
-  const getTouchDistance = (touches: { pageX: number; pageY: number }[]) => {
-    const [a, b] = touches;
-    return Math.hypot(a.pageX - b.pageX, a.pageY - b.pageY);
-  };
-
-  const clamp = (v: number, min: number, max: number) => Math.max(min, Math.min(max, v));
-
-  // ── Memoized PanResponder ──────────────────
-  // PanResponder.create() handlers read stable refs.
-  const panResponder = useMemo(() => PanResponder.create({
-      onStartShouldSetPanResponder: () => !isVideoSeekingRef.current,
-      onMoveShouldSetPanResponder: (evt, gs) => {
-        if (isVideoSeekingRef.current) return false;
-        const touches = evt.nativeEvent.touches;
-        const cur = latestRef.current;
-        if (cur.canZoom && touches.length === 2) return true;
-        if (cur.canZoom && scaleRef.current > 1.02) return true;
-        return Math.abs(gs.dx) > 10 && Math.abs(gs.dx) > Math.abs(gs.dy) * 1.2;
-      },
-      onPanResponderGrant: (evt) => {
-        const touches = evt.nativeEvent.touches;
-        const cur = latestRef.current;
-        if (cur.canZoom && touches.length === 2) {
-          pinchStartRef.current = { distance: getTouchDistance(touches), scale: scaleRef.current };
-        } else {
-          panStartRef.current = { ...translateRef.current };
-          if (scaleRef.current <= 1.02) {
-            cur.slideAnim.setValue(0);
-          }
-        }
-      },
-      onPanResponderMove: (evt, gs) => {
-        const touches = evt.nativeEvent.touches;
-        const cur = latestRef.current;
-        if (cur.canZoom && touches.length === 2 && pinchStartRef.current) {
-          const dist = getTouchDistance(touches);
-          // Elastic pinch scaling (0.8x to 5.5x during active pinch gesture)
-          const rawScale = pinchStartRef.current.scale * (dist / pinchStartRef.current.distance);
-          const newScale = clamp(rawScale, 0.8, 5.5);
-          scaleRef.current = newScale;
-          scheduleScaleDisplay(newScale);
-          cur.scaleAnim.setValue(newScale);
-        } else if (cur.canZoom && scaleRef.current > 1.02) {
-          const maxX = (SCREEN_W * (scaleRef.current - 1)) / 2;
-          const maxY = (SCREEN_H * (scaleRef.current - 1)) / 2;
-          const nx = clamp(panStartRef.current.x + gs.dx, -maxX, maxX);
-          const ny = clamp(panStartRef.current.y + gs.dy, -maxY, maxY);
-          translateRef.current = { x: nx, y: ny };
-          cur.translateXAnim.setValue(nx);
-          cur.translateYAnim.setValue(ny);
-        } else {
-          if (!cur.isAnimating) {
-            cur.slideAnim.setValue(gs.dx);
-          }
-        }
-      },
-      onPanResponderRelease: (evt, gs) => {
-        const touches = evt.nativeEvent.touches;
-        const cur = latestRef.current;
-        if (cur.canZoom && (pinchStartRef.current || scaleRef.current > 1.02)) {
-          pinchStartRef.current = null;
-          if (touches.length === 0) {
-            if (scaleRef.current < 1.05) {
-              cur.resetZoom(true);
-            } else if (scaleRef.current > ZOOM_MAX) {
-              cur.setZoomTo(ZOOM_MAX);
-            } else {
-              panStartRef.current = { ...translateRef.current };
-            }
-          }
-          return;
-        }
-
-        // Tap handling (single vs double tap) using reliable timestamp helper
-        if (Math.abs(gs.dx) < 8 && Math.abs(gs.dy) < 8) {
-          const now = getCurrentTimestamp();
-          if (now - lastTapRef.current < 280) {
-            if (tapTimerRef.current) {
-              clearTimeout(tapTimerRef.current);
-              tapTimerRef.current = null;
-            }
-            lastTapRef.current = 0;
-            if (cur.canZoom) {
-              cur.setZoomTo(scaleRef.current > 1.02 ? 1 : DOUBLE_TAP_ZOOM);
-            }
-          } else {
-            lastTapRef.current = now;
-            tapTimerRef.current = setTimeout(() => {
-              setIsFullscreen(f => !f);
-              lastTapRef.current = 0;
-            }, 260);
-          }
-          return;
-        }
-
-        // Swipe navigation release
-        const flung = Math.abs(gs.vx) > 0.4;
-        if ((gs.dx < -50 || (flung && gs.vx < 0)) && cur.hasNext) {
-          cur.animateToFile(cur.activeIdx + 1, gs.dx);
-        } else if ((gs.dx > 50 || (flung && gs.vx > 0)) && cur.hasPrev) {
-          cur.animateToFile(cur.activeIdx - 1, gs.dx);
-        } else {
-          Animated.spring(cur.slideAnim, { toValue: 0, useNativeDriver: true, speed: 22, bounciness: 4 }).start();
-        }
-      },
-  }), [scheduleScaleDisplay]);
-
-  if (!currentFile) return null;
-
-  const uploadedDate = formatDate(currentFile.uploaded_time ?? currentFile.modified_time);
-
-  const renderContentForFile = (targetFile: RemoteFile | null, targetUrl: string, keyPrefix: string) => {
-    if (!targetFile) return null;
-
-    const targetCategory = getFileCategory(targetFile.path);
-    const targetFileName = targetFile.path.split(/[/\\]/).pop() ?? targetFile.path;
-    const targetCat = categoryMeta(targetCategory);
-    const targetUploadedDate = formatDate(targetFile.uploaded_time ?? targetFile.modified_time);
-    const targetModDate = formatDate(targetFile.modified_time);
-
-    if (!targetUrl) {
-      return (
-        <View key={`${keyPrefix}-loading`} style={pvStyles.centeredBox}>
-          <ActivityIndicator size="large" color={colors.primary} />
-          <Text style={[pvStyles.loadingText, { color: colors.textSecondary }]}>Loading server preview…</Text>
-        </View>
-      );
-    }
-
-    if (targetCategory === 'image') {
-      return (
-        <Animated.View
-          key={`${keyPrefix}-image`}
-          style={[
-            pvStyles.zoomWrap,
-            { transform: [{ scale: scaleAnim }, { translateX: translateXAnim }, { translateY: translateYAnim }] },
-          ]}
-        >
-          <Image
-            source={{ uri: targetUrl }}
-            style={pvStyles.imageFull}
-            contentFit="contain"
-            cachePolicy="memory-disk"
-            // Adjacent images are prefetched. A second fade after the swipe
-            // completes reads as a one-frame blink, so show cached pixels directly.
-            transition={0}
-            onLoadStart={() => setImgLoading(true)}
-            onLoad={() => setImgLoading(false)}
-            onError={() => setImgLoading(false)}
-          />
-          {imgLoading && (
-            <View style={pvStyles.imgLoadingOverlay} pointerEvents="none">
-              <ActivityIndicator size="large" color="#fff" />
-            </View>
-          )}
-        </Animated.View>
-      );
-    }
-
-    if (targetCategory === 'video') {
-      return (
-        <Animated.View
-          key={`${keyPrefix}-video`}
-          style={[
-            pvStyles.zoomWrap,
-            { transform: [{ scale: scaleAnim }, { translateX: translateXAnim }, { translateY: translateYAnim }] },
-          ]}
-        >
-          <VideoPreviewPlayer
-            previewUri={getVideoPreviewUrlForFile(targetFile)}
-            originalUri={targetUrl}
-            fileSize={targetFile.size}
-            isActive={mediaActive}
-            swipePanHandlers={panResponder.panHandlers}
-            onSeekingChange={handleVideoSeekingChange}
-          />
-        </Animated.View>
-      );
-    }
-
-    if (targetCategory === 'audio') {
-      return (
-        <AudioPlayer
-          key={`${keyPrefix}-audio`}
-          uri={targetUrl}
-          colors={colors}
-          fileName={targetFileName}
-          isActive={mediaActive}
-        />
-      );
-    }
-
-    // Other — Metadata card
-    return (
-      <View key={`${keyPrefix}-meta`} style={pvStyles.metaCard}>
-        <View style={[pvStyles.metaIconWrap, { backgroundColor: colors.primarySoft }]}>
-          <AppIcon androidName={targetCat.icon} iosName={targetCat.iosIcon} color={colors.primary} size={48} />
-        </View>
-        <Text style={[pvStyles.metaFileName, { color: colors.text }]}>{targetFileName}</Text>
-        <View style={[pvStyles.metaTable, { borderColor: colors.surfaceBorder }]}>
-          <MetaRow label="Size" value={formatSize(targetFile.size)} colors={colors} />
-          <MetaRow label="Uploaded" value={targetUploadedDate} colors={colors} />
-          <MetaRow label="Modified" value={targetModDate} colors={colors} />
-          <MetaRow label="Type" value={getExt(targetFileName).toUpperCase() || '—'} colors={colors} last />
-        </View>
-        <Text style={[pvStyles.metaNote, { color: colors.textMuted }]}>
-          This file type cannot be previewed. Download it to open on your device.
-        </Text>
-      </View>
-    );
-  };
-
-  const transitionTargetFile = transition ? fileList[transition.toIndex] ?? null : null;
-  const transitionTargetUrl = transitionTargetFile ? getUrlForFile(transitionTargetFile) : '';
-
-  const chromeOpacity = chromeAnim.interpolate({ inputRange: [0, 1], outputRange: [1, 0] });
-  const topBarTranslate = chromeAnim.interpolate({ inputRange: [0, 1], outputRange: [0, -70] });
-  const bottomBarTranslate = chromeAnim.interpolate({ inputRange: [0, 1], outputRange: [0, 70] });
-
-  return (
-    <Modal visible animationType="slide" transparent={false} onRequestClose={handleClose} statusBarTranslucent>
-      <View style={[pvStyles.root, { backgroundColor: '#000' }]}>
-        <StatusBar barStyle="light-content" backgroundColor="#000" hidden={isFullscreen} />
-
-        {/* Floating Zoom level indicator / reset pill */}
-        {canZoomUI && currentScaleDisplay > 1.02 && (
-          <TouchableOpacity
-            style={pvStyles.zoomPill}
-            onPress={() => resetZoom(true)}
-            activeOpacity={0.8}
-          >
-            <Text style={pvStyles.zoomPillText}>Zoom {currentScaleDisplay.toFixed(1)}x · Tap to Reset</Text>
-          </TouchableOpacity>
-        )}
-
-        {/* Main Content Area with gestures */}
-        <View style={pvStyles.contentArea} {...panResponder.panHandlers}>
-          {transition ? (
-            <>
-              <Animated.View
-                style={[pvStyles.transitionLayer, { transform: [{ translateX: slideAnim }] }]}
-                pointerEvents="none"
-              >
-                {renderContentForFile(currentFile, previewUrl, 'current')}
-              </Animated.View>
-              <Animated.View
-                style={[pvStyles.transitionLayer, { transform: [{ translateX: incomingSlideAnim }] }]}
-                pointerEvents="none"
-              >
-                {renderContentForFile(transitionTargetFile, transitionTargetUrl, 'incoming')}
-              </Animated.View>
-            </>
-          ) : (
-            <Animated.View style={{ transform: [{ translateX: slideAnim }] }}>
-              {renderContentForFile(currentFile, previewUrl, 'active')}
-            </Animated.View>
-          )}
-        </View>
-
-        <VideoPreviewPreloader uri={prevFile && getFileCategory(prevFile.path) === 'video' ? prevVideoPreviewUrl : ''} />
-        <VideoPreviewPreloader uri={nextFile && getFileCategory(nextFile.path) === 'video' ? nextVideoPreviewUrl : ''} />
-
-        {/* Top Header Bar */}
-        <Animated.View
-          style={[
-            pvStyles.topBar,
-            { paddingTop: insets.top + Spacing.two, backgroundColor: 'rgba(0,0,0,0.85)' },
-            { opacity: chromeOpacity, transform: [{ translateY: topBarTranslate }] },
-          ]}
-          pointerEvents={isFullscreen ? 'none' : 'auto'}
-        >
-          <TouchableOpacity onPress={handleClose} style={pvStyles.topBarBtn} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-            <AppIcon androidName="close" iosName="xmark" color="#fff" size={22} />
-          </TouchableOpacity>
-          <View style={pvStyles.topBarCenter}>
-            <Text style={pvStyles.topBarTitle} numberOfLines={1}>{fileName}</Text>
-            {fileList.length > 1 && (
-              <Text style={pvStyles.topBarCounter}>
-                {activeIdx + 1} / {fileList.length}
-              </Text>
-            )}
-          </View>
-          <View style={pvStyles.topBarRightActions}>
-            {/* Zoom Out */}
-            {canZoomUI && (
-              <TouchableOpacity onPress={zoomOut} style={pvStyles.topBarBtn}>
-                <AppIcon androidName="zoom_out" iosName="minus.magnifyingglass" color="#fff" size={18} />
-              </TouchableOpacity>
-            )}
-            {/* Zoom In */}
-            {canZoomUI && (
-              <TouchableOpacity onPress={zoomIn} style={pvStyles.topBarBtn}>
-                <AppIcon androidName="zoom_in" iosName="plus.magnifyingglass" color="#fff" size={18} />
-              </TouchableOpacity>
-            )}
-            {/* Share Button (Phone backup & Shared folder views) */}
-            {onShare && currentFile && (
-              <TouchableOpacity
-                onPress={() => onShare(currentFile)}
-                style={[pvStyles.topBarBtn, pvStyles.downloadBtn]}
-                activeOpacity={0.8}
-              >
-                <AppIcon androidName="share" iosName="square.and.arrow.up" color="#fff" size={18} />
-                <Text style={pvStyles.downloadBtnText}>Share</Text>
-              </TouchableOpacity>
-            )}
-            {/* Save Button */}
-            <TouchableOpacity
-              onPress={() => onDownload(currentFile)}
-              style={[pvStyles.topBarBtn, pvStyles.downloadBtn]}
-            >
-              <AppIcon androidName="download" iosName="arrow.down.circle" color="#fff" size={20} />
-              <Text style={pvStyles.downloadBtnText}>Save</Text>
-            </TouchableOpacity>
-          </View>
-        </Animated.View>
-
-        {/* Left / Right Nav Arrows
-            • Videos: always visible and tappable, swipe also works
-            • Photos: fade with chrome, hidden in fullscreen (swipe is primary navigation) */}
-        {hasPrev && (
-          <Animated.View
-            style={[
-              pvStyles.navArrowLeft,
-              category === 'video'
-                ? pvStyles.navArrowVideoPosition
-                : { opacity: chromeOpacity },
-            ]}
-            pointerEvents={category === 'video' ? 'auto' : (isFullscreen ? 'none' : 'auto')}
-          >
-            <TouchableOpacity
-              style={pvStyles.navArrowBtnInner}
-              onPress={() => animateToFile(activeIdx - 1)}
-              hitSlop={{ top: 20, bottom: 20, left: 10, right: 10 }}
-            >
-              <AppIcon androidName="chevron_left" iosName="chevron.left" color="rgba(255,255,255,0.85)" size={28} />
-            </TouchableOpacity>
-          </Animated.View>
-        )}
-        {hasNext && (
-          <Animated.View
-            style={[
-              pvStyles.navArrowRight,
-              category === 'video'
-                ? pvStyles.navArrowVideoPosition
-                : { opacity: chromeOpacity },
-            ]}
-            pointerEvents={category === 'video' ? 'auto' : (isFullscreen ? 'none' : 'auto')}
-          >
-            <TouchableOpacity
-              style={pvStyles.navArrowBtnInner}
-              onPress={() => animateToFile(activeIdx + 1)}
-              hitSlop={{ top: 20, bottom: 20, left: 10, right: 10 }}
-            >
-              <AppIcon androidName="chevron_right" iosName="chevron.right" color="rgba(255,255,255,0.85)" size={28} />
-            </TouchableOpacity>
-          </Animated.View>
-        )}
-
-        {/* Bottom Info Strip */}
-        <Animated.View
-          style={[
-            pvStyles.bottomBar,
-            { paddingBottom: insets.bottom + Spacing.two, backgroundColor: 'rgba(0,0,0,0.8)' },
-            { opacity: chromeOpacity, transform: [{ translateY: bottomBarTranslate }] },
-          ]}
-          pointerEvents="none"
-        >
-          <Text style={pvStyles.bottomSize}>{formatSize(currentFile.size)}</Text>
-          <Text style={pvStyles.bottomDot}>·</Text>
-          <Text style={pvStyles.bottomDate}>{uploadedDate}</Text>
-        </Animated.View>
-      </View>
-    </Modal>
-  );
-});
 
 // ── MetaRow ──────────────────────────────────────────────────────────────────
 function MetaRow({ label, value, colors, last }: { label: string; value: string; colors: AppColors; last?: boolean }) {
@@ -7281,8 +5483,10 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
               {isFeedMode && !isFiltering && !feedDeviceFilter && (
                 <TouchableOpacity
                   style={[styles.emptyCtaBtn, { backgroundColor: colors.primary }]}
-                  onPress={() => router.push('/restore')}
+                  onPress={() => { void handleOpenDirectPost(); }}
                   activeOpacity={0.85}
+                  accessibilityRole="button"
+                  accessibilityLabel="Create a new post from device files"
                 >
                   <AppIcon androidName="post_add" iosName="square.and.arrow.up.on.square" color="#fff" size={16} />
                   <Text style={styles.emptyCtaBtnText}>Share something</Text>
@@ -7374,23 +5578,111 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
         );
       })()}
 
-      {/* Preview Modal */}
+      {/* Preview Modal — Zero-Blink Gesture-First Lightbox (no arrows, no zoom buttons) */}
       <VideoPreviewPreloader uri={warmPreviewUrl} />
-      {previewFile && (
-        <PreviewModal
-          file={previewFile}
-          fileList={isFeedMode && feedPreviewItems && feedPreviewItems.length > 0 ? feedPreviewItems : previewableFiles}
-          currentIndex={previewIndex}
-          sourceMode={sourceMode}
-          selectedSourceId={selectedSourceId}
-          serverConfig={serverConfig}
-          onClose={closePreview}
-          onNavigate={handlePreviewNavigate}
-          onDownload={handleDownloadSingle}
-          onShare={!isFeedMode ? handleShareFromPreview : undefined}
-          colors={colors}
-        />
-      )}
+      {previewFile && (() => {
+        const activeList = isFeedMode && feedPreviewItems && feedPreviewItems.length > 0 ? feedPreviewItems : previewableFiles;
+        const lightboxItems: LightboxMediaItem[] = activeList.map((f, idx) => {
+          const cat = getFileCategory(f.path);
+          const name = f.path.split(/[/\\]/).pop() ?? f.path;
+          const isShare = f.kind === 'share' && f.share_id != null;
+          const isShared = f.kind === 'shared';
+          const uri = (f as any).uri
+            ? (f as any).uri
+            : !serverConfig
+              ? ''
+              : isShare
+                ? (cat === 'video' ? buildSharePreviewUrl(serverConfig, f.share_id!) : buildShareDownloadUrl(serverConfig, f.share_id!))
+                : isShared
+                  ? (cat === 'video' ? buildVideoPreviewUrl(serverConfig, f.path, 'shared', f.source_id ?? selectedSourceId) : buildPreviewUrl(serverConfig, f.path, 'shared', f.source_id ?? selectedSourceId))
+                  : (cat === 'video' ? buildVideoPreviewUrl(serverConfig, f.path, sourceMode, selectedSourceId) : buildPreviewUrl(serverConfig, f.path, sourceMode, selectedSourceId));
+          const thumbUri = (f as any).thumb_uri
+            ? (f as any).thumb_uri
+            : !serverConfig
+              ? ''
+              : isShare
+                ? buildShareThumbnailUrl(serverConfig, f.share_id!)
+                : isShared
+                  ? buildThumbnailUrl(serverConfig, f.path, 'shared', f.source_id ?? selectedSourceId)
+                  : buildThumbnailUrl(serverConfig, f.path, sourceMode, selectedSourceId);
+          return {
+            key: f.share_id != null ? `share:${f.share_id}` : `${f.source_id ?? sourceMode}:${f.path}:${idx}`,
+            uri,
+            thumbUri,
+            title: name,
+            metaText: `${formatSize(f.size)} · ${formatDate(f.uploaded_time ?? f.modified_time)}`,
+            isVideo: cat === 'video',
+            isAudio: cat === 'audio',
+            isUnsupported: cat === 'other',
+            raw: f,
+          };
+        });
+        return (
+          <MediaLightbox
+            visible
+            items={lightboxItems}
+            initialIndex={Math.max(0, previewIndex)}
+            onClose={closePreview}
+            onIndexChange={handlePreviewNavigate}
+            onDownload={(item) => handleDownloadSingle(item.raw as RemoteFile)}
+            onShare={!isFeedMode ? (item) => handleShareFromPreview(item.raw as RemoteFile) : undefined}
+            renderCustomMedia={(item, isActive) => {
+              const targetFile = item.raw as RemoteFile;
+              const targetName = item.title || targetFile.path;
+              const isShare = targetFile.kind === 'share' && targetFile.share_id != null;
+              const isShared = targetFile.kind === 'shared';
+              const originalUri = (targetFile as any).uri
+                ? (targetFile as any).uri
+                : !serverConfig
+                  ? ''
+                  : isShare
+                    ? buildShareDownloadUrl(serverConfig, targetFile.share_id!)
+                    : isShared
+                      ? buildPreviewUrl(serverConfig, targetFile.path, 'shared', targetFile.source_id ?? selectedSourceId)
+                      : buildPreviewUrl(serverConfig, targetFile.path, sourceMode, selectedSourceId);
+
+              if (item.isVideo) {
+                return (
+                  <VideoPreviewPlayer
+                    previewUri={item.uri}
+                    originalUri={originalUri}
+                    fileSize={targetFile.size}
+                    isActive={isActive}
+                  />
+                );
+              }
+              if (item.isAudio) {
+                return (
+                  <AudioPlayer
+                    uri={originalUri}
+                    colors={colors}
+                    fileName={targetName}
+                    isActive={isActive}
+                  />
+                );
+              }
+              const targetCat = categoryMeta(getFileCategory(targetFile.path));
+              return (
+                <View style={pvStyles.metaCard}>
+                  <View style={[pvStyles.metaIconWrap, { backgroundColor: colors.primarySoft }]}>
+                    <AppIcon androidName={targetCat.icon} iosName={targetCat.iosIcon} color={colors.primary} size={48} />
+                  </View>
+                  <Text style={[pvStyles.metaFileName, { color: colors.text }]}>{targetName}</Text>
+                  <View style={[pvStyles.metaTable, { borderColor: colors.surfaceBorder }]}>
+                    <MetaRow label="Size" value={formatSize(targetFile.size)} colors={colors} />
+                    <MetaRow label="Uploaded" value={formatDate(targetFile.uploaded_time ?? targetFile.modified_time)} colors={colors} />
+                    <MetaRow label="Modified" value={formatDate(targetFile.modified_time)} colors={colors} />
+                    <MetaRow label="Type" value={getExt(targetName).toUpperCase() || '—'} colors={colors} last />
+                  </View>
+                  <Text style={[pvStyles.metaNote, { color: colors.textMuted }]}>
+                    This file type cannot be previewed. Download it to open on your device.
+                  </Text>
+                </View>
+              );
+            }}
+          />
+        );
+      })()}
 
       {/* Share selected files to other devices (Library selection mode) */}
       <ShareModal
@@ -7402,12 +5694,14 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
         onSubmit={handleShareSubmit}
       />
 
-      {/* Manage Post Modal (owner manage/delete/recipients/caption/files) */}
-      <ManageShareModal
+      {/* Manage Post Sheet (owner manage/delete/recipients/caption/files) */}
+      <ManageShareSheet
         visible={manageGroupItem !== null}
         item={manageGroupItem}
         serverConfig={serverConfig}
         colors={colors}
+        getFileCategory={getFileCategory}
+        formatSize={formatSize}
         onClose={() => setManageGroupItem(null)}
         onDeleted={() => {
           const targetId = manageGroupItem?.group_id || (manageGroupItem as any)?.id || manageGroupItem?.share_id;
@@ -7450,14 +5744,20 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
         }}
       />
 
-      {/* Comments on a feed item */}
-      <CommentsModal
+      {/* Comments on a feed item (shared CommentsSheet) */}
+      <CommentsSheet
         visible={commentsItem !== null}
-        item={commentsItem}
-        serverConfig={serverConfig}
-        colors={colors}
+        mediaId={commentsItem?.media_id ?? (commentsItem as any)?.group_id ?? (commentsItem as any)?.share_id}
+        scope="post"
+        isOwner={Boolean(
+          commentsItem?.is_own_post ||
+          (serverConfig?.deviceId && commentsItem?.shared_by_device_id === serverConfig.deviceId),
+        )}
         onClose={() => setCommentsItem(null)}
-        onCountChange={handleCommentCountChange}
+        onCountChange={(_count, delta) => {
+          const mid = commentsItem?.media_id ?? (commentsItem as any)?.group_id ?? (commentsItem as any)?.share_id;
+          if (mid != null) handleCommentCountChange(mid, delta);
+        }}
       />
 
       {/* Direct Post from Device File Manager (Feed-only) */}

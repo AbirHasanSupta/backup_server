@@ -6,12 +6,10 @@ import {
   Dimensions,
   TouchableOpacity,
   FlatList,
+  ScrollView,
   StatusBar,
   ActivityIndicator,
   Modal,
-  TextInput,
-  KeyboardAvoidingView,
-  Platform,
   Pressable,
   Animated,
   RefreshControl,
@@ -19,19 +17,20 @@ import {
   Alert,
   BackHandler,
   DeviceEventEmitter,
-  Switch,
 } from 'react-native';
 import { Image } from 'expo-image';
 import { useEvent } from 'expo';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { AppColors, Spacing, Radius, TextScale, Shadows } from '@/constants/theme';
+import { Spacing, Radius, TextScale, Shadows } from '@/constants/theme';
 import { AppIcon } from '@/components/AppIcon';
+import { CommentsSheet } from '@/components/CommentsSheet';
+import { ReelSettingsSheet } from '@/components/ReelSettingsSheet';
+import { GradientScrim } from '@/components/ui/GradientScrim';
 import { formatRelativeOrLocal } from '@/utils/dateFormat';
 import { ShareModal } from '@/components/ShareModal';
 import { useAppTheme } from '@/hooks/use-app-theme';
-import { useModalKeyboardHeight } from '@/hooks/useKeyboardHeight';
 import {
   getSavedReels,
   getLikedReels,
@@ -40,13 +39,9 @@ import {
   buildSharePreviewUrl,
   buildShareThumbnailUrl,
   reactToMedia,
-  getComments,
-  addComment,
-  deleteComment,
   repostReel,
   cancelRepostReel,
   toggleSaveReel,
-  saveReelToDevice,
   getWatchHistory,
   recordWatchHistory,
   deleteWatchHistoryItem,
@@ -123,15 +118,6 @@ const SEGMENTS: { id: LibrarySegment; label: string; androidIcon: string; iosIco
   { id: 'reposts', label: 'Reposts', androidIcon: 'repeat', iosIcon: 'arrow.2.squarepath' },
   { id: 'history', label: 'History', androidIcon: 'history', iosIcon: 'clock.arrow.circlepath' },
 ];
-
-type Comment = {
-  id: number | string;
-  text: string;
-  source_id: string;
-  display_name?: string;
-  created_at: number;
-  is_own: boolean;
-};
 
 const MUTED_KEY = 'reels_muted_v1';
 const AUTO_SCROLL_KEY = 'reels_auto_scroll_v1';
@@ -378,9 +364,11 @@ type SavedReelCardProps = {
   serverConfig: ServerConfig;
   muted: boolean;
   autoScroll: boolean;
+  baseSpeed: number;
   isHistorySegment?: boolean;
   onPlaybackComplete: () => void;
   onOpenSettings: (item: SavedReelItem) => void;
+  onToggleMute: () => void;
   segmentTitle?: string;
   segmentIndexText?: string;
   onReact: (item: SavedReelItem, emoji: string) => void;
@@ -398,9 +386,11 @@ function SavedReelCardBase({
   serverConfig,
   muted,
   autoScroll,
+  baseSpeed,
   isHistorySegment = false,
   onPlaybackComplete,
   onOpenSettings,
+  onToggleMute,
   segmentTitle,
   segmentIndexText,
   onReact,
@@ -412,7 +402,10 @@ function SavedReelCardBase({
 }: SavedReelCardProps) {
   const insets = useSafeAreaInsets();
   const [isPlaying, setIsPlaying] = useState(true);
-  const [speed, setSpeed] = useState(1.0);
+  const [speed, setSpeed] = useState(baseSpeed);
+  useEffect(() => {
+    if (!isLongPressingRef.current) setSpeed(baseSpeed);
+  }, [baseSpeed]);
   const [progress, setProgress] = useState(0);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
@@ -543,9 +536,9 @@ function SavedReelCardBase({
       isLongPressingRef.current = false;
       lastLongPressEndRef.current = Date.now();
     }
-    setSpeed(1.0);
+    setSpeed(baseSpeed);
     setShow2x(false);
-  }, []);
+  }, [baseSpeed]);
 
   useEffect(() => {
     if (isActive) {
@@ -568,14 +561,14 @@ function SavedReelCardBase({
       }
       setIsPlaying(false);
       setShow2x(false);
-      setSpeed(1.0);
+      setSpeed(baseSpeed);
       setIsSeeking(false);
       isSeekingRef.current = false;
       seekProgressRef.current = 0;
       if (controlsTimer.current) clearTimeout(controlsTimer.current);
       setShowControls(false);
     }
-  }, [isActive, checkAndRecordWatchHistory]);
+  }, [isActive, checkAndRecordWatchHistory, baseSpeed]);
 
   useEffect(() => () => {
     if (controlsTimer.current) clearTimeout(controlsTimer.current);
@@ -712,6 +705,10 @@ function SavedReelCardBase({
         delayLongPress={350}
       />
 
+      {/* Gradient scrims for bright-video readability */}
+      <GradientScrim direction="top" height={insets.top + 84} maxOpacity={0.62} />
+      <GradientScrim direction="bottom" height={220} maxOpacity={0.78} />
+
       {!show2x && (
         <View style={[s.viewerTopBar, { top: insets.top + Spacing.two }]} pointerEvents="box-none">
           <TouchableOpacity
@@ -730,7 +727,20 @@ function SavedReelCardBase({
             </View>
           ) : null}
 
-          <View style={{ width: 38 }} />
+          <TouchableOpacity
+            style={s.viewerCloseBtn}
+            onPress={() => { hapticSelection(); onToggleMute(); }}
+            hitSlop={14}
+            accessibilityRole="button"
+            accessibilityLabel={muted ? 'Unmute video' : 'Mute video'}
+          >
+            <AppIcon
+              androidName={muted ? 'volume_off' : 'volume_up'}
+              iosName={muted ? 'speaker.slash.fill' : 'speaker.wave.2.fill'}
+              color="#fff"
+              size={19}
+            />
+          </TouchableOpacity>
         </View>
       )}
 
@@ -944,396 +954,10 @@ function SavedReelCardBase({
 
 const SavedReelCard = React.memo(SavedReelCardBase);
 
-// ─── Comments Sheet ───────────────────────────────────────────────────────────
-
-function CommentsSheet({
-  visible,
-  mediaId,
-  colors,
-  onClose,
-  onCommentAdded,
-  onCommentDeleted,
-  isOwnReel,
-}: {
-  visible: boolean;
-  mediaId?: number | string | null;
-  colors: AppColors;
-  onClose: () => void;
-  onCommentAdded: (count: number) => void;
-  onCommentDeleted: (count: number) => void;
-  isOwnReel?: boolean;
-}) {
-  const insets = useSafeAreaInsets();
-  const { keyboardHeight } = useModalKeyboardHeight();
-  const [comments, setComments] = useState<Comment[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [text, setText] = useState('');
-  const [submitting, setSubmitting] = useState(false);
-
-  useEffect(() => {
-    if (!visible || mediaId == null) return;
-    let active = true;
-    setLoading(true);
-    setComments([]);
-    getComments(mediaId, 'reel')
-      .then(res => { if (active) setComments(Array.isArray(res?.comments) ? res.comments : []); })
-      .catch(() => { if (active) setComments([]); })
-      .finally(() => { if (active) setLoading(false); });
-    return () => { active = false; };
-  }, [visible, mediaId]);
-
-  const handleSubmit = async () => {
-    if (!text.trim() || mediaId == null) return;
-    setSubmitting(true);
-    try {
-      await addComment(mediaId, text.trim(), 'reel');
-      setText('');
-      const res = await getComments(mediaId, 'reel');
-      const nextComments = Array.isArray(res?.comments) ? res.comments : [];
-      setComments(nextComments);
-      onCommentAdded(nextComments.length);
-      hapticSuccess();
-    } catch { hapticError(); }
-    finally { setSubmitting(false); }
-  };
-
-  const handleDelete = async (id: number | string) => {
-    try {
-      await deleteComment(id);
-      const nextComments = comments.filter(c => c.id !== id);
-      setComments(nextComments);
-      onCommentDeleted(nextComments.length);
-    } catch { hapticError(); }
-  };
-
-  return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <Pressable style={cs.backdrop} onPress={onClose} />
-      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={cs.kav}>
-        <View
-          style={[
-            cs.sheet,
-            {
-              backgroundColor: colors.surface,
-              paddingBottom: insets.bottom + Spacing.two,
-              marginBottom: Platform.OS === 'android' ? keyboardHeight : 0,
-              maxHeight: keyboardHeight > 0
-                ? Math.min(SCREEN_H * 0.85, SCREEN_H - keyboardHeight - 20)
-                : SCREEN_H * 0.85,
-            },
-          ]}
-        >
-          <View style={cs.handle} />
-          <View style={[cs.header, { borderBottomColor: colors.surfaceBorder }]}>
-            <Text style={[cs.title, { color: colors.text }]}>Comments</Text>
-            <TouchableOpacity onPress={onClose} hitSlop={12}>
-              <AppIcon androidName="close" iosName="xmark" color={colors.textSecondary} size={20} />
-            </TouchableOpacity>
-          </View>
-
-          {loading ? (
-            <View style={cs.center}><ActivityIndicator color={colors.primary} /></View>
-          ) : comments.length === 0 ? (
-            <View style={cs.center}>
-              <Text style={[cs.empty, { color: colors.textMuted }]}>No comments yet. Be first!</Text>
-            </View>
-          ) : (
-            <FlatList
-              data={comments}
-              keyExtractor={c => String(c.id)}
-              style={[cs.list, { maxHeight: keyboardHeight > 0 ? SCREEN_H * 0.25 : SCREEN_H * 0.42 }]}
-              contentContainerStyle={{ paddingBottom: Spacing.two }}
-              keyboardShouldPersistTaps="handled"
-              renderItem={({ item: c }) => (
-                <View style={cs.row}>
-                  <View style={cs.rowInfo}>
-                    <Text style={[cs.author, { color: colors.text }]}>
-                      {c.display_name || c.source_id}{c.is_own ? ' (You)' : ''}
-                    </Text>
-                    <Text style={[cs.cText, { color: colors.text }]}>{c.text}</Text>
-                    <Text style={[cs.cTime, { color: colors.textMuted }]}>{formatTimeAgo(c.created_at)}</Text>
-                  </View>
-                  {(c.is_own || isOwnReel) && (
-                    <TouchableOpacity onPress={() => handleDelete(c.id)} hitSlop={10}>
-                      <AppIcon androidName="delete" iosName="trash" color={colors.error} size={16} />
-                    </TouchableOpacity>
-                  )}
-                </View>
-              )}
-            />
-          )}
-
-          <View style={[cs.inputRow, { borderTopColor: colors.surfaceBorder }]}>
-            <TextInput
-              style={[cs.input, { color: colors.text, backgroundColor: colors.surfaceSoft, borderColor: colors.surfaceBorder }]}
-              placeholder="Add a comment…"
-              placeholderTextColor={colors.textMuted}
-              value={text}
-              onChangeText={setText}
-              returnKeyType="send"
-              onSubmitEditing={handleSubmit}
-            />
-            <TouchableOpacity onPress={handleSubmit} disabled={submitting || !text.trim()} style={cs.sendBtn}>
-              {submitting
-                ? <ActivityIndicator color={colors.primary} size="small" />
-                : <AppIcon androidName="send" iosName="paperplane.fill" color={text.trim() ? colors.primary : colors.textMuted} size={20} />
-              }
-            </TouchableOpacity>
-          </View>
-        </View>
-      </KeyboardAvoidingView>
-    </Modal>
-  );
-}
-
-// ─── Reels Settings Modal ───────────────────────────────────────────────────
-
-type ReelsSettingsModalProps = {
-  visible: boolean;
-  item: SavedReelItem | null;
-  autoScroll: boolean;
-  onToggleAutoScroll: (val: boolean) => void;
-  muted: boolean;
-  onToggleMute: () => void;
-  colors: AppColors;
-  isHistorySegment?: boolean;
-  onRemoveFromHistory?: (item: SavedReelItem) => void;
-  onClose: () => void;
-};
-
-function ReelsSettingsModal({
-  visible,
-  item,
-  autoScroll,
-  onToggleAutoScroll,
-  muted,
-  onToggleMute,
-  colors,
-  isHistorySegment = false,
-  onRemoveFromHistory,
-  onClose,
-}: ReelsSettingsModalProps) {
-  const insets = useSafeAreaInsets();
-  const [saving, setSaving] = useState(false);
-  const [saveProgress, setSaveProgress] = useState(0);
-  const [saveSuccess, setSaveSuccess] = useState(false);
-
-  useEffect(() => {
-    if (!visible) {
-      setSaving(false);
-      setSaveProgress(0);
-      setSaveSuccess(false);
-    }
-  }, [visible]);
-
-  const handleSaveToDevice = async () => {
-    if (!item || saving) return;
-    setSaving(true);
-    setSaveProgress(0);
-    setSaveSuccess(false);
-    try {
-      await saveReelToDevice(item.share_id, item.path, (p) => {
-        setSaveProgress(p);
-      });
-      setSaveSuccess(true);
-      hapticSuccess();
-      Alert.alert('Saved to device', 'This reel video has been saved to your photo gallery.');
-    } catch (err: any) {
-      hapticError();
-      Alert.alert('Save failed', err?.message || 'Could not save video to device.');
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <Pressable style={sm.backdrop} onPress={onClose} />
-      <View
-        style={[
-          sm.sheet,
-          {
-            backgroundColor: colors.surface,
-            paddingBottom: Math.max(insets.bottom, Spacing.four) + Spacing.two,
-          },
-        ]}
-      >
-        <View style={sm.handle} />
-        <View style={[sm.header, { borderBottomColor: colors.surfaceBorder }]}>
-          <Text style={[sm.title, { color: colors.text }]}>Reel Options</Text>
-          <TouchableOpacity onPress={onClose} hitSlop={12}>
-            <AppIcon androidName="close" iosName="xmark" color={colors.textSecondary} size={20} />
-          </TouchableOpacity>
-        </View>
-
-        <View style={sm.optionsList}>
-          {/* Save to Device */}
-          <TouchableOpacity
-            style={[sm.optionRow, { borderBottomColor: colors.surfaceBorder }]}
-            onPress={handleSaveToDevice}
-            disabled={saving}
-            activeOpacity={0.7}
-          >
-            <View style={[sm.iconCircle, { backgroundColor: colors.surfaceSoft }]}>
-              {saving ? (
-                <ActivityIndicator size="small" color={colors.primary} />
-              ) : saveSuccess ? (
-                <AppIcon androidName="check" iosName="checkmark" color="#10B981" size={20} />
-              ) : (
-                <AppIcon androidName="file_download" iosName="arrow.down.to.line" color={colors.text} size={20} />
-              )}
-            </View>
-            <View style={sm.optionTextWrap}>
-              <Text style={[sm.optionTitle, { color: colors.text }]}>Save to device</Text>
-              <Text style={[sm.optionSubtitle, { color: colors.textMuted }]}>
-                {saving
-                  ? `Downloading… ${Math.round(saveProgress * 100)}%`
-                  : saveSuccess
-                    ? 'Saved to gallery'
-                    : 'Download reel to device gallery'}
-              </Text>
-            </View>
-            {!saving && !saveSuccess && (
-              <AppIcon androidName="chevron_right" iosName="chevron.right" color={colors.textMuted} size={18} />
-            )}
-          </TouchableOpacity>
-
-          {/* Auto Scroll */}
-          <View style={[sm.optionRow, { borderBottomColor: colors.surfaceBorder }]}>
-            <View style={[sm.iconCircle, { backgroundColor: colors.surfaceSoft }]}>
-              <AppIcon androidName="swipe_vertical" iosName="arrow.up.and.down" color={colors.text} size={20} />
-            </View>
-            <View style={sm.optionTextWrap}>
-              <Text style={[sm.optionTitle, { color: colors.text }]}>Auto-scroll</Text>
-              <Text style={[sm.optionSubtitle, { color: colors.textMuted }]}>
-                Play next reel when finished
-              </Text>
-            </View>
-            <Switch
-              value={autoScroll}
-              onValueChange={(val) => {
-                hapticSelection();
-                onToggleAutoScroll(val);
-              }}
-              trackColor={{ false: colors.surfaceBorder, true: colors.primary }}
-              thumbColor="#FFFFFF"
-            />
-          </View>
-
-          {/* Volume / Sound */}
-          <View style={sm.optionRow}>
-            <View style={[sm.iconCircle, { backgroundColor: colors.surfaceSoft }]}>
-              <AppIcon
-                androidName={muted ? 'volume_off' : 'volume_up'}
-                iosName={muted ? 'speaker.slash.fill' : 'speaker.wave.2.fill'}
-                color={colors.text}
-                size={20}
-              />
-            </View>
-            <View style={sm.optionTextWrap}>
-              <Text style={[sm.optionTitle, { color: colors.text }]}>Sound</Text>
-              <Text style={[sm.optionSubtitle, { color: colors.textMuted }]}>
-                {muted ? 'Audio is muted' : 'Playing with sound'}
-              </Text>
-            </View>
-            <Switch
-              value={!muted}
-              onValueChange={() => {
-                hapticSelection();
-                onToggleMute();
-              }}
-              trackColor={{ false: colors.surfaceBorder, true: colors.primary }}
-              thumbColor="#FFFFFF"
-            />
-          </View>
-
-          {/* Remove from Watch History */}
-          {Boolean(isHistorySegment && onRemoveFromHistory) && (
-            <TouchableOpacity
-              style={[sm.optionRow, { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.surfaceBorder }]}
-              onPress={() => {
-                if (item) onRemoveFromHistory?.(item);
-                onClose();
-              }}
-              activeOpacity={0.7}
-              accessibilityLabel="Remove from watch history"
-            >
-              <View style={[sm.iconCircle, { backgroundColor: 'rgba(239, 68, 68, 0.15)' }]}>
-                <AppIcon androidName="delete_outline" iosName="trash" color="#EF4444" size={20} />
-              </View>
-              <View style={sm.optionTextWrap}>
-                <Text style={[sm.optionTitle, { color: '#EF4444' }]}>Remove from history</Text>
-                <Text style={[sm.optionSubtitle, { color: colors.textMuted }]}>
-                  Remove this reel from your watch history
-                </Text>
-              </View>
-            </TouchableOpacity>
-          )}
-        </View>
-      </View>
-    </Modal>
-  );
-}
-
-const sm = StyleSheet.create({
-  backdrop: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(0,0,0,0.5)' },
-  sheet: {
-    borderTopLeftRadius: Radius.xl,
-    borderTopRightRadius: Radius.xl,
-    marginTop: 'auto',
-  },
-  handle: {
-    alignSelf: 'center',
-    width: 40,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: 'rgba(128,128,128,0.35)',
-    marginVertical: Spacing.two,
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: Spacing.four,
-    paddingBottom: Spacing.three,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  title: { fontSize: TextScale.base, fontWeight: '700' },
-  optionsList: {
-    paddingHorizontal: Spacing.four,
-    paddingTop: Spacing.two,
-  },
-  optionRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: Spacing.three,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    gap: Spacing.three,
-  },
-  iconCircle: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  optionTextWrap: {
-    flex: 1,
-    gap: 2,
-  },
-  optionTitle: {
-    fontSize: TextScale.sm,
-    fontWeight: '600',
-  },
-  optionSubtitle: {
-    fontSize: TextScale.xs,
-  },
-});
-
 // ─── Main Reels Library Screen (Saved, Liked, Reposts) ────────────────────────
 
 export default function SavedReelsScreen() {
-  const { colors } = useAppTheme();
+  const { colors, isDark } = useAppTheme();
   const insets = useSafeAreaInsets();
   const router = useRouter();
 
@@ -1357,6 +981,7 @@ export default function SavedReelsScreen() {
   const [settingsTarget, setSettingsTarget] = useState<SavedReelItem | null>(null);
   const [muted, setMuted] = useState(false);
   const [autoScroll, setAutoScroll] = useState(false);
+  const [playbackSpeed, setPlaybackSpeed] = useState(1.0);
 
   const viewerListRef = useRef<FlatList<SavedReelItem>>(null);
 
@@ -1616,6 +1241,29 @@ export default function SavedReelsScreen() {
     }
   }, [handleRemoveFromHistory, activeSegment]);
 
+  const handleClearHistory = useCallback(() => {
+    if (historyReels.length === 0) return;
+    Alert.alert(
+      'Clear watch history?',
+      `Remove all ${historyReels.length} reel${historyReels.length === 1 ? '' : 's'} from your watch history?`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Clear all',
+          style: 'destructive',
+          onPress: async () => {
+            const snapshot = historyReels;
+            setHistoryReels([]);
+            hapticLight();
+            await Promise.allSettled(
+              snapshot.map((it) => deleteWatchHistoryItem(it.share_id, it.reel_id || String(it.share_id))),
+            );
+          },
+        },
+      ],
+    );
+  }, [historyReels]);
+
   const handleToggleSave = useCallback(async (item: SavedReelItem) => {
     hapticSelection();
     const willBeSaved = !item.is_saved;
@@ -1849,7 +1497,8 @@ export default function SavedReelsScreen() {
       setViewerIndex(null);
       return;
     }
-    router.replace('/reels');
+    if (router.canGoBack()) router.back();
+    else router.replace('/reels');
   }, [viewerIndex, router]);
 
   // Handle hardware back press on Android (and back gesture): returns to normal Reels tab
@@ -1859,7 +1508,8 @@ export default function SavedReelsScreen() {
         setViewerIndex(null);
         return true;
       }
-      router.replace('/reels');
+      if (router.canGoBack()) router.back();
+      else router.replace('/reels');
       return true;
     });
     return () => sub.remove();
@@ -1937,7 +1587,8 @@ export default function SavedReelsScreen() {
           )}
         </View>
 
-        {/* Bottom Card Overlay */}
+        {/* Bottom Card Overlay with smooth gradient scrim */}
+        <GradientScrim direction="bottom" height={90} maxOpacity={0.82} />
         <View style={s.gridBottomOverlay} pointerEvents="none">
           <View style={s.gridAuthorRow}>
             <View style={s.gridAvatar}>
@@ -1972,7 +1623,11 @@ export default function SavedReelsScreen() {
 
   return (
     <View style={[s.screen, { backgroundColor: colors.bg, paddingTop: insets.top }]}>
-      <StatusBar barStyle="light-content" translucent backgroundColor="transparent" />
+      <StatusBar
+        barStyle={viewerIndex != null || isDark ? 'light-content' : 'dark-content'}
+        translucent
+        backgroundColor="transparent"
+      />
 
       {/* Header Bar */}
       <View style={[s.headerBar, { borderBottomColor: colors.surfaceBorder }]}>
@@ -1994,12 +1649,28 @@ export default function SavedReelsScreen() {
           )}
         </View>
 
-        <View style={{ width: 36 }} />
+        {activeSegment === 'history' && historyReels.length > 0 ? (
+          <TouchableOpacity
+            onPress={handleClearHistory}
+            hitSlop={10}
+            style={[s.clearHistoryBtn, { backgroundColor: colors.errorSoft }]}
+            accessibilityRole="button"
+            accessibilityLabel="Clear all watch history"
+          >
+            <Text style={[s.clearHistoryText, { color: colors.error }]}>Clear</Text>
+          </TouchableOpacity>
+        ) : (
+          <View style={{ width: 36 }} />
+        )}
       </View>
 
-      {/* 3-Segment Switcher Bar */}
+      {/* Scrollable 4-Segment Pill Bar (prevents wrapping on 360dp phones) */}
       <View style={[s.segmentBarWrap, { backgroundColor: colors.bg }]}>
-        <View style={[s.segmentBar, { backgroundColor: colors.surfaceElevated, borderColor: colors.surfaceBorder }]}>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={s.segmentScrollContent}
+        >
           {SEGMENTS.map(seg => {
             const isActive = seg.id === activeSegment;
             const count =
@@ -2016,7 +1687,11 @@ export default function SavedReelsScreen() {
                 key={seg.id}
                 style={[
                   s.segmentTab,
-                  isActive && [s.segmentTabActive, { backgroundColor: colors.primary }],
+                  {
+                    backgroundColor: isActive ? colors.primary : colors.surfaceElevated,
+                    borderColor: isActive ? colors.primary : colors.surfaceBorder,
+                  },
+                  isActive && s.segmentTabActive,
                 ]}
                 onPress={() => {
                   hapticSelection();
@@ -2024,6 +1699,8 @@ export default function SavedReelsScreen() {
                   setViewerIndex(null);
                 }}
                 activeOpacity={0.8}
+                accessibilityRole="button"
+                accessibilityState={{ selected: isActive }}
                 accessibilityLabel={`${seg.label} tab, ${count} items`}
               >
                 <AppIcon
@@ -2038,6 +1715,7 @@ export default function SavedReelsScreen() {
                     { color: isActive ? '#FFFFFF' : colors.textSecondary },
                     isActive && s.segmentTabTextActive,
                   ]}
+                  numberOfLines={1}
                 >
                   {seg.label}
                 </Text>
@@ -2065,7 +1743,7 @@ export default function SavedReelsScreen() {
               </TouchableOpacity>
             );
           })}
-        </View>
+        </ScrollView>
       </View>
 
       {/* Body Content */}
@@ -2126,7 +1804,7 @@ export default function SavedReelsScreen() {
           data={currentReels}
           keyExtractor={item => `${activeSegment}_${item.reel_id}_${item.share_id}`}
           numColumns={2}
-          contentContainerStyle={s.gridListContent}
+          contentContainerStyle={[s.gridListContent, { paddingBottom: Math.max(insets.bottom, Spacing.four) + Spacing.four }]}
           columnWrapperStyle={s.gridRow}
           renderItem={renderGridItem}
           refreshControl={
@@ -2162,7 +1840,7 @@ export default function SavedReelsScreen() {
               maxToRenderPerBatch={2}
               onViewableItemsChanged={onViewerItemsChanged}
               viewabilityConfig={{ itemVisiblePercentThreshold: 60 }}
-              extraData={{ activeViewerIndex, muted, autoScroll }}
+              extraData={{ activeViewerIndex, muted, autoScroll, playbackSpeed }}
               onScrollToIndexFailed={info => {
                 setTimeout(() => {
                   viewerListRef.current?.scrollToIndex({ index: Math.min(info.index, currentReels.length - 1), animated: false });
@@ -2177,8 +1855,10 @@ export default function SavedReelsScreen() {
                   serverConfig={serverConfig}
                   muted={muted}
                   autoScroll={autoScroll}
+                  baseSpeed={playbackSpeed}
                   onPlaybackComplete={() => handlePlaybackComplete(index)}
                   onOpenSettings={setSettingsTarget}
+                  onToggleMute={handleToggleMute}
                   segmentTitle={segmentTitle}
                   segmentIndexText={`${index + 1} / ${currentReels.length}`}
                   onReact={handleReact}
@@ -2195,15 +1875,19 @@ export default function SavedReelsScreen() {
         </Modal>
       )}
 
-      {/* Comments Sheet */}
+      {/* Comments Sheet (shared CommentsSheet) */}
       <CommentsSheet
         visible={commentsTarget != null}
         mediaId={commentsTarget?.media_id ?? (commentsTarget as any)?.share_id ?? commentsTarget?.reel_id}
-        colors={colors}
+        scope="reel"
+        isOwner={commentsTarget?.is_own_post === true}
+        confirmDelete={false}
         onClose={() => setCommentsTarget(null)}
-        onCommentAdded={(count) => commentsTarget && handleCommentAdded(commentsTarget.reel_id, count)}
-        onCommentDeleted={(count) => commentsTarget && handleCommentDeleted(commentsTarget.reel_id, count)}
-        isOwnReel={commentsTarget?.is_own_post === true}
+        onCountChange={(count, delta) => {
+          if (!commentsTarget) return;
+          if (delta > 0) handleCommentAdded(commentsTarget.reel_id, count);
+          else handleCommentDeleted(commentsTarget.reel_id, count);
+        }}
       />
 
       {/* Repost Modal */}
@@ -2224,16 +1908,20 @@ export default function SavedReelsScreen() {
         onSubmit={handleRepostSubmit}
       />
 
-      {/* Reels Settings Modal */}
-      <ReelsSettingsModal
+      {/* Reels Settings Modal (shared ReelSettingsSheet) */}
+      <ReelSettingsSheet
         visible={settingsTarget != null}
         item={settingsTarget}
         isHistorySegment={activeSegment === 'history'}
-        onRemoveFromHistory={handleViewerRemoveFromHistory}
+        onRemoveFromHistory={
+          settingsTarget ? () => { void handleViewerRemoveFromHistory(settingsTarget); } : undefined
+        }
         autoScroll={autoScroll}
         onToggleAutoScroll={handleToggleAutoScroll}
         muted={muted}
         onToggleMute={handleToggleMute}
+        playbackSpeed={playbackSpeed}
+        onPlaybackSpeedChange={setPlaybackSpeed}
         colors={colors}
         onClose={() => setSettingsTarget(null)}
       />
@@ -2282,35 +1970,43 @@ const s = StyleSheet.create({
     fontWeight: '800',
   },
 
+  clearHistoryBtn: {
+    paddingHorizontal: Spacing.three,
+    paddingVertical: 6,
+    borderRadius: Radius.full,
+    minHeight: 32,
+    justifyContent: 'center',
+  },
+  clearHistoryText: {
+    fontSize: TextScale.xs,
+    fontWeight: '800',
+  },
   // ─── Segment Switcher ───
   segmentBarWrap: {
-    paddingHorizontal: Spacing.three,
     paddingVertical: Spacing.two + 2,
   },
-  segmentBar: {
-    flexDirection: 'row',
+  segmentScrollContent: {
+    paddingHorizontal: Spacing.three,
+    gap: Spacing.two,
     alignItems: 'center',
-    padding: 3,
-    borderRadius: Radius.full,
-    borderWidth: 1,
-    gap: 3,
   },
   segmentTab: {
-    flex: 1,
+    minHeight: 38,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 7,
-    paddingHorizontal: 2,
+    paddingVertical: 8,
+    paddingHorizontal: Spacing.three + 2,
     borderRadius: Radius.full,
-    gap: 3,
+    borderWidth: 1,
+    gap: 5,
   },
   segmentTabActive: {
     ...Shadows.card,
   },
   segmentTabText: {
-    fontSize: 11,
-    fontWeight: '600',
+    fontSize: TextScale.xs,
+    fontWeight: '700',
   },
   segmentTabTextActive: {
     fontWeight: '800',
@@ -2460,7 +2156,6 @@ const s = StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
-    backgroundColor: 'rgba(0,0,0,0.65)',
     padding: Spacing.two,
     gap: 2,
   },
@@ -2611,9 +2306,6 @@ const s = StyleSheet.create({
     shadowRadius: 3,
     elevation: 4,
   },
-  actionEmojiText: {
-    fontSize: 20,
-  },
   actionCount: {
     color: '#FFFFFF',
     fontSize: 11,
@@ -2621,36 +2313,6 @@ const s = StyleSheet.create({
     textShadowColor: 'rgba(0, 0, 0, 0.9)',
     textShadowOffset: { width: 0, height: 1 },
     textShadowRadius: 3,
-  },
-  emojiPicker: {
-    position: 'absolute',
-    right: Spacing.three,
-    bottom: 145,
-    flexDirection: 'column',
-    alignItems: 'center',
-    gap: Spacing.two,
-    backgroundColor: 'rgba(20, 20, 20, 0.85)',
-    padding: Spacing.two,
-    borderRadius: Radius.full,
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.2)',
-    zIndex: 45,
-  },
-  emojiBtn: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
-    backgroundColor: 'rgba(255, 255, 255, 0.1)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  emojiBtnActive: {
-    backgroundColor: 'rgba(255, 255, 255, 0.3)',
-    borderWidth: 1.5,
-    borderColor: '#FFFFFF',
-  },
-  emojiText: {
-    fontSize: 22,
   },
   authorInfo: {
     position: 'absolute',
@@ -2747,22 +2409,3 @@ const s = StyleSheet.create({
   },
 });
 
-const cs = StyleSheet.create({
-  backdrop: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(0,0,0,0.5)' },
-  kav: { flex: 1, justifyContent: 'flex-end' },
-  sheet: { borderTopLeftRadius: Radius.xl, borderTopRightRadius: Radius.xl, maxHeight: SCREEN_H * 0.72 },
-  handle: { alignSelf: 'center', width: 40, height: 4, borderRadius: 2, backgroundColor: 'rgba(128,128,128,0.35)', marginVertical: Spacing.two },
-  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: Spacing.four, paddingBottom: Spacing.three, borderBottomWidth: StyleSheet.hairlineWidth },
-  title: { fontSize: TextScale.base, fontWeight: '700' },
-  center: { paddingVertical: 48, alignItems: 'center' },
-  empty: { fontSize: TextScale.sm },
-  list: { maxHeight: SCREEN_H * 0.42, flexShrink: 1 },
-  row: { flexDirection: 'row', alignItems: 'flex-start', paddingHorizontal: Spacing.four, paddingVertical: Spacing.three, gap: Spacing.two },
-  rowInfo: { flex: 1, gap: 2 },
-  author: { fontSize: TextScale.sm, fontWeight: '700' },
-  cText: { fontSize: TextScale.sm, lineHeight: 19 },
-  cTime: { fontSize: TextScale.xs, marginTop: 2 },
-  inputRow: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: Spacing.three, paddingTop: Spacing.two, borderTopWidth: StyleSheet.hairlineWidth, gap: Spacing.two },
-  input: { flex: 1, borderRadius: Radius.full, borderWidth: 1, paddingHorizontal: Spacing.three, paddingVertical: Platform.OS === 'ios' ? 10 : 8, fontSize: TextScale.sm },
-  sendBtn: { padding: Spacing.two },
-});

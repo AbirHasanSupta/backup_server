@@ -37,6 +37,18 @@ const lightColors = {
   white: '#FFFFFF',
   black: '#000000',
   transparent: 'transparent',
+
+  mediaBg: '#000000',
+  mediaSurface: 'rgba(255, 255, 255, 0.14)',
+  mediaBorder: 'rgba(255, 255, 255, 0.22)',
+  onMedia: '#FFFFFF',
+  onMediaMuted: 'rgba(255, 255, 255, 0.72)',
+
+  accentPurple: '#8B5CF6',
+  accentPink: '#EC4899',
+  accentAmber: '#F59E0B',
+  accentCyan: '#06B6D4',
+  accentEmerald: '#10B981',
 } as const;
 
 export type AppColors = Record<keyof typeof lightColors, string>;
@@ -78,9 +90,21 @@ const darkColors: AppColors = {
   white: '#FFFFFF',
   black: '#000000',
   transparent: 'transparent',
+
+  mediaBg: '#000000',
+  mediaSurface: 'rgba(255, 255, 255, 0.14)',
+  mediaBorder: 'rgba(255, 255, 255, 0.22)',
+  onMedia: '#FFFFFF',
+  onMediaMuted: 'rgba(255, 255, 255, 0.72)',
+
+  accentPurple: '#A78BFA',
+  accentPink: '#F472B6',
+  accentAmber: '#FBBF24',
+  accentCyan: '#22D3EE',
+  accentEmerald: '#34D399',
 } as const;
 
-export type ThemeMode = 'light' | 'dark';
+export type ThemeMode = 'system' | 'light' | 'dark';
 
 export const ColorSchemes = {
   light: lightColors,

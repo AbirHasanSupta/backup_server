@@ -25,6 +25,8 @@ import * as Sharing from 'expo-sharing';
 import { AppColors, Spacing, Radius, TextScale, BottomTabInset } from '@/constants/theme';
 import { AppIcon } from '@/components/AppIcon';
 import { AnimatedPressable } from '@/components/AnimatedPressable';
+import { AppBottomSheet } from '@/components/ui/AppBottomSheet';
+import { GradientScrim } from '@/components/ui/GradientScrim';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { sanitizeErrorMessage } from '@/utils/errorUtils';
 import { hapticLight, hapticMedium, hapticSelection, hapticSuccess, hapticError } from '@/utils/haptics';
@@ -224,9 +226,22 @@ export default function MemoriesScreen() {
   const [rewindYear, setRewindYear] = useState<number | null>(null);
   const [rewindMonth, setRewindMonth] = useState<number | null>(null);
   const [rewindStatus, setRewindStatus] = useState<RewindStatus>('idle');
+  const [rewindElapsedSec, setRewindElapsedSec] = useState(0);
   const [rewindSaving, setRewindSaving] = useState(false);
   const [rewindSharing, setRewindSharing] = useState(false);
   const rewindPollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  useEffect(() => {
+    if (rewindStatus !== 'generating') {
+      setRewindElapsedSec(0);
+      return;
+    }
+    const start = Date.now();
+    const timer = setInterval(() => {
+      setRewindElapsedSec(Math.floor((Date.now() - start) / 1000));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [rewindStatus]);
 
   // Rewind & Recap Picker state
   const [rewindPickerVisible, setRewindPickerVisible] = useState(false);
@@ -941,13 +956,29 @@ export default function MemoriesScreen() {
           <Text style={styles.headerSubtitle}>{todayDateStr}</Text>
         </View>
         <View style={styles.headerActionsRow}>
-          <TouchableOpacity style={styles.surpriseBtn} onPress={() => { hapticLight(); openFlashback(); }}>
+          <TouchableOpacity
+            style={styles.surpriseBtn}
+            onPress={() => { hapticLight(); openFlashback(); }}
+            accessibilityRole="button"
+            accessibilityLabel="Open surprise flashback"
+          >
             <AppIcon androidName="shuffle" iosName="shuffle" color={colors.primary} size={18} />
           </TouchableOpacity>
-          <TouchableOpacity style={styles.surpriseBtn} onPress={() => router.push('/wrapped')}>
+          <TouchableOpacity
+            style={styles.surpriseBtn}
+            onPress={() => router.push('/wrapped')}
+            accessibilityRole="button"
+            accessibilityLabel="Open Year Wrapped"
+          >
             <AppIcon androidName="insights" iosName="chart.bar.fill" color={colors.primary} size={18} />
           </TouchableOpacity>
-          <TouchableOpacity style={styles.refreshBtn} onPress={() => fetchMemories({ force: true })} disabled={loading}>
+          <TouchableOpacity
+            style={styles.refreshBtn}
+            onPress={() => fetchMemories({ force: true })}
+            disabled={loading}
+            accessibilityRole="button"
+            accessibilityLabel="Refresh memories"
+          >
             <AppIcon androidName="refresh" iosName="arrow.clockwise" color={colors.primary} size={20} />
           </TouchableOpacity>
         </View>
@@ -1229,8 +1260,17 @@ export default function MemoriesScreen() {
               />
             </View>
 
+            {/* Pause visual indicator */}
+            {isPaused && (
+              <View style={styles.pausedPill} pointerEvents="none">
+                <AppIcon androidName="pause" iosName="pause.fill" color="#FFFFFF" size={14} />
+                <Text style={styles.pausedPillText}>Paused</Text>
+              </View>
+            )}
+
             {/* Top Bar: Progress Segments + Close Button */}
             <View style={[styles.storyTopBar, { paddingTop: Math.max(insets.top, 16) }]}>
+              <GradientScrim direction="top" height={Math.max(insets.top, 16) + 112} maxOpacity={0.78} />
               <View style={styles.segmentContainer}>
                 {activeItems.map((it, idx) => {
                   let fill = 0;
@@ -1276,6 +1316,7 @@ export default function MemoriesScreen() {
 
             {/* Bottom Action Row: Share / Save to Device */}
             <View style={[styles.storyBottomBar, { paddingBottom: Math.max(insets.bottom, 20) }]}>
+              <GradientScrim direction="bottom" height={Math.max(insets.bottom, 20) + 96} maxOpacity={0.78} />
               <TouchableOpacity
                 style={styles.saveBtn}
                 onPress={() => { setShareItem(currentItem); setShareItems([]); setShareKind('memory'); setShareTitle(activeDay ? formatDayLabel(activeDay) : 'A memory'); setShareVisible(true); }}
@@ -1447,8 +1488,15 @@ export default function MemoriesScreen() {
                 <>
                   <ActivityIndicator size="large" color="#fff" />
                   <Text style={[styles.loadingText, { color: '#fff' }]}>
-                    {rewindStatus === 'checking' ? 'Checking your reel…' : 'Building your Rewind Reel…'}
+                    {rewindStatus === 'checking'
+                      ? 'Checking your reel…'
+                      : `Building your Rewind Reel…${rewindElapsedSec > 0 ? ` ${rewindElapsedSec}s` : ''}`}
                   </Text>
+                  {rewindStatus === 'generating' && (
+                    <Text style={[styles.errorSubtext, { color: 'rgba(255,255,255,0.65)', marginTop: 6 }]}>
+                      This usually takes 15–60 seconds
+                    </Text>
+                  )}
                 </>
               )}
               {rewindStatus === 'none' && (
@@ -1479,6 +1527,7 @@ export default function MemoriesScreen() {
           )}
 
           <View style={[styles.storyTopBar, { paddingTop: Math.max(insets.top, 16) }]}>
+            <GradientScrim direction="top" height={Math.max(insets.top, 16) + 96} maxOpacity={0.78} />
             <View style={styles.storyHeaderRow}>
               <View style={styles.storyHeaderInfo}>
                 <View style={styles.storyDayPill}>
@@ -1492,6 +1541,8 @@ export default function MemoriesScreen() {
                 style={styles.closeBtn}
                 onPress={closeRewind}
                 hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+                accessibilityRole="button"
+                accessibilityLabel="Close Rewind Reel"
               >
                 <AppIcon androidName="close" iosName="xmark" color="#fff" size={24} />
               </TouchableOpacity>
@@ -1500,6 +1551,7 @@ export default function MemoriesScreen() {
 
           {rewindStatus === 'ready' && (
             <View style={[styles.storyBottomBar, { paddingBottom: Math.max(insets.bottom, 20) }]}>
+              <GradientScrim direction="bottom" height={Math.max(insets.bottom, 20) + 92} maxOpacity={0.78} />
               <TouchableOpacity
                 style={styles.saveBtnCompact}
                 onPress={handleShareRewind}
@@ -1555,26 +1607,15 @@ export default function MemoriesScreen() {
         </View>
       </Modal>
 
-      {/* Rewind & Recap Selector Modal */}
-      <Modal
+      {/* Rewind & Recap Selector Sheet (draggable AppBottomSheet) */}
+      <AppBottomSheet
         visible={rewindPickerVisible}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setRewindPickerVisible(false)}
+        onClose={() => setRewindPickerVisible(false)}
+        title="Rewind & Recaps"
+        subtitle="Generate a highlight reel with music from your memories"
+        maxHeightRatio={0.82}
       >
-        <View style={styles.pickerOverlay}>
-          <View style={[styles.pickerCard, { backgroundColor: colors.surface }]}>
-            <View style={styles.pickerHeader}>
-              <Text style={[styles.pickerTitle, { color: colors.text }]}>Rewind & Recaps</Text>
-              <TouchableOpacity
-                style={styles.pickerCloseBtn}
-                onPress={() => setRewindPickerVisible(false)}
-                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-              >
-                <AppIcon androidName="close" iosName="xmark" color={colors.textMuted} size={20} />
-              </TouchableOpacity>
-            </View>
-
+        <View style={{ paddingHorizontal: Spacing.five, paddingTop: Spacing.three, paddingBottom: Spacing.two, gap: Spacing.four }}>
             {/* Segmented Type Control */}
             <View style={[styles.pickerSegmentRow, { backgroundColor: colors.surfaceSoft }]}>
               <TouchableOpacity
@@ -1583,6 +1624,8 @@ export default function MemoriesScreen() {
                   pickerType === 'monthly' && [styles.pickerSegmentBtnActive, { backgroundColor: colors.primary }],
                 ]}
                 onPress={() => { hapticLight(); setPickerType('monthly'); }}
+                accessibilityRole="button"
+                accessibilityState={{ selected: pickerType === 'monthly' }}
               >
                 <AppIcon
                   androidName="calendar_month"
@@ -1605,6 +1648,8 @@ export default function MemoriesScreen() {
                   pickerType === 'yearly' && [styles.pickerSegmentBtnActive, { backgroundColor: colors.primary }],
                 ]}
                 onPress={() => { hapticLight(); setPickerType('yearly'); }}
+                accessibilityRole="button"
+                accessibilityState={{ selected: pickerType === 'yearly' }}
               >
                 <AppIcon
                   androidName="movie"
@@ -1629,6 +1674,8 @@ export default function MemoriesScreen() {
                 style={[styles.pickerArrowBtn, { backgroundColor: colors.surfaceSoft }]}
                 onPress={() => setPickerYear((y) => Math.max(2000, y - 1))}
                 disabled={pickerYear <= 2000}
+                accessibilityRole="button"
+                accessibilityLabel="Previous year"
               >
                 <AppIcon androidName="chevron_left" iosName="chevron.left" color={pickerYear <= 2000 ? colors.textMuted : colors.text} size={22} />
               </TouchableOpacity>
@@ -1637,6 +1684,8 @@ export default function MemoriesScreen() {
                 style={[styles.pickerArrowBtn, { backgroundColor: colors.surfaceSoft }]}
                 onPress={() => setPickerYear((y) => Math.min(new Date().getFullYear(), y + 1))}
                 disabled={pickerYear >= new Date().getFullYear()}
+                accessibilityRole="button"
+                accessibilityLabel="Next year"
               >
                 <AppIcon androidName="chevron_right" iosName="chevron.right" color={pickerYear >= new Date().getFullYear() ? colors.textMuted : colors.text} size={22} />
               </TouchableOpacity>
@@ -1671,6 +1720,9 @@ export default function MemoriesScreen() {
                         }
                       }}
                       disabled={isFuture}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: isSelected, disabled: isFuture }}
+                      accessibilityLabel={name}
                     >
                       <Text
                         style={[
@@ -1690,7 +1742,7 @@ export default function MemoriesScreen() {
             {/* Quick Shortcuts */}
             <View style={styles.pickerShortcutsRow}>
               <TouchableOpacity
-                style={[styles.pickerShortcutChip, { backgroundColor: colors.primarySoft }]}
+                style={[styles.pickerShortcutChip, { backgroundColor: colors.primarySoft, flexDirection: 'row', alignItems: 'center', gap: 5 }]}
                 onPress={() => {
                   hapticLight();
                   const d = new Date();
@@ -1699,18 +1751,24 @@ export default function MemoriesScreen() {
                   setPickerYear(prevMonthDate.getFullYear());
                   setPickerMonth(prevMonthDate.getMonth() + 1);
                 }}
+                accessibilityRole="button"
+                accessibilityLabel="Select last month"
               >
-                <Text style={[styles.pickerShortcutText, { color: colors.primary }]}>⚡ Last Month</Text>
+                <AppIcon androidName="bolt" iosName="bolt.fill" color={colors.primary} size={13} />
+                <Text style={[styles.pickerShortcutText, { color: colors.primary }]}>Last Month</Text>
               </TouchableOpacity>
               <TouchableOpacity
-                style={[styles.pickerShortcutChip, { backgroundColor: colors.primarySoft }]}
+                style={[styles.pickerShortcutChip, { backgroundColor: colors.primarySoft, flexDirection: 'row', alignItems: 'center', gap: 5 }]}
                 onPress={() => {
                   hapticLight();
                   setPickerType('yearly');
                   setPickerYear(new Date().getFullYear() - 1);
                 }}
+                accessibilityRole="button"
+                accessibilityLabel="Select last year"
               >
-                <Text style={[styles.pickerShortcutText, { color: colors.primary }]}>⚡ Last Year</Text>
+                <AppIcon androidName="bolt" iosName="bolt.fill" color={colors.primary} size={13} />
+                <Text style={[styles.pickerShortcutText, { color: colors.primary }]}>Last Year</Text>
               </TouchableOpacity>
             </View>
 
@@ -1721,6 +1779,7 @@ export default function MemoriesScreen() {
                 setRewindPickerVisible(false);
                 openRewind(pickerYear, pickerType === 'monthly' ? pickerMonth : undefined);
               }}
+              accessibilityRole="button"
             >
               <AppIcon androidName="play_arrow" iosName="play.fill" color="#fff" size={20} />
               <Text style={styles.pickerPlayBtnText}>
@@ -1729,9 +1788,8 @@ export default function MemoriesScreen() {
                   : `Play ${pickerYear} Rewind Reel`}
               </Text>
             </TouchableOpacity>
-          </View>
         </View>
-      </Modal>
+      </AppBottomSheet>
 
       <ShareModal
         visible={shareVisible}
@@ -1885,6 +1943,8 @@ function NativeRewindVideoPlayer({
   videoModule: ExpoVideoModule;
   styles: any;
 }) {
+  const [paused, setPaused] = useState(false);
+  const [muted, setMuted] = useState(false);
   const source = useMemo<VideoSource>(() => ({ uri, useCaching: true, contentType: 'progressive' }), [uri]);
   const player = videoModule.useVideoPlayer(source, p => {
     p.loop = true;
@@ -1895,6 +1955,26 @@ function NativeRewindVideoPlayer({
 
   useEffect(() => () => safeMediaCall(() => player.pause()), [player]);
 
+  const togglePause = useCallback(() => {
+    setPaused((prev) => {
+      const next = !prev;
+      safeMediaCall(() => (next ? player.pause() : player.play()));
+      hapticLight();
+      return next;
+    });
+  }, [player]);
+
+  const toggleMute = useCallback(() => {
+    setMuted((prev) => {
+      const next = !prev;
+      safeMediaCall(() => {
+        player.muted = next;
+      });
+      hapticLight();
+      return next;
+    });
+  }, [player]);
+
   return (
     <View style={styles.videoContainer}>
       <videoModule.VideoView
@@ -1904,6 +1984,33 @@ function NativeRewindVideoPlayer({
         contentFit="contain"
         surfaceType="textureView"
       />
+      <TouchableOpacity
+        style={StyleSheet.absoluteFill}
+        activeOpacity={1}
+        onPress={togglePause}
+        accessibilityRole="button"
+        accessibilityLabel={paused ? 'Resume reel' : 'Pause reel'}
+      />
+      {paused && (
+        <View style={styles.pausedPill} pointerEvents="none">
+          <AppIcon androidName="pause" iosName="pause.fill" color="#FFFFFF" size={14} />
+          <Text style={styles.pausedPillText}>Paused</Text>
+        </View>
+      )}
+      <TouchableOpacity
+        style={styles.rewindMuteBtn}
+        onPress={toggleMute}
+        hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+        accessibilityRole="button"
+        accessibilityLabel={muted ? 'Unmute reel' : 'Mute reel'}
+      >
+        <AppIcon
+          androidName={muted ? 'volume_off' : 'volume_up'}
+          iosName={muted ? 'speaker.slash.fill' : 'speaker.wave.2.fill'}
+          color="#FFFFFF"
+          size={20}
+        />
+      </TouchableOpacity>
     </View>
   );
 }
@@ -2201,7 +2308,25 @@ const createStyles = (colors: AppColors, insets: any) =>
       zIndex: 20,
       elevation: 20,
       paddingHorizontal: Spacing.four,
-      backgroundColor: 'rgba(0,0,0,0.4)',
+    },
+    pausedPill: {
+      position: 'absolute',
+      alignSelf: 'center',
+      top: '50%',
+      marginTop: -18,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      paddingHorizontal: Spacing.three + 2,
+      paddingVertical: 7,
+      borderRadius: Radius.full,
+      backgroundColor: 'rgba(0,0,0,0.58)',
+      zIndex: 25,
+    },
+    pausedPillText: {
+      color: '#FFFFFF',
+      fontSize: TextScale.xs,
+      fontWeight: '700',
     },
     segmentContainer: { flexDirection: 'row', gap: 4, marginBottom: Spacing.three },
     segmentTrack: { flex: 1, height: 3, borderRadius: 1.5, backgroundColor: 'rgba(255,255,255,0.3)', overflow: 'hidden' },
@@ -2266,7 +2391,6 @@ const createStyles = (colors: AppColors, insets: any) =>
       alignItems: 'center',
       justifyContent: 'center',
       gap: Spacing.three,
-      backgroundColor: 'rgba(0,0,0,0.4)',
     },
     saveBtn: {
       flexDirection: 'row',
@@ -2295,6 +2419,20 @@ const createStyles = (colors: AppColors, insets: any) =>
 
     videoContainer: { flex: 1, width: '100%', height: '100%', justifyContent: 'center', alignItems: 'center' },
     videoFull: { width: '100%', height: '100%' },
+    rewindMuteBtn: {
+      position: 'absolute',
+      right: Spacing.four,
+      bottom: Math.max(insets.bottom, 20) + 74,
+      width: 40,
+      height: 40,
+      borderRadius: 20,
+      backgroundColor: 'rgba(0,0,0,0.48)',
+      borderWidth: 1,
+      borderColor: 'rgba(255,255,255,0.2)',
+      alignItems: 'center',
+      justifyContent: 'center',
+      zIndex: 25,
+    },
     videoFallbackContainer: { flex: 1, alignItems: 'center', justifyContent: 'center' },
     videoFallbackText: { color: '#fff', fontSize: TextScale.sm, marginTop: Spacing.two, fontWeight: '600' },
 

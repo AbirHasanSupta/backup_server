@@ -55,7 +55,8 @@ export default function WrappedScreen() {
   useEffect(() => {
     setUIPriorityMode(true);
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      router.replace('/memories');
+      if (router.canGoBack()) router.back();
+      else router.replace('/memories');
       return true;
     });
     return () => {
@@ -110,11 +111,22 @@ export default function WrappedScreen() {
       <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} />
 
       <View style={styles.header}>
-        <TouchableOpacity style={styles.backBtn} onPress={() => router.replace('/memories')}>
+        <TouchableOpacity
+          style={styles.backBtn}
+          onPress={() => (router.canGoBack() ? router.back() : router.replace('/memories'))}
+          accessibilityRole="button"
+          accessibilityLabel="Go back"
+        >
           <AppIcon androidName="arrow_back" iosName="chevron.left" color={colors.text} size={22} />
         </TouchableOpacity>
         <Text style={styles.headerTitle}>Year Wrapped</Text>
-        <TouchableOpacity style={styles.shareBtn} onPress={handleShare} disabled={sharing || loading || !stats}>
+        <TouchableOpacity
+          style={styles.shareBtn}
+          onPress={handleShare}
+          disabled={sharing || loading || !stats}
+          accessibilityRole="button"
+          accessibilityLabel={`Share ${year} wrapped card`}
+        >
           {sharing ? (
             <ActivityIndicator size="small" color={colors.primary} />
           ) : (
@@ -179,21 +191,32 @@ export default function WrappedScreen() {
             {/* collapsable={false} is required for reliable Android screenshot capture */}
             <View collapsable={false} style={styles.card}>
               <Text style={styles.cardYear}>{year}</Text>
-              <Text style={styles.cardTagline}>Your Year in Photos</Text>
-
-              <View style={styles.ratioRing}>
-                <View style={[styles.ratioRingHalo, { backgroundColor: colors.primaryGlow }]} />
-                <View style={[styles.ratioRingOuter, { borderColor: colors.primary }]}>
-                  <View style={[styles.ratioRingInner, { backgroundColor: colors.bg }]}>
-                    <Text style={styles.ratioRingPct}>{photoPct}%</Text>
-                    <Text style={styles.ratioRingLabel}>photos</Text>
-                    <Text style={styles.ratioRingSub}>{videoPct}% videos</Text>
-                  </View>
-                </View>
-              </View>
+              <Text style={styles.cardTagline}>Your Year in Memories</Text>
 
               <Text style={styles.cardTotal}>{stats.total.toLocaleString()}</Text>
               <Text style={styles.cardTotalLabel}>memories captured</Text>
+
+              {/* Accurate proportional photo vs video split bar */}
+              <View style={styles.splitBarWrap}>
+                <View style={[styles.splitBarTrack, { backgroundColor: colors.surfaceSoft }]}>
+                  {photoPct > 0 && (
+                    <View
+                      style={[
+                        styles.splitBarSegment,
+                        { flex: photoPct, backgroundColor: colors.primary },
+                      ]}
+                    />
+                  )}
+                  {videoPct > 0 && (
+                    <View
+                      style={[
+                        styles.splitBarSegment,
+                        { flex: videoPct, backgroundColor: colors.success },
+                      ]}
+                    />
+                  )}
+                </View>
+              </View>
 
               <View style={styles.ratioLegendRow}>
                 <View style={styles.legendItem}>
@@ -237,7 +260,7 @@ export default function WrappedScreen() {
 
               {Object.values(stats.month_counts || {}).some(c => c > 0) && (
                 <View style={styles.monthChart}>
-                  <Text style={styles.monthChartTitle}>Photos by month</Text>
+                  <Text style={styles.monthChartTitle}>Memories by month</Text>
                   <View style={styles.monthBarsRow}>
                     {MONTH_NAMES.map((name, idx) => {
                       const raw = stats.month_counts?.[String(idx + 1)] ?? stats.month_counts?.[idx + 1] ?? 0;
@@ -247,6 +270,9 @@ export default function WrappedScreen() {
                       const isBusiest = stats.busiest_month === idx + 1;
                       return (
                         <View key={name} style={styles.monthBarCol}>
+                          {count > 0 && isBusiest ? (
+                            <Text style={[styles.monthBarCount, { color: colors.primary }]}>{count}</Text>
+                          ) : null}
                           <View
                             style={[
                               styles.monthBar,
@@ -355,38 +381,17 @@ const createStyles = (colors: AppColors, insets: any) =>
     cardTotal: { fontSize: 56, fontWeight: '900', color: colors.text, letterSpacing: -1, marginTop: Spacing.four },
     cardTotalLabel: { fontSize: TextScale.sm, color: colors.textSecondary, fontWeight: '600', marginTop: -6, marginBottom: Spacing.four },
 
-    ratioRing: {
-      width: 160,
-      height: 160,
-      alignItems: 'center',
-      justifyContent: 'center',
-      marginBottom: Spacing.two,
+    splitBarWrap: { width: '100%', marginBottom: Spacing.three },
+    splitBarTrack: {
+      width: '100%',
+      height: 16,
+      borderRadius: Radius.full,
+      overflow: 'hidden',
+      flexDirection: 'row',
+      gap: 2,
     },
-    ratioRingHalo: {
-      position: 'absolute',
-      width: 160,
-      height: 160,
-      borderRadius: 80,
-      opacity: 0.35,
-    },
-    ratioRingOuter: {
-      width: 148,
-      height: 148,
-      borderRadius: 74,
-      borderWidth: 10,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    ratioRingInner: {
-      width: 112,
-      height: 112,
-      borderRadius: 56,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    ratioRingPct: { fontSize: TextScale.xl, fontWeight: '900', color: colors.text },
-    ratioRingLabel: { fontSize: TextScale.xs, fontWeight: '700', color: colors.textSecondary, marginTop: -2 },
-    ratioRingSub: { fontSize: 10, fontWeight: '600', color: colors.success, marginTop: 2 },
+    splitBarSegment: { height: '100%' },
+    monthBarCount: { fontSize: 9, fontWeight: '800', marginBottom: 3 },
 
     ratioLegendRow: { flexDirection: 'row', gap: Spacing.five, marginBottom: Spacing.six },
     legendItem: { flexDirection: 'row', alignItems: 'center', gap: 6 },

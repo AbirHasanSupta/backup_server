@@ -11,6 +11,7 @@ import { AppColors, Spacing, Radius, TextScale } from '@/constants/theme';
 import { AppIcon } from '@/components/AppIcon';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { sanitizeErrorMessage } from '@/utils/errorUtils';
+import { hapticLight, hapticMedium, hapticSuccess } from '@/utils/haptics';
 import { ShareModal } from '@/components/ShareModal';
 import { setUIPriorityMode } from '../../backgroundTask';
 import { formatCaptureDateTime } from '@/utils/dateFormat';
@@ -89,6 +90,7 @@ export default function RouletteScreen() {
   const [serverConfig, setServerConfig] = useState<ServerConfig | null>(null);
   const [phase, setPhase] = useState<Phase>('idle');
   const [item, setItem] = useState<RouletteItem | null>(null);
+  const [history, setHistory] = useState<RouletteItem[]>([]);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [sharing, setSharing] = useState(false);
@@ -96,6 +98,8 @@ export default function RouletteScreen() {
 
   const phaseRef = useRef<Phase>('idle');
   useEffect(() => { phaseRef.current = phase; }, [phase]);
+  const itemRef = useRef<RouletteItem | null>(null);
+  useEffect(() => { itemRef.current = item; }, [item]);
 
   const spinRotate = useMemo(() => new Animated.Value(0), []);
   const revealScale = useMemo(() => new Animated.Value(0.85), []);
@@ -122,6 +126,7 @@ export default function RouletteScreen() {
 
   const spin = useCallback(async () => {
     if (phaseRef.current === 'spinning') return;
+    hapticMedium();
     setPhase('spinning');
     setErrorMsg(null);
     revealOpacity.setValue(0);
@@ -136,8 +141,13 @@ export default function RouletteScreen() {
         setPhase('empty');
         return;
       }
+      if (itemRef.current) {
+        const previous = itemRef.current;
+        setHistory((h) => [previous, ...h].slice(0, 10));
+      }
       setItem(result);
       setPhase('revealed');
+      hapticSuccess();
       Animated.parallel([
         Animated.spring(revealScale, { toValue: 1, useNativeDriver: true, speed: 16, bounciness: 8 }),
         Animated.timing(revealOpacity, { toValue: 1, duration: 220, useNativeDriver: true }),
@@ -201,7 +211,8 @@ export default function RouletteScreen() {
 
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      router.replace('/memories');
+      if (router.canGoBack()) router.back();
+      else router.replace('/memories');
       return true;
     });
     return () => sub.remove();
@@ -289,6 +300,17 @@ export default function RouletteScreen() {
     setFeedShareVisible(false);
   };
 
+  const handlePreviousSpin = useCallback(() => {
+    if (history.length === 0 || phase === 'spinning') return;
+    hapticLight();
+    const [prevItem, ...rest] = history;
+    setHistory(rest);
+    setItem(prevItem);
+    setPhase('revealed');
+    revealScale.setValue(1);
+    revealOpacity.setValue(1);
+  }, [history, phase, revealOpacity, revealScale]);
+
   const mediaUrl = item && serverConfig
     ? (item.is_video
       ? buildVideoPreviewUrl(serverConfig, item.relative_path, item.source_type, item.source_id)
@@ -302,11 +324,29 @@ export default function RouletteScreen() {
       <StatusBar barStyle="light-content" />
 
       <View style={styles.header}>
-        <TouchableOpacity style={styles.closeBtn} onPress={() => router.replace('/memories')} hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}>
+        <TouchableOpacity
+          style={styles.closeBtn}
+          onPress={() => (router.canGoBack() ? router.back() : router.replace('/memories'))}
+          hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+          accessibilityRole="button"
+          accessibilityLabel="Close Photo Roulette"
+        >
           <AppIcon androidName="close" iosName="xmark" color="#fff" size={22} />
         </TouchableOpacity>
         <Text style={styles.headerTitle}>Photo Roulette</Text>
-        <View style={{ width: 36 }} />
+        {history.length > 0 ? (
+          <TouchableOpacity
+            style={styles.closeBtn}
+            onPress={handlePreviousSpin}
+            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+            accessibilityRole="button"
+            accessibilityLabel="Previous roulette memory"
+          >
+            <AppIcon androidName="history" iosName="clock.arrow.circlepath" color="#fff" size={20} />
+          </TouchableOpacity>
+        ) : (
+          <View style={{ width: 36 }} />
+        )}
       </View>
 
       <View style={styles.stage}>
@@ -340,6 +380,15 @@ export default function RouletteScreen() {
           <View style={styles.centered}>
             <AppIcon androidName="cloud_off" iosName="wifi.slash" color="#fff" size={44} />
             <Text style={styles.idleSubtitle}>{errorMsg}</Text>
+            <TouchableOpacity
+              style={[styles.spinBtn, { marginTop: Spacing.four, width: 'auto', paddingHorizontal: Spacing.six }]}
+              onPress={spin}
+              accessibilityRole="button"
+              accessibilityLabel="Retry spinning roulette"
+            >
+              <AppIcon androidName="refresh" iosName="arrow.clockwise" color="#fff" size={18} />
+              <Text style={styles.spinBtnText}>Retry</Text>
+            </TouchableOpacity>
           </View>
         )}
 
@@ -349,7 +398,7 @@ export default function RouletteScreen() {
               {item.is_video ? (
                 <RouletteVideoPlayer uri={mediaUrl} />
               ) : (
-                <Image source={{ uri: mediaUrl }} style={styles.revealMedia} contentFit="cover" transition={150} />
+                <Image source={{ uri: mediaUrl }} style={styles.revealMedia} contentFit="cover" transition={0} cachePolicy="memory-disk" />
               )}
             </View>
             <View style={styles.revealMetaRow}>
@@ -360,14 +409,14 @@ export default function RouletteScreen() {
                 <TouchableOpacity onPress={() => setFeedShareVisible(true)} style={styles.revealSaveBtn} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }} accessibilityLabel="Share to feed">
                   <AppIcon androidName="dynamic_feed" iosName="person.2.fill" color="#fff" size={20} />
                 </TouchableOpacity>
-                <TouchableOpacity onPress={handleShare} disabled={sharing} style={styles.revealSaveBtn} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
+                <TouchableOpacity onPress={handleShare} disabled={sharing} style={styles.revealSaveBtn} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }} accessibilityRole="button" accessibilityLabel="Share memory">
                   {sharing ? (
                     <ActivityIndicator size="small" color="#fff" />
                   ) : (
                     <AppIcon androidName="share" iosName="square.and.arrow.up" color="#fff" size={20} />
                   )}
                 </TouchableOpacity>
-                <TouchableOpacity onPress={handleSave} disabled={saving} style={styles.revealSaveBtn} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
+                <TouchableOpacity onPress={handleSave} disabled={saving} style={styles.revealSaveBtn} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }} accessibilityRole="button" accessibilityLabel="Save memory to device">
                   {saving ? (
                     <ActivityIndicator size="small" color="#fff" />
                   ) : (
@@ -386,6 +435,8 @@ export default function RouletteScreen() {
           onPress={spin}
           disabled={phase === 'spinning'}
           activeOpacity={0.85}
+          accessibilityRole="button"
+          accessibilityLabel={phase === 'idle' ? 'Spin for a random memory' : 'Spin again for another memory'}
         >
           <AppIcon androidName="casino" iosName="die.face.5.fill" color="#fff" size={20} />
           <Text style={styles.spinBtnText}>{phase === 'idle' ? 'Spin' : 'Spin Again'}</Text>

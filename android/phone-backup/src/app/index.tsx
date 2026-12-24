@@ -682,7 +682,7 @@ export default function HomeScreen() {
 
   const isP2PDeviceAvailable = serverStatus !== 'connected' && pairedPeers.length > 0;
 
-  const serverColor = isP2PDeviceAvailable ? '#10B981' : statusColors[serverStatus];
+  const serverColor = isP2PDeviceAvailable ? colors.accentEmerald : statusColors[serverStatus];
 
   let displayStatusLabel = statusLabels[serverStatus];
   if (isP2PDeviceAvailable) {
@@ -780,6 +780,7 @@ export default function HomeScreen() {
             value={totalSynced > 0 ? totalSynced.toLocaleString() : '-'}
             tint={colors.primary}
             dimColor={colors.primarySoft}
+            onPress={() => { hapticMedium(); router.push('/restore'); }}
           />
           <StatCard
             icon="history"
@@ -788,6 +789,7 @@ export default function HomeScreen() {
             value={formatRelativeTime(lastSyncTime)}
             tint={colors.success}
             dimColor={colors.successSoft}
+            onPress={() => { hapticMedium(); router.push('/history'); }}
           />
           <StatCard
             icon="schedule"
@@ -796,6 +798,7 @@ export default function HomeScreen() {
             value={syncPaused ? 'Paused' : intervalLabel}
             tint={syncPaused ? colors.textMuted : colors.warning}
             dimColor={colors.warningSoft}
+            onPress={() => { hapticMedium(); router.push('/settings'); }}
           />
         </Animated.View>
 
@@ -926,6 +929,31 @@ export default function HomeScreen() {
           </Animated.View>
         )}
 
+        <Animated.View entering={FadeInDown.duration(400).delay(285)} style={styles.pendingSection}>
+          <Text style={styles.sectionKicker}>Explore & Manage</Text>
+          <View style={styles.quickHubGrid}>
+            {[
+              { label: 'Memories', icon: 'auto_awesome', ios: 'sparkles', tint: colors.accentPurple, route: '/memories' },
+              { label: 'Saved Reels', icon: 'video_library', ios: 'play.square.stack.fill', tint: colors.accentPink, route: '/saved-reels' },
+              { label: 'Folders', icon: 'folder', ios: 'folder.fill', tint: colors.primary, route: '/folders' },
+              { label: 'History', icon: 'history', ios: 'clock.arrow.circlepath', tint: colors.accentEmerald, route: '/history' },
+            ].map((item) => (
+              <AnimatedPressable
+                key={item.route}
+                style={styles.quickHubCard}
+                onPress={() => { hapticMedium(); router.push(item.route as any); }}
+                scaleDown={0.95}
+                accessibilityLabel={`Open ${item.label}`}
+              >
+                <View style={[styles.quickHubIconWrap, { backgroundColor: `${item.tint}1F` }]}>
+                  <AppIcon androidName={item.icon} iosName={item.ios} color={item.tint} size={20} />
+                </View>
+                <Text style={styles.quickHubLabel} numberOfLines={1}>{item.label}</Text>
+              </AnimatedPressable>
+            ))}
+          </View>
+        </Animated.View>
+
         {serverStatus === 'unknown' && (
           <Animated.View entering={FadeIn.duration(300)} style={styles.noticeCard}>
             <View style={styles.noticeIcon}>
@@ -934,8 +962,16 @@ export default function HomeScreen() {
             <View style={styles.noticeCopy}>
               <Text style={styles.noticeTitle}>Connect a server</Text>
               <Text style={styles.noticeBody}>
-                Open Settings to enter your server IP, or use Discover to find it automatically.
+                Enter your server IP or use Discover to find it automatically on your network.
               </Text>
+              <TouchableOpacity
+                style={[styles.noticeActionBtn, { backgroundColor: colors.warning }]}
+                onPress={() => { hapticMedium(); router.push('/settings'); }}
+                accessibilityRole="button"
+                accessibilityLabel="Open Settings to connect a server"
+              >
+                <Text style={styles.noticeActionText}>Open Settings</Text>
+              </TouchableOpacity>
             </View>
           </Animated.View>
         )}
@@ -948,8 +984,26 @@ export default function HomeScreen() {
             <View style={styles.noticeCopy}>
               <Text style={[styles.noticeTitle, { color: colors.error }]}>Server unreachable</Text>
               <Text style={styles.noticeBody}>
-                Make sure the desktop app is running and both devices are on the same Wi-Fi network.
+                Make sure the desktop app is running and both devices are on the same network.
               </Text>
+              <View style={styles.noticeActionsRow}>
+                <TouchableOpacity
+                  style={[styles.noticeActionBtn, { backgroundColor: colors.error }]}
+                  onPress={() => { hapticMedium(); void loadAll(); }}
+                  accessibilityRole="button"
+                  accessibilityLabel="Retry connecting to server"
+                >
+                  <Text style={styles.noticeActionText}>Retry</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[styles.noticeActionBtnOutline, { borderColor: colors.errorBorder }]}
+                  onPress={() => { hapticMedium(); router.push('/settings'); }}
+                  accessibilityRole="button"
+                  accessibilityLabel="Open Settings"
+                >
+                  <Text style={[styles.noticeActionTextOutline, { color: colors.error }]}>Settings</Text>
+                </TouchableOpacity>
+              </View>
             </View>
           </Animated.View>
         )}
@@ -962,8 +1016,16 @@ export default function HomeScreen() {
             <View style={styles.noticeCopy}>
               <Text style={[styles.noticeTitle, { color: colors.error }]}>Device disconnected</Text>
               <Text style={styles.noticeBody}>
-                This phone was removed from the desktop app. Open Settings to connect again.
+                This phone was removed from the desktop app. Reconnect in Settings to resume backups.
               </Text>
+              <TouchableOpacity
+                style={[styles.noticeActionBtn, { backgroundColor: colors.error }]}
+                onPress={() => { hapticMedium(); router.push('/settings'); }}
+                accessibilityRole="button"
+                accessibilityLabel="Open Settings to reconnect"
+              >
+                <Text style={styles.noticeActionText}>Reconnect</Text>
+              </TouchableOpacity>
             </View>
           </Animated.View>
         )}
@@ -976,8 +1038,12 @@ export default function HomeScreen() {
         animationType="fade"
         onRequestClose={() => setStreakModalVisible(false)}
       >
-        <View style={styles.modalOverlay}>
-          <View style={[styles.modalCard, { backgroundColor: colors.surface }]}>
+        <TouchableOpacity
+          style={styles.modalOverlay}
+          activeOpacity={1}
+          onPress={() => setStreakModalVisible(false)}
+        >
+          <TouchableOpacity activeOpacity={1} onPress={() => {}} style={[styles.modalCard, { backgroundColor: colors.surface }]}>
             <View style={[styles.streakModalIconWrap, { backgroundColor: streakData.atRisk ? colors.errorSoft : colors.warningSoft }]}>
               <AppIcon
                 androidName="local_fire_department"
@@ -1010,11 +1076,13 @@ export default function HomeScreen() {
             <TouchableOpacity
               style={[styles.modalConfirmBtn, { backgroundColor: colors.primary, marginTop: Spacing.four }]}
               onPress={() => setStreakModalVisible(false)}
+              accessibilityRole="button"
+              accessibilityLabel="Close streak details"
             >
               <Text style={styles.modalConfirmText}>Got it</Text>
             </TouchableOpacity>
-          </View>
-        </View>
+          </TouchableOpacity>
+        </TouchableOpacity>
       </Modal>
     </View>
   );
@@ -1235,6 +1303,67 @@ const createStyles = (colors: AppColors) => StyleSheet.create({
     color: colors.textSecondary,
     lineHeight: 20,
     fontWeight: '600',
+  },
+  noticeActionsRow: {
+    flexDirection: 'row',
+    gap: Spacing.two,
+    marginTop: Spacing.two,
+  },
+  noticeActionBtn: {
+    alignSelf: 'flex-start',
+    marginTop: Spacing.two,
+    paddingHorizontal: Spacing.four,
+    paddingVertical: Spacing.two,
+    borderRadius: Radius.full,
+  },
+  noticeActionText: {
+    color: '#FFFFFF',
+    fontSize: TextScale.xs,
+    fontWeight: '800',
+  },
+  noticeActionBtnOutline: {
+    alignSelf: 'flex-start',
+    marginTop: Spacing.two,
+    paddingHorizontal: Spacing.four,
+    paddingVertical: Spacing.two,
+    borderRadius: Radius.full,
+    borderWidth: 1,
+    backgroundColor: colors.surface,
+  },
+  noticeActionTextOutline: {
+    fontSize: TextScale.xs,
+    fontWeight: '800',
+  },
+  quickHubGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: Spacing.two + 2,
+  },
+  quickHubCard: {
+    width: '48%',
+    flexGrow: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.two + 2,
+    backgroundColor: colors.surface,
+    borderRadius: Radius.lg,
+    borderWidth: 1,
+    borderColor: colors.surfaceBorder,
+    paddingHorizontal: Spacing.three,
+    paddingVertical: Spacing.three,
+  },
+  quickHubIconWrap: {
+    width: 36,
+    height: 36,
+    borderRadius: Radius.md,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  quickHubLabel: {
+    fontSize: TextScale.sm,
+    fontWeight: '800',
+    color: colors.text,
+    flexShrink: 1,
   },
   modalOverlay: {
     flex: 1,

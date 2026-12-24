@@ -1,0 +1,317 @@
+import React, { useEffect, useState } from 'react';
+import {
+  ActivityIndicator,
+  Alert,
+  StyleSheet,
+  Switch,
+  Text,
+  TouchableOpacity,
+  View,
+} from 'react-native';
+import { AppIcon } from '@/components/AppIcon';
+import { AppBottomSheet } from '@/components/ui/AppBottomSheet';
+import { AppColors, Radius, Spacing, TextScale } from '@/constants/theme';
+import { hapticError, hapticSelection, hapticSuccess } from '@/utils/haptics';
+import { saveReelToDevice } from '../../downloader';
+
+export type ReelSettingsTarget = {
+  share_id: number;
+  path: string;
+  download_url?: string | null;
+  uri?: string | null;
+  is_local_drive?: boolean;
+};
+
+const SPEED_OPTIONS = [0.75, 1.0, 1.25, 1.5, 2.0] as const;
+
+export type ReelSettingsSheetProps = {
+  visible: boolean;
+  item: ReelSettingsTarget | null;
+  autoScroll: boolean;
+  onToggleAutoScroll: (val: boolean) => void;
+  muted: boolean;
+  onToggleMute: () => void;
+  playbackSpeed?: number;
+  onPlaybackSpeedChange?: (speed: number) => void;
+  colors: AppColors;
+  isHistorySegment?: boolean;
+  onRemoveFromHistory?: () => void;
+  onClose: () => void;
+};
+
+/**
+ * Shared Reels options bottom sheet used by both Reels and Saved Reels.
+ * Supports Save to device, Playback speed selector, Auto-scroll, Sound mute,
+ * and optional Remove from watch history.
+ */
+export function ReelSettingsSheet({
+  visible,
+  item,
+  autoScroll,
+  onToggleAutoScroll,
+  muted,
+  onToggleMute,
+  playbackSpeed = 1.0,
+  onPlaybackSpeedChange,
+  colors,
+  isHistorySegment = false,
+  onRemoveFromHistory,
+  onClose,
+}: ReelSettingsSheetProps) {
+  const [saving, setSaving] = useState(false);
+  const [saveProgress, setSaveProgress] = useState(0);
+  const [saveSuccess, setSaveSuccess] = useState(false);
+
+  useEffect(() => {
+    if (!visible) {
+      setSaving(false);
+      setSaveProgress(0);
+      setSaveSuccess(false);
+    }
+  }, [visible]);
+
+  const handleSaveToDevice = async () => {
+    if (!item || saving) return;
+    setSaving(true);
+    setSaveProgress(0);
+    setSaveSuccess(false);
+    try {
+      const sourceUrl =
+        item.download_url ||
+        (item.is_local_drive ? item.uri || undefined : undefined) ||
+        (item.uri && !item.uri.startsWith('http') ? item.uri : undefined);
+      await saveReelToDevice(item.share_id, item.path, (p) => {
+        setSaveProgress(p);
+      }, sourceUrl);
+      setSaveSuccess(true);
+      hapticSuccess();
+      Alert.alert('Saved to device', 'This reel video has been saved to your photo gallery.');
+    } catch (err: any) {
+      hapticError();
+      Alert.alert('Save failed', err?.message || 'Could not save video to device.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <AppBottomSheet visible={visible} onClose={onClose} title="Reel Options" maxHeightRatio={0.72}>
+      <View style={styles.optionsList}>
+        {/* Save to Device */}
+        <TouchableOpacity
+          style={[styles.optionRow, { borderBottomColor: colors.surfaceBorder }]}
+          onPress={() => { void handleSaveToDevice(); }}
+          disabled={saving}
+          activeOpacity={0.7}
+          accessibilityRole="button"
+          accessibilityLabel="Save reel to device gallery"
+        >
+          <View style={[styles.iconCircle, { backgroundColor: colors.surfaceSoft }]}>
+            {saving ? (
+              <ActivityIndicator size="small" color={colors.primary} />
+            ) : saveSuccess ? (
+              <AppIcon androidName="check" iosName="checkmark" color={colors.success} size={20} />
+            ) : (
+              <AppIcon androidName="file_download" iosName="arrow.down.to.line" color={colors.text} size={20} />
+            )}
+          </View>
+          <View style={styles.optionTextWrap}>
+            <Text style={[styles.optionTitle, { color: colors.text }]}>Save to device</Text>
+            <Text style={[styles.optionSubtitle, { color: colors.textMuted }]}>
+              {saving
+                ? `Downloading… ${Math.round(saveProgress * 100)}%`
+                : saveSuccess
+                  ? 'Saved to gallery'
+                  : 'Download reel to device gallery'}
+            </Text>
+          </View>
+          {!saving && !saveSuccess && (
+            <AppIcon androidName="chevron_right" iosName="chevron.right" color={colors.textMuted} size={18} />
+          )}
+        </TouchableOpacity>
+
+        {/* Playback Speed */}
+        {onPlaybackSpeedChange ? (
+          <View style={[styles.speedSection, { borderBottomColor: colors.surfaceBorder }]}>
+            <View style={styles.speedHeader}>
+              <View style={[styles.iconCircle, { backgroundColor: colors.surfaceSoft }]}>
+                <AppIcon androidName="speed" iosName="gauge.with.dots.needle.67percent" color={colors.text} size={20} />
+              </View>
+              <View style={styles.optionTextWrap}>
+                <Text style={[styles.optionTitle, { color: colors.text }]}>Playback speed</Text>
+                <Text style={[styles.optionSubtitle, { color: colors.textMuted }]}>
+                  Hold anywhere on a reel for instant 2×
+                </Text>
+              </View>
+            </View>
+            <View style={styles.speedRow}>
+              {SPEED_OPTIONS.map((spd) => {
+                const active = Math.abs(playbackSpeed - spd) < 0.01;
+                return (
+                  <TouchableOpacity
+                    key={spd}
+                    onPress={() => {
+                      hapticSelection();
+                      onPlaybackSpeedChange(spd);
+                    }}
+                    style={[
+                      styles.speedChip,
+                      {
+                        backgroundColor: active ? colors.primarySoft : colors.surfaceSoft,
+                        borderColor: active ? colors.primary : colors.surfaceBorder,
+                      },
+                    ]}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: active }}
+                    accessibilityLabel={`Set playback speed to ${spd}x`}
+                  >
+                    <Text style={[styles.speedChipText, { color: active ? colors.primary : colors.textSecondary }]}>
+                      {spd}×
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          </View>
+        ) : null}
+
+        {/* Auto Scroll */}
+        <View style={[styles.optionRow, { borderBottomColor: colors.surfaceBorder }]}>
+          <View style={[styles.iconCircle, { backgroundColor: colors.surfaceSoft }]}>
+            <AppIcon androidName="swipe_vertical" iosName="arrow.up.and.down" color={colors.text} size={20} />
+          </View>
+          <View style={styles.optionTextWrap}>
+            <Text style={[styles.optionTitle, { color: colors.text }]}>Auto-scroll</Text>
+            <Text style={[styles.optionSubtitle, { color: colors.textMuted }]}>
+              Play next reel when finished
+            </Text>
+          </View>
+          <Switch
+            value={autoScroll}
+            onValueChange={(val) => {
+              hapticSelection();
+              onToggleAutoScroll(val);
+            }}
+            trackColor={{ false: colors.surfaceBorder, true: colors.primary }}
+            thumbColor="#FFFFFF"
+            accessibilityLabel="Toggle auto-scroll"
+          />
+        </View>
+
+        {/* Sound */}
+        <View style={styles.optionRow}>
+          <View style={[styles.iconCircle, { backgroundColor: colors.surfaceSoft }]}>
+            <AppIcon
+              androidName={muted ? 'volume_off' : 'volume_up'}
+              iosName={muted ? 'speaker.slash.fill' : 'speaker.wave.2.fill'}
+              color={colors.text}
+              size={20}
+            />
+          </View>
+          <View style={styles.optionTextWrap}>
+            <Text style={[styles.optionTitle, { color: colors.text }]}>Sound</Text>
+            <Text style={[styles.optionSubtitle, { color: colors.textMuted }]}>
+              {muted ? 'Audio is muted' : 'Playing with sound'}
+            </Text>
+          </View>
+          <Switch
+            value={!muted}
+            onValueChange={() => {
+              hapticSelection();
+              onToggleMute();
+            }}
+            trackColor={{ false: colors.surfaceBorder, true: colors.primary }}
+            thumbColor="#FFFFFF"
+            accessibilityLabel="Toggle reel sound"
+          />
+        </View>
+
+        {/* Remove from Watch History */}
+        {Boolean(isHistorySegment && onRemoveFromHistory) && (
+          <TouchableOpacity
+            style={[
+              styles.optionRow,
+              { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.surfaceBorder },
+            ]}
+            onPress={() => {
+              onRemoveFromHistory?.();
+              onClose();
+            }}
+            activeOpacity={0.7}
+            accessibilityRole="button"
+            accessibilityLabel="Remove from watch history"
+          >
+            <View style={[styles.iconCircle, { backgroundColor: colors.errorSoft }]}>
+              <AppIcon androidName="delete_outline" iosName="trash" color={colors.error} size={20} />
+            </View>
+            <View style={styles.optionTextWrap}>
+              <Text style={[styles.optionTitle, { color: colors.error }]}>Remove from history</Text>
+              <Text style={[styles.optionSubtitle, { color: colors.textMuted }]}>
+                Remove this reel from your watch history
+              </Text>
+            </View>
+          </TouchableOpacity>
+        )}
+      </View>
+    </AppBottomSheet>
+  );
+}
+
+const styles = StyleSheet.create({
+  optionsList: {
+    paddingHorizontal: Spacing.four,
+    paddingTop: Spacing.one,
+    paddingBottom: Spacing.two,
+  },
+  optionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: Spacing.three,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    gap: Spacing.three,
+  },
+  speedSection: {
+    paddingVertical: Spacing.three,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    gap: Spacing.two + 2,
+  },
+  speedHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.three,
+  },
+  speedRow: {
+    flexDirection: 'row',
+    gap: Spacing.two,
+  },
+  speedChip: {
+    flex: 1,
+    minHeight: 36,
+    borderRadius: Radius.full,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  speedChipText: {
+    fontSize: TextScale.xs,
+    fontWeight: '800',
+  },
+  iconCircle: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  optionTextWrap: {
+    flex: 1,
+    gap: 2,
+  },
+  optionTitle: {
+    fontSize: TextScale.sm,
+    fontWeight: '700',
+  },
+  optionSubtitle: {
+    fontSize: TextScale.xs,
+  },
+});

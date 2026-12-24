@@ -445,10 +445,12 @@ export async function clearAutoSyncSuppressedUntil() {
 
 export async function getThemeMode() {
   const mode = await AsyncStorage.getItem(KEYS.THEME_MODE);
-  return mode === 'dark' ? 'dark' : 'light';
+  if (mode === 'dark' || mode === 'light' || mode === 'system') return mode;
+  return 'system';
 }
 export async function setThemeMode(mode) {
-  await AsyncStorage.setItem(KEYS.THEME_MODE, mode === 'dark' ? 'dark' : 'light');
+  const normalized = mode === 'dark' || mode === 'light' || mode === 'system' ? mode : 'system';
+  await AsyncStorage.setItem(KEYS.THEME_MODE, normalized);
 }
 
 // ─── Sync stats ───────────────────────────────────────────────────────────────

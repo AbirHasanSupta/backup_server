@@ -67,6 +67,7 @@ import {
 import { startP2PServer, stopP2PServer, getP2PServerStatus } from '../../p2pServer';
 import { AppIcon } from '@/components/AppIcon';
 import { AnimatedPressable } from '@/components/AnimatedPressable';
+import { useToast } from '@/components/ui/Toast';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { useCollapsibleHeader } from '@/hooks/useCollapsibleHeader';
 import { useKeyboardHeight } from '@/hooks/useKeyboardHeight';
@@ -94,6 +95,7 @@ export default function SettingsScreen() {
   const insets = useSafeAreaInsets();
   const { keyboardHeight } = useKeyboardHeight();
   const { colors, isDark, mode, setMode } = useAppTheme();
+  const { showToast } = useToast();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const router = useRouter();
 
@@ -104,6 +106,7 @@ export default function SettingsScreen() {
   const [username, setUsernameState] = useState('');
   const [savingUsername, setSavingUsername] = useState(false);
   const [apiKey, setApiKeyState] = useState('');
+  const [showApiKey, setShowApiKey] = useState(false);
   const [syncInterval, setSyncIntervalState] = useState(60);
   const [syncPaused, setSyncPausedState] = useState(false);
   const [savingServer, setSavingServer] = useState(false);
@@ -248,7 +251,15 @@ export default function SettingsScreen() {
       setUsernameState(trimmed);
       try {
         await updateUsernameOnServer(trimmed);
-      } catch {}
+        hapticSuccess();
+        showToast({ type: 'success', message: trimmed ? `Display name saved as "${trimmed}".` : 'Display name cleared.' });
+      } catch (err: any) {
+        hapticError();
+        showToast({
+          type: 'warning',
+          message: sanitizeErrorMessage(err, 'Saved locally — server sync failed.'),
+        });
+      }
     } finally {
       setSavingUsername(false);
     }
@@ -266,9 +277,24 @@ export default function SettingsScreen() {
     }
   };
 
-  const handleRemovePeer = async (peerId: string) => {
-    const updated = await removePairedPeer(peerId);
-    setPairedPeersState(updated);
+  const handleRemovePeer = (peerId: string, label?: string) => {
+    Alert.alert(
+      'Remove paired phone?',
+      `Unpair "${label || 'this device'}"? You can pair again anytime over Wi-Fi.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Remove',
+          style: 'destructive',
+          onPress: async () => {
+            const updated = await removePairedPeer(peerId);
+            setPairedPeersState(updated);
+            hapticLight();
+            showToast({ type: 'info', message: 'Paired phone removed.' });
+          },
+        },
+      ],
+    );
   };
 
   const handleSaveServer = async () => {
@@ -500,7 +526,10 @@ export default function SettingsScreen() {
       setApiKeyState(switched.apiKey || '');
       setSavedServers(await getSavedServers());
       checkServer();
-      Alert.alert('Switched Server', `Now using "${switched.name || switched.ip}" (${switched.ip}:${switched.port})`);
+      showToast({
+        type: 'success',
+        message: `Switched to "${switched.name || switched.ip}".`,
+      });
     }
   };
 
@@ -540,7 +569,7 @@ export default function SettingsScreen() {
       invalidateCleanupCache();
       invalidatePendingBackupCache();
       hapticSuccess();
-      Alert.alert('Cache Cleared', 'All temporary preview files, image caches, location caches, and temporary data have been cleared from disk.');
+      showToast({ type: 'success', message: 'Temporary preview & location caches cleared.' });
     } catch (err: any) {
       hapticError();
       Alert.alert('Error', sanitizeErrorMessage(err, 'Could not clear disk cache.'));
@@ -615,7 +644,66 @@ export default function SettingsScreen() {
         }
       >
         <Animated.View entering={FadeInDown.duration(300).delay(100)}>
-          <SectionHeader title="Server connection" styles={styles} />
+          <View style={styles.sectionHeaderRow}>
+            <SectionHeader title="Server connection" styles={styles} />
+            <TouchableOpacity
+              onPress={() => { hapticLight(); void checkServer(); }}
+              style={[
+                styles.statusChip,
+                {
+                  backgroundColor:
+                    serverStatus === 'connected'
+                      ? colors.successSoft
+                      : serverStatus === 'checking'
+                        ? colors.warningSoft
+                        : serverStatus === 'disconnected'
+                          ? colors.errorSoft
+                          : colors.surfaceSoft,
+                },
+              ]}
+              accessibilityRole="button"
+              accessibilityLabel={`Server status: ${serverStatus}. Tap to re-check.`}
+            >
+              <View
+                style={[
+                  styles.statusChipDot,
+                  {
+                    backgroundColor:
+                      serverStatus === 'connected'
+                        ? colors.success
+                        : serverStatus === 'checking'
+                          ? colors.warning
+                          : serverStatus === 'disconnected'
+                            ? colors.error
+                            : colors.textMuted,
+                  },
+                ]}
+              />
+              <Text
+                style={[
+                  styles.statusChipText,
+                  {
+                    color:
+                      serverStatus === 'connected'
+                        ? colors.success
+                        : serverStatus === 'checking'
+                          ? colors.warning
+                          : serverStatus === 'disconnected'
+                            ? colors.error
+                            : colors.textMuted,
+                  },
+                ]}
+              >
+                {serverStatus === 'connected'
+                  ? 'Connected'
+                  : serverStatus === 'checking'
+                    ? 'Checking…'
+                    : serverStatus === 'disconnected'
+                      ? 'Offline'
+                      : 'Not set'}
+              </Text>
+            </TouchableOpacity>
+          </View>
           <SettingsCard styles={styles}>
             {savedServers.length > 0 && (
               <>
@@ -732,18 +820,33 @@ export default function SettingsScreen() {
             />
 
             <FieldLabel text="API key" styles={styles} />
-            <TextInput
-              id="api-key-input"
-              style={styles.textInput}
-              value={apiKey}
-              onChangeText={setApiKeyState}
-              placeholder="Your secret key"
-              placeholderTextColor={colors.textMuted}
-              secureTextEntry
-              autoCapitalize="none"
-              autoCorrect={false}
-              returnKeyType="done"
-            />
+            <View style={styles.inputWithIconRow}>
+              <TextInput
+                id="api-key-input"
+                style={styles.textInputBare}
+                value={apiKey}
+                onChangeText={setApiKeyState}
+                placeholder="Your secret key"
+                placeholderTextColor={colors.textMuted}
+                secureTextEntry={!showApiKey}
+                autoCapitalize="none"
+                autoCorrect={false}
+                returnKeyType="done"
+              />
+              <TouchableOpacity
+                onPress={() => setShowApiKey(v => !v)}
+                hitSlop={10}
+                accessibilityRole="button"
+                accessibilityLabel={showApiKey ? 'Hide API key' : 'Show API key'}
+              >
+                <AppIcon
+                  androidName={showApiKey ? 'visibility_off' : 'visibility'}
+                  iosName={showApiKey ? 'eye.slash' : 'eye'}
+                  color={colors.textSecondary}
+                  size={20}
+                />
+              </TouchableOpacity>
+            </View>
 
             <View style={styles.buttonRow}>
               {connectionMode === 'lan' && <AnimatedPressable
@@ -835,9 +938,11 @@ export default function SettingsScreen() {
                             </Text>
                           </View>
                           <TouchableOpacity
-                            onPress={() => handleRemovePeer(peer.peerId)}
+                            onPress={() => handleRemovePeer(peer.peerId, peer.username || peer.deviceName)}
                             hitSlop={8}
                             style={styles.removeSavedBtn}
+                            accessibilityRole="button"
+                            accessibilityLabel={`Remove paired device ${peer.username || peer.deviceName}`}
                           >
                             <AppIcon androidName="close" iosName="xmark" size={14} color={colors.textMuted} fallback="x" />
                           </TouchableOpacity>
@@ -1033,30 +1138,46 @@ export default function SettingsScreen() {
         <Animated.View entering={FadeInDown.duration(300).delay(400)}>
           <SectionHeader title="Appearance" styles={styles} />
           <SettingsCard styles={styles}>
-            <View style={styles.toggleRow}>
-              <View style={styles.toggleIcon}>
-                <AppIcon
-                  androidName={isDark ? 'dark_mode' : 'light_mode'}
-                  iosName={isDark ? 'moon.fill' : 'sun.max.fill'}
-                  color={isDark ? colors.primaryLight : colors.warning}
-                  size={20}
-                  fallback={isDark ? 'D' : 'L'}
-                />
-              </View>
-              <View style={styles.toggleInfo}>
-                <Text style={styles.toggleLabel}>Dark mode</Text>
-                <Text style={styles.toggleSub}>
-                  {isDark ? 'Using the darker app theme.' : 'Using the light app theme.'}
-                </Text>
-              </View>
-              <Switch
-                value={mode === 'dark'}
-                onValueChange={(val) => setMode(val ? 'dark' : 'light')}
-                trackColor={{ false: colors.surfaceBorder, true: colors.primarySoft }}
-                thumbColor={isDark ? colors.primary : colors.textMuted}
-                accessibilityLabel="Toggle dark mode"
-              />
+            <FieldLabel text="Theme" styles={styles} />
+            <View style={styles.connectionModeRow}>
+              {([
+                { value: 'system', label: 'System', android: 'contrast', ios: 'circle.lefthalf.filled' },
+                { value: 'light', label: 'Light', android: 'light_mode', ios: 'sun.max.fill' },
+                { value: 'dark', label: 'Dark', android: 'dark_mode', ios: 'moon.fill' },
+              ] as const).map((opt) => {
+                const active = mode === opt.value;
+                return (
+                  <TouchableOpacity
+                    key={opt.value}
+                    style={[styles.connectionModeBtn, { flexDirection: 'row', gap: 6 }, active && styles.connectionModeBtnActive]}
+                    onPress={() => {
+                      hapticLight();
+                      void setMode(opt.value);
+                    }}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: active }}
+                    accessibilityLabel={`Use ${opt.label.toLowerCase()} theme`}
+                  >
+                    <AppIcon
+                      androidName={opt.android}
+                      iosName={opt.ios}
+                      color={active ? colors.primary : colors.textSecondary}
+                      size={15}
+                    />
+                    <Text style={[styles.connectionModeText, active && styles.connectionModeTextActive]}>
+                      {opt.label}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
             </View>
+            <Text style={styles.hintText}>
+              {mode === 'system'
+                ? `Following your device appearance (${isDark ? 'Dark' : 'Light'}).`
+                : mode === 'dark'
+                  ? 'Always using the dark theme.'
+                  : 'Always using the light theme.'}
+            </Text>
           </SettingsCard>
         </Animated.View>
 
@@ -1138,6 +1259,48 @@ const createStyles = (colors: AppColors) => StyleSheet.create({
     textTransform: 'uppercase',
     paddingTop: Spacing.three,
     paddingBottom: Spacing.two,
+  },
+  sectionHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: Spacing.two,
+  },
+  statusChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: Radius.full,
+    marginTop: Spacing.one,
+  },
+  statusChipDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+  },
+  statusChipText: {
+    fontSize: TextScale.xs,
+    fontWeight: '800',
+  },
+  inputWithIconRow: {
+    minHeight: 46,
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: colors.surfaceSoft,
+    borderRadius: Radius.md,
+    borderWidth: 1,
+    borderColor: colors.surfaceBorder,
+    paddingHorizontal: Spacing.four,
+    gap: Spacing.two,
+  },
+  textInputBare: {
+    flex: 1,
+    minHeight: 44,
+    fontSize: TextScale.base,
+    color: colors.text,
+    fontWeight: '600',
   },
   settingsCard: {
     backgroundColor: colors.surface,

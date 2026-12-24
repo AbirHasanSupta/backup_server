@@ -23,6 +23,7 @@ import * as Sharing from 'expo-sharing';
 
 import { AppColors, Spacing, Radius, TextScale } from '@/constants/theme';
 import { AppIcon } from '@/components/AppIcon';
+import { MediaLightbox, LightboxMediaItem } from '@/components/MediaLightbox';
 import { AnimatedListItem } from '@/components/AnimatedListItem';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { sanitizeErrorMessage } from '@/utils/errorUtils';
@@ -146,7 +147,7 @@ export default function PlacesScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { colors, isDark } = useAppTheme();
-  const { width, height } = useWindowDimensions();
+  const { width } = useWindowDimensions();
   const styles = useMemo(() => createStyles(colors), [colors]);
 
   const [activeTab, setActiveTab] = useState<'places' | 'trips'>('places');
@@ -178,11 +179,11 @@ export default function PlacesScreen() {
   const [tripItems, setTripItems] = useState<PlaceItem[]>([]);
   const [tripLoading, setTripLoading] = useState(false);
   const [tripMediaFilter, setTripMediaFilter] = useState<'all' | 'photos' | 'videos'>('all');
+  const [tripMapFailed, setTripMapFailed] = useState(false);
 
   // Full-Screen Viewer state (shared)
   const [viewerItems, setViewerItems] = useState<PlaceItem[]>([]);
   const [viewerIndex, setViewerIndex] = useState<number | null>(null);
-  const viewerListRef = useRef<FlatList<PlaceItem>>(null);
   const [saving, setSaving] = useState(false);
   const [sharing, setSharing] = useState(false);
   const [feedShareVisible, setFeedShareVisible] = useState(false);
@@ -399,6 +400,7 @@ export default function PlacesScreen() {
     hapticMedium();
     setActiveTrip(trip);
     setTripMediaFilter('all');
+    setTripMapFailed(false);
     const cached = getCachedTripMedia(trip.id) as any;
     const cacheUsable = cached && Array.isArray(cached.media)
       && !(cached.media.length === 0 && (trip.media_count || 0) > 0);
@@ -472,7 +474,8 @@ export default function PlacesScreen() {
           closeClusterRef.current();
           return true;
         }
-        router.replace('/memories');
+        if (router.canGoBack()) router.back();
+        else router.replace('/memories');
         return true;
       };
 
@@ -579,22 +582,6 @@ export default function PlacesScreen() {
     }
   }, [activeTrip, activeCluster, tripItems, clusterItems, placeNames]);
 
-  const goToPrevious = () => {
-    if (viewerIndex != null && viewerIndex > 0) {
-      const nextIdx = viewerIndex - 1;
-      setViewerIndex(nextIdx);
-      viewerListRef.current?.scrollToIndex({ index: nextIdx, animated: true });
-    }
-  };
-
-  const goToNext = () => {
-    if (viewerIndex != null && viewerIndex < viewerItems.length - 1) {
-      const nextIdx = viewerIndex + 1;
-      setViewerIndex(nextIdx);
-      viewerListRef.current?.scrollToIndex({ index: nextIdx, animated: true });
-    }
-  };
-
   const openInExternalMaps = (lat: number, lon: number) => {
     const url = `https://www.google.com/maps/search/?api=1&query=${lat},${lon}`;
     Linking.openURL(url).catch(() => {
@@ -612,7 +599,12 @@ export default function PlacesScreen() {
 
       {/* Header */}
       <View style={[styles.header, { paddingTop: insets.top + Spacing.three }]}>
-        <TouchableOpacity style={styles.backBtn} onPress={() => router.replace('/memories')} accessibilityLabel="Go back">
+        <TouchableOpacity
+          style={styles.backBtn}
+          onPress={() => (router.canGoBack() ? router.back() : router.replace('/memories'))}
+          accessibilityRole="button"
+          accessibilityLabel="Go back"
+        >
           <AppIcon androidName="arrow_back" iosName="chevron.left" color={colors.text} size={22} />
         </TouchableOpacity>
         <View style={styles.headerCenter}>
@@ -684,6 +676,14 @@ export default function PlacesScreen() {
         <View style={styles.centered}>
           <AppIcon androidName="cloud_off" iosName="wifi.slash" color={colors.textMuted} size={40} />
           <Text style={styles.emptySubtitle}>{error}</Text>
+          <TouchableOpacity
+            style={[styles.openMapBtn, { backgroundColor: colors.primary, marginTop: Spacing.four, paddingVertical: Spacing.two + 2, paddingHorizontal: Spacing.five }]}
+            onPress={() => { hapticLight(); void load({ force: true }); }}
+            accessibilityRole="button"
+            accessibilityLabel="Retry loading places and trips"
+          >
+            <Text style={[styles.openMapBtnText, { color: '#FFFFFF' }]}>Retry</Text>
+          </TouchableOpacity>
         </View>
       ) : activeTab === 'places' ? (
         // ─── PLACES TAB ───────────────────────────────────────────────────────
@@ -753,9 +753,6 @@ export default function PlacesScreen() {
                     </View>
                     <View style={styles.placeTileLabel}>
                       <Text style={styles.placeTileName} numberOfLines={1}>{nameLabel}</Text>
-                      <Text style={styles.placeTileCoords} numberOfLines={1}>
-                        {formatCoordinates(item.lat, item.lon)}
-                      </Text>
                     </View>
                   </TouchableOpacity>
                 </AnimatedListItem>
@@ -785,6 +782,22 @@ export default function PlacesScreen() {
                 <Text style={styles.emptySubtitle}>
                   Trips are automatically curated when 5+ photos and videos are taken in the same region over a day, weekend, or vacation.
                 </Text>
+                <TouchableOpacity
+                  style={[styles.openMapBtn, { backgroundColor: colors.primarySoft, marginTop: Spacing.four, paddingVertical: Spacing.two + 2, paddingHorizontal: Spacing.five }]}
+                  onPress={() => { hapticMedium(); void refreshTrips(); }}
+                  disabled={tripsLoading}
+                  accessibilityRole="button"
+                  accessibilityLabel="Scan and build trip albums"
+                >
+                  {tripsLoading ? (
+                    <ActivityIndicator size="small" color={colors.primary} />
+                  ) : (
+                    <>
+                      <AppIcon androidName="auto_awesome" iosName="sparkles" color={colors.primary} size={15} />
+                      <Text style={[styles.openMapBtnText, { color: colors.primary }]}>Build Trip Albums</Text>
+                    </>
+                  )}
+                </TouchableOpacity>
               </>
             }
           />
@@ -1107,21 +1120,40 @@ export default function PlacesScreen() {
                       </TouchableOpacity>
                     </View>
                     <TouchableOpacity
-                      style={styles.tripMapVisualWrap}
+                      style={[styles.tripMapVisualWrap, { backgroundColor: colors.surfaceSoft }]}
                       onPress={() => openInExternalMaps(activeTrip.center_lat, activeTrip.center_lon)}
                       activeOpacity={0.9}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Open ${activeTrip.title} in Maps`}
                     >
-                      <Image
-                        source={{
-                          uri: `https://staticmap.openstreetmap.de/staticmap.php?center=${activeTrip.center_lat},${activeTrip.center_lon}&zoom=11&size=600x260&markers=${activeTrip.center_lat},${activeTrip.center_lon},ol-marker`,
-                        }}
-                        style={styles.tripMapImage}
-                        contentFit="cover"
-                        transition={200}
-                      />
-                      <View style={styles.mapPinOverlay}>
-                        <AppIcon androidName="place" iosName="mappin.circle.fill" color="#EF4444" size={28} />
-                      </View>
+                      {!tripMapFailed ? (
+                        <Image
+                          source={{
+                            uri: `https://staticmap.openstreetmap.de/staticmap.php?center=${activeTrip.center_lat},${activeTrip.center_lon}&zoom=11&size=600x260&markers=${activeTrip.center_lat},${activeTrip.center_lon},ol-marker`,
+                          }}
+                          style={styles.tripMapImage}
+                          contentFit="cover"
+                          transition={200}
+                          onError={() => setTripMapFailed(true)}
+                        />
+                      ) : (
+                        <View style={styles.tripMapFallback}>
+                          <View style={[styles.tripMapFallbackIcon, { backgroundColor: colors.primarySoft }]}>
+                            <AppIcon androidName="map" iosName="map.fill" color={colors.primary} size={26} />
+                          </View>
+                          <Text style={[styles.tripMapFallbackTitle, { color: colors.text }]}>
+                            Tap to view in Maps
+                          </Text>
+                          <Text style={[styles.tripMapFallbackSub, { color: colors.textMuted }]}>
+                            Map preview unavailable offline
+                          </Text>
+                        </View>
+                      )}
+                      {!tripMapFailed && (
+                        <View style={styles.mapPinOverlay}>
+                          <AppIcon androidName="place" iosName="mappin.circle.fill" color="#EF4444" size={28} />
+                        </View>
+                      )}
                     </TouchableOpacity>
                   </View>
                 ) : null
@@ -1160,120 +1192,59 @@ export default function PlacesScreen() {
         </View>
       </Modal>
 
-      {/* Full-Screen Swipable Viewer Modal */}
-      <Modal visible={viewerIndex !== null} transparent animationType="fade" onRequestClose={closeViewer}>
-        <View style={styles.viewerOverlay}>
-          {/* Top Bar with Title, Index, Media Type & Close */}
-          <View style={[styles.viewerTopBar, { top: insets.top + Spacing.two }]}>
-            <View style={styles.viewerHeaderInfo}>
-              <View style={styles.viewerBadgeRow}>
-                <Text style={styles.viewerIndexText}>
-                  {viewerIndex !== null ? `${viewerIndex + 1} / ${viewerItems.length}` : ''}
-                </Text>
-                {activeViewerItem && (
-                  <View style={[styles.viewerTypeTag, { backgroundColor: activeViewerItem.is_video ? 'rgba(239, 68, 68, 0.4)' : 'rgba(59, 130, 246, 0.4)' }]}>
-                    <Text style={styles.viewerTypeTagText}>
-                      {activeViewerItem.is_video ? 'VIDEO' : 'PHOTO'}
-                    </Text>
-                  </View>
-                )}
-              </View>
-              {activeViewerItem?.source_label ? (
-                <Text style={styles.viewerSubText} numberOfLines={1}>
-                  {activeViewerItem.source_label}
-                </Text>
-              ) : null}
-              {activeViewerItem?.capture_time ? (
-                <Text style={styles.viewerSubText} numberOfLines={1}>
-                  {formatCaptureDateTime(activeViewerItem.capture_time)}
-                </Text>
-              ) : null}
-            </View>
-            <TouchableOpacity style={styles.viewerCloseBtn} onPress={closeViewer} hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}>
-              <AppIcon androidName="close" iosName="xmark" color="#fff" size={24} />
-            </TouchableOpacity>
-          </View>
-
-          {/* Horizontal Swipable Paging FlatList */}
-          {viewerIndex !== null && (
-            <FlatList
-              ref={viewerListRef}
-              data={viewerItems}
-              keyExtractor={(item, idx) => `viewer_${item.source_type}_${item.source_id}_${item.relative_path}_${idx}`}
-              horizontal
-              pagingEnabled
-              showsHorizontalScrollIndicator={false}
-              initialScrollIndex={viewerIndex}
-              getItemLayout={(_data, index) => ({ length: width, offset: width * index, index })}
-              onScrollToIndexFailed={(info) => {
-                setTimeout(() => {
-                  viewerListRef.current?.scrollToOffset({ offset: info.index * width, animated: false });
-                }, 100);
-              }}
-              onMomentumScrollEnd={(e) => {
-                const idx = Math.round(e.nativeEvent.contentOffset.x / width);
-                if (idx >= 0 && idx < viewerItems.length) {
-                  setViewerIndex(idx);
-                }
-              }}
-              renderItem={({ item, index }) => {
-                const isCurrent = index === viewerIndex;
-                const mediaUrl = serverConfig
-                  ? (item.is_video
-                    ? buildVideoPreviewUrl(serverConfig, item.relative_path, item.source_type, item.source_id)
-                    : buildPreviewUrl(serverConfig, item.relative_path, item.source_type, item.source_id))
-                  : '';
-
-                return (
-                  <View style={{ width, height, alignItems: 'center', justifyContent: 'center' }}>
-                    {item.is_video ? (
-                      isCurrent ? (
-                        <PlacesVideoPlayer uri={mediaUrl} />
-                      ) : (
-                        <View style={fallbackStyles.wrap}>
-                          <AppIcon androidName="videocam" iosName="video" color="#fff" size={40} />
-                        </View>
-                      )
-                    ) : (
-                      <Image
-                        source={{ uri: mediaUrl }}
-                        style={styles.viewerImage}
-                        contentFit="contain"
-                        transition={150}
-                      />
-                    )}
-                  </View>
-                );
-              }}
-            />
-          )}
-
-          {/* Left / Right Quick Navigation Chevrons */}
-          {viewerIndex !== null && viewerIndex > 0 && (
-            <TouchableOpacity style={[styles.navChevronBtn, styles.navChevronLeft]} onPress={goToPrevious}>
-              <AppIcon androidName="chevron_left" iosName="chevron.left" color="#fff" size={28} />
-            </TouchableOpacity>
-          )}
-          {viewerIndex !== null && viewerIndex < viewerItems.length - 1 && (
-            <TouchableOpacity style={[styles.navChevronBtn, styles.navChevronRight]} onPress={goToNext}>
-              <AppIcon androidName="chevron_right" iosName="chevron.right" color="#fff" size={28} />
-            </TouchableOpacity>
-          )}
-
-          {/* Bottom Actions Bar */}
-          <View style={[styles.viewerActions, { bottom: insets.bottom + Spacing.five }]}>
-            <TouchableOpacity onPress={() => setFeedShareVisible(true)} style={styles.viewerActionBtn}>
-              <AppIcon androidName="post_add" iosName="square.and.arrow.up.on.square" color="#fff" size={20} />
-            </TouchableOpacity>
-            <TouchableOpacity onPress={handleShareViewerItem} disabled={sharing} style={styles.viewerActionBtn}>
-              {sharing ? <ActivityIndicator size="small" color="#fff" /> : <AppIcon androidName="share" iosName="square.and.arrow.up" color="#fff" size={20} />}
-            </TouchableOpacity>
-            <TouchableOpacity onPress={handleSaveViewerItem} disabled={saving} style={styles.viewerActionBtn}>
-              {saving ? <ActivityIndicator size="small" color="#fff" /> : <AppIcon androidName="download" iosName="arrow.down.circle" color="#fff" size={20} />}
-            </TouchableOpacity>
-          </View>
-        </View>
-      </Modal>
+      {/* Full-Screen Zero-Blink Gesture Lightbox (no nav arrows, dynamic pinch/double-tap zoom) */}
+      {viewerIndex !== null && (() => {
+        const lbItems: LightboxMediaItem[] = viewerItems.map((item, idx) => {
+          const mediaUrl = serverConfig
+            ? (item.is_video
+              ? buildVideoPreviewUrl(serverConfig, item.relative_path, item.source_type, item.source_id)
+              : buildPreviewUrl(serverConfig, item.relative_path, item.source_type, item.source_id))
+            : '';
+          const thumbUri = serverConfig
+            ? buildThumbnailUrl(serverConfig, item.relative_path, item.source_type, item.source_id)
+            : '';
+          return {
+            key: `${item.source_type}:${item.source_id}:${item.relative_path}:${idx}`,
+            uri: mediaUrl,
+            thumbUri,
+            title: item.source_label || (item.is_video ? 'Video' : 'Photo'),
+            subtitle: item.capture_time ? formatCaptureDateTime(item.capture_time) : (item.is_video ? 'VIDEO' : 'PHOTO'),
+            isVideo: item.is_video,
+            raw: item,
+          };
+        });
+        return (
+          <MediaLightbox
+            visible
+            items={lbItems}
+            initialIndex={viewerIndex}
+            onClose={closeViewer}
+            onIndexChange={(idx) => setViewerIndex(idx)}
+            onShare={() => setFeedShareVisible(true)}
+            onDownload={() => { void handleSaveViewerItem(); }}
+            renderHeaderExtra={() => (
+              <TouchableOpacity
+                onPress={() => { void handleShareViewerItem(); }}
+                disabled={sharing}
+                style={styles.viewerActionBtn}
+                accessibilityRole="button"
+                accessibilityLabel="Share externally"
+              >
+                {sharing ? <ActivityIndicator size="small" color="#fff" /> : <AppIcon androidName="ios_share" iosName="square.and.arrow.up" color="#fff" size={18} />}
+              </TouchableOpacity>
+            )}
+            renderCustomMedia={(item, isActive) => (
+              item.isVideo && isActive ? (
+                <PlacesVideoPlayer uri={item.uri} />
+              ) : (
+                <View style={fallbackStyles.wrap}>
+                  <AppIcon androidName="videocam" iosName="video" color="#fff" size={40} />
+                </View>
+              )
+            )}
+          />
+        );
+      })()}
 
       <ShareModal
         visible={feedShareVisible}
@@ -1376,7 +1347,6 @@ const createStyles = (colors: AppColors) => StyleSheet.create({
   placeCellCount: { color: '#fff', fontSize: TextScale.xs, fontWeight: '800' },
   placeTileLabel: { paddingTop: 4, paddingHorizontal: 2 },
   placeTileName: { fontSize: TextScale.xs, fontWeight: '700', color: colors.text },
-  placeTileCoords: { fontSize: TextScale.xs, color: colors.textSecondary, marginTop: 1 },
   videoBadge: { position: 'absolute', top: 4, right: 4, backgroundColor: 'rgba(0,0,0,0.6)', borderRadius: Radius.full, width: 22, height: 22, alignItems: 'center', justifyContent: 'center' },
   
   // Trips Card Styles
@@ -1493,6 +1463,28 @@ const createStyles = (colors: AppColors) => StyleSheet.create({
   tripMapImage: {
     width: '100%',
     height: '100%',
+  },
+  tripMapFallback: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+  },
+  tripMapFallbackIcon: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 4,
+  },
+  tripMapFallbackTitle: {
+    fontSize: TextScale.sm,
+    fontWeight: '700',
+  },
+  tripMapFallbackSub: {
+    fontSize: TextScale.xs,
+    fontWeight: '500',
   },
   mapPinOverlay: {
     position: 'absolute',
