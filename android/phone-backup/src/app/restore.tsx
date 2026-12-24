@@ -44,6 +44,7 @@ import {
   SortDir,
 } from '@/features/library';
 import { AppIcon } from '@/components/AppIcon';
+import { ConfirmDialog, useToast } from '@/components/ui';
 import { ShareModal } from '@/components/ShareModal';
 import { CommentsSheet } from '@/components/CommentsSheet';
 import { MediaLightbox, LightboxMediaItem } from '@/components/MediaLightbox';
@@ -1928,6 +1929,7 @@ const TreeNodeView = React.memo(function TreeNodeView({
 
 export default function RestoreScreen({ variant = 'library' }: { variant?: 'library' | 'feed' } = {}) {
   const { colors, isDark } = useAppTheme();
+  const { showToast } = useToast();
   const insets = useSafeAreaInsets();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const router = useRouter();
@@ -2108,6 +2110,7 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
   // Feed interaction / sharing modals
   const [commentsItem, setCommentsItem] = useState<RemoteFile | null>(null);
   const [reactorsItem, setReactorsItem] = useState<RemoteFile | null>(null);
+  const [hidePostTarget, setHidePostTarget] = useState<RemoteFile | null>(null);
   const [shareModalVisible, setShareModalVisible] = useState(false);
   const [singleShareFile, setSingleShareFile] = useState<RemoteFile | null>(null);
 
@@ -2588,7 +2591,8 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
     const sourceType = sourceMode === 'shared' ? 'shared' : 'phone';
     const defaultSourceKey = sourceMode === 'shared' ? (singleShareFile?.source_id ?? selectedSourceId) : serverConfig?.deviceId;
     if (!defaultSourceKey) {
-      Alert.alert('Error', 'Could not determine where the selected files come from.');
+      hapticError();
+      showToast({ type: 'error', message: 'Could not determine where the selected files come from.' });
       return;
     }
     const targetFiles: RemoteFile[] = singleShareFile
@@ -2603,7 +2607,7 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
       modified_time: f.modified_time ?? 0,
     }));
     if (items.length === 0) {
-      Alert.alert('Nothing to share', 'Select at least one file first.');
+      showToast({ type: 'warning', message: 'Select at least one file first.' });
       return;
     }
     try {
@@ -2616,15 +2620,15 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
         setSelectionMode(false);
       }
       hapticSuccess();
-      Alert.alert(
-        'Shared',
-        `Sent ${shared} ${shared === 1 ? 'file' : 'files'} to ${targetIds.length} ${targetIds.length === 1 ? 'device' : 'devices'}.`,
-      );
+      showToast({
+        type: 'success',
+        message: `Sent ${shared} ${shared === 1 ? 'file' : 'files'} to ${targetIds.length} ${targetIds.length === 1 ? 'device' : 'devices'}.`,
+      });
     } catch (err) {
       hapticError();
-      Alert.alert('Share Failed', sanitizeErrorMessage(err, 'Could not share the selected files.'));
+      showToast({ type: 'error', message: sanitizeErrorMessage(err, 'Could not share the selected files.') });
     }
-  }, [sourceMode, selectedSourceId, serverConfig, singleShareFile, selectedPaths, files]);
+  }, [sourceMode, selectedSourceId, serverConfig, singleShareFile, selectedPaths, files, showToast]);
 
   // Flat ordered list of previewable files
   const previewableFiles = useMemo<RemoteFile[]>(() => {
@@ -2918,7 +2922,7 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
 
   const pickDirectPostFiles = useCallback(async (append = false) => {
     if (isOffline && pairedPeers.length === 0) {
-      Alert.alert('No Connection', 'Connect to the backup server or pair a nearby phone before sharing a post.');
+      showToast({ type: 'warning', message: 'Connect to the server or pair a nearby phone first.' });
       return;
     }
 
@@ -2949,19 +2953,19 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
         size: asset.size ?? null,
       }));
       if (!assets.length) {
-        Alert.alert('No files selected', 'Choose one or more files from your device to post.');
+        showToast({ type: 'warning', message: 'Choose one or more files from your device to post.' });
         return;
       }
 
       const items = await buildDirectPostFileItems(assets);
       if (items.length === 0) {
-        Alert.alert('No supported files', 'Could not read the selected files.');
+        showToast({ type: 'warning', message: 'Could not read the selected files.' });
         return;
       }
 
       const oversized = items.find((f) => (f.size || 0) > DIRECT_POST_MAX_FILE_BYTES);
       if (oversized) {
-        Alert.alert('File too large', `${oversized.name} exceeds the 100 MB limit.`);
+        showToast({ type: 'error', message: `${oversized.name} exceeds the 100 MB limit.` });
         return;
       }
 
@@ -2970,7 +2974,7 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
           const seen = new Set(prev.map((f) => f.uri));
           const merged = [...prev, ...items.filter((f) => !seen.has(f.uri))];
           if (merged.length > DIRECT_POST_MAX_FILES) {
-            Alert.alert('Too many files', `You can post up to ${DIRECT_POST_MAX_FILES} files at once.`);
+            showToast({ type: 'warning', message: `You can post up to ${DIRECT_POST_MAX_FILES} files at once.` });
             return prev;
           }
           return merged;
@@ -2978,18 +2982,19 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
         setDirectPostVisible(true);
       } else {
         if (items.length > DIRECT_POST_MAX_FILES) {
-          Alert.alert('Too many files', `You can post up to ${DIRECT_POST_MAX_FILES} files at once.`);
+          showToast({ type: 'warning', message: `You can post up to ${DIRECT_POST_MAX_FILES} files at once.` });
           return;
         }
         setDirectPostFiles(items);
         setDirectPostVisible(true);
       }
     } catch (err: any) {
-      Alert.alert('Error', sanitizeErrorMessage(err, 'Could not open the file picker.'));
+      hapticError();
+      showToast({ type: 'error', message: sanitizeErrorMessage(err, 'Could not open the file picker.') });
     } finally {
       setIsOpeningFolder(false);
     }
-  }, [isOffline, pairedPeers.length, buildDirectPostFileItems]);
+  }, [isOffline, pairedPeers.length, buildDirectPostFileItems, showToast]);
 
   const handleOpenDirectPost = useCallback(async () => {
     await pickDirectPostFiles(false);
@@ -3046,52 +3051,47 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
 
       fetchingRef.current = false;
       void handleFetch({ quiet: false, ignoreOffline: true, preserveSelection: true });
-      Alert.alert(
-        'Post Published!',
-        `Successfully shared ${selectedFiles.length} file${selectedFiles.length === 1 ? '' : 's'} to the feed.`
-      );
+      hapticSuccess();
+      showToast({
+        type: 'success',
+        message: `Published ${selectedFiles.length} ${selectedFiles.length === 1 ? 'file' : 'files'} to the feed.`,
+      });
     },
-    [handleFetch, isOffline, pairedPeers]
+    [handleFetch, isOffline, pairedPeers, showToast]
   );
 
   const handleHidePost = useCallback((file: RemoteFile) => {
-    Alert.alert(
-      'Hide post',
-      'Hide this post from your feed?',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Hide',
-          style: 'destructive',
-          onPress: async () => {
-            try {
-              const isP2PItem =
-                file.is_p2p ||
-                (typeof file.group_id === 'string' && file.group_id.startsWith('p2p_')) ||
-                (file.share_id != null && String(file.share_id).startsWith('p2p_'));
+    setHidePostTarget(file);
+  }, []);
 
-              if (isP2PItem) {
-                // P2P received posts: remove entirely from local feed storage so
-                // it doesn't reappear after the next p2p-feed-updated refresh.
-                const localId = file.group_id || String(file.share_id ?? '');
-                if (localId) {
-                  await deleteP2PFeedItem(localId);
-                }
-              } else if (file.group_id && serverConfig?.deviceId) {
-                await removeShareTarget(file.group_id, serverConfig.deviceId);
-              } else if (file.share_id != null && serverConfig?.deviceId) {
-                await removeShareTarget(String(file.share_id), serverConfig.deviceId);
-              }
-              setFiles(prev => prev.filter(f => f.group_id ? f.group_id !== file.group_id : f.share_id !== file.share_id));
-              hapticSuccess();
-            } catch {
-              Alert.alert('Error', 'Could not hide this post. Please try again.');
-            }
-          },
-        },
-      ]
-    );
-  }, [serverConfig]);
+  const executeHidePost = useCallback(async () => {
+    const file = hidePostTarget;
+    if (!file) return;
+    setHidePostTarget(null);
+    try {
+      const isP2PItem =
+        file.is_p2p ||
+        (typeof file.group_id === 'string' && file.group_id.startsWith('p2p_')) ||
+        (file.share_id != null && String(file.share_id).startsWith('p2p_'));
+
+      if (isP2PItem) {
+        const localId = file.group_id || String(file.share_id ?? '');
+        if (localId) {
+          await deleteP2PFeedItem(localId);
+        }
+      } else if (file.group_id && serverConfig?.deviceId) {
+        await removeShareTarget(file.group_id, serverConfig.deviceId);
+      } else if (file.share_id != null && serverConfig?.deviceId) {
+        await removeShareTarget(String(file.share_id), serverConfig.deviceId);
+      }
+      setFiles(prev => prev.filter(f => f.group_id ? f.group_id !== file.group_id : f.share_id !== file.share_id));
+      hapticSuccess();
+      showToast({ type: 'info', message: 'Post hidden from your feed' });
+    } catch {
+      hapticError();
+      showToast({ type: 'error', message: 'Could not hide this post. Please try again.' });
+    }
+  }, [hidePostTarget, serverConfig, showToast]);
 
   useEffect(() => {
     if (isDownloading) return;
@@ -4666,6 +4666,8 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
           )
         }
         removeClippedSubviews={isFeedMode}
+        onEndReached={isFeedMode && feedHasMore ? () => { void handleLoadMoreFeed(); } : undefined}
+        onEndReachedThreshold={0.45}
         initialNumToRender={24}
         maxToRenderPerBatch={24}
         updateCellsBatchingPeriod={50}
@@ -5137,6 +5139,18 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
         mediaId={reactorsItem?.media_id ?? (reactorsItem as any)?.group_id ?? (reactorsItem as any)?.share_id}
         colors={colors}
         onClose={() => setReactorsItem(null)}
+      />
+
+      <ConfirmDialog
+        visible={hidePostTarget !== null}
+        title="Hide post?"
+        message="This post will be removed from your feed."
+        confirmLabel="Hide"
+        tone="danger"
+        icon="visibility_off"
+        iosIcon="eye.slash.fill"
+        onCancel={() => setHidePostTarget(null)}
+        onConfirm={() => { void executeHidePost(); }}
       />
     </View>
   );
