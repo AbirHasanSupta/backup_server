@@ -8,7 +8,6 @@ import {
   ActivityIndicator,
   TextInput,
   Dimensions,
-  Alert,
   ScrollView,
 } from 'react-native';
 import { Image } from 'expo-image';
@@ -145,15 +144,15 @@ export function DirectPostModal({
       if (!additions.length) return prev;
       const merged = [...prev, ...additions];
       if (merged.length > DIRECT_POST_MAX_FILES) {
-        Alert.alert(
-          'Too many files',
-          `You can post up to ${DIRECT_POST_MAX_FILES} files at once. Remove some files before adding more.`,
-        );
+        showToast({
+          type: 'warning',
+          message: `You can post up to ${DIRECT_POST_MAX_FILES} files at once.`,
+        });
         return prev;
       }
       return merged;
     });
-  }, [files, visible]);
+  }, [files, visible, showToast]);
 
   const removeFile = useCallback((uri: string) => {
     setFileList((prev) => prev.filter((f) => f.uri !== uri));
@@ -211,10 +210,10 @@ export function DirectPostModal({
       return;
     }
     if (devicesError || devices.length === 0) {
-      Alert.alert(
-        'No target devices',
-        'At least one other connected device is required to publish a feed post.',
-      );
+      showToast({
+        type: 'warning',
+        message: 'Connect at least one other device to publish a feed post.',
+      });
       return;
     }
     if (selectedFiles.length === 0) {
@@ -226,12 +225,12 @@ export function DirectPostModal({
       return;
     }
     if (selectedFiles.length > DIRECT_POST_MAX_FILES) {
-      Alert.alert('Too many files', `You can post up to ${DIRECT_POST_MAX_FILES} files at once.`);
+      showToast({ type: 'warning', message: `You can post up to ${DIRECT_POST_MAX_FILES} files at once.` });
       return;
     }
     const oversized = selectedFiles.find((f) => (f.size || 0) > DIRECT_POST_MAX_FILE_BYTES);
     if (oversized) {
-      Alert.alert('File too large', `${oversized.name} exceeds the 100 MB limit.`);
+      showToast({ type: 'error', message: `${oversized.name} exceeds the 100 MB limit.` });
       return;
     }
 
@@ -239,7 +238,7 @@ export function DirectPostModal({
       (id) => id !== DESKTOP_SHARE_DEVICE_ID && devices.some((d) => d.device_id === id),
     );
     if (targetIds.length === 0) {
-      Alert.alert('No devices selected', 'Please select at least one target device to share with.');
+      showToast({ type: 'warning', message: 'Select at least one target device to share with.' });
       return;
     }
 
@@ -254,7 +253,7 @@ export function DirectPostModal({
       );
       onClose();
     } catch (err: any) {
-      Alert.alert('Post Failed', sanitizeErrorMessage(err, 'Could not upload and create post.'));
+      showToast({ type: 'error', message: sanitizeErrorMessage(err, 'Could not upload and create post.') });
     } finally {
       setPosting(false);
     }
@@ -434,11 +433,14 @@ export function DirectPostModal({
                           borderColor: active ? colors.primary : colors.surfaceBorder,
                         },
                       ]}
+                      accessibilityRole="checkbox"
+                      accessibilityState={{ checked: active, disabled: posting }}
+                      accessibilityLabel={`${d.display_name || d.device_name || d.device_id}${(d as any).is_p2p ? ', P2P Wi-Fi' : ''}`}
                     >
                       <AppIcon
                         androidName={active ? 'check' : ((d as any).is_p2p ? 'wifi' : 'phone_android')}
                         iosName={active ? 'checkmark' : ((d as any).is_p2p ? 'wifi' : 'iphone')}
-                        color={active ? colors.primary : ((d as any).is_p2p ? '#10B981' : colors.textSecondary)}
+                        color={active ? colors.primary : ((d as any).is_p2p ? colors.accentEmerald : colors.textSecondary)}
                         size={14}
                       />
                       <Text
@@ -451,8 +453,8 @@ export function DirectPostModal({
                         {d.display_name || d.device_name || d.device_id}
                       </Text>
                       {Boolean((d as any).is_p2p) && (
-                        <View style={styles.p2pBadge}>
-                          <Text style={styles.p2pBadgeText}>P2P</Text>
+                        <View style={[styles.p2pBadge, { backgroundColor: colors.successSoft }]}>
+                          <Text style={[styles.p2pBadgeText, { color: colors.accentEmerald }]}>P2P</Text>
                         </View>
                       )}
                     </TouchableOpacity>
@@ -693,14 +695,12 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   p2pBadge: {
-    backgroundColor: 'rgba(16, 185, 129, 0.15)',
     paddingHorizontal: 5,
     paddingVertical: 1,
     borderRadius: Radius.full,
     marginLeft: 3,
   },
   p2pBadgeText: {
-    color: '#10B981',
     fontSize: 9,
     fontWeight: '800',
   },

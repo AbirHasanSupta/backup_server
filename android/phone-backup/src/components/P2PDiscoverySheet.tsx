@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   DeviceEventEmitter,
   FlatList,
   StyleSheet,
@@ -10,7 +9,7 @@ import {
   View,
 } from 'react-native';
 import { AppIcon } from '@/components/AppIcon';
-import { AppBottomSheet } from '@/components/ui/AppBottomSheet';
+import { AppBottomSheet, useToast } from '@/components/ui';
 import { AppColors, Radius, Spacing, TextScale } from '@/constants/theme';
 import { requestPairing } from '../../p2pClient';
 import { discoverPeers } from '../../p2pDiscovery';
@@ -35,10 +34,12 @@ export function P2PDiscoverySheet({
   onClose: () => void;
 }) {
   const styles = useMemo(() => createStyles(colors), [colors]);
+  const { showToast } = useToast();
   const [scanning, setScanning] = useState(false);
   const [progress, setProgress] = useState(0);
   const [peers, setPeers] = useState<DiscoveredPeerItem[]>([]);
   const [pairingPeerId, setPairingPeerId] = useState<string | null>(null);
+  const [pendingPinInfo, setPendingPinInfo] = useState<{ pin: string; peerName: string } | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
   const startScan = useCallback(async () => {
@@ -63,12 +64,12 @@ export function P2PDiscoverySheet({
       setPeers(results as DiscoveredPeerItem[]);
     } catch (err: any) {
       if (err?.name !== 'AbortError') {
-        Alert.alert('Scan Failed', err?.message || 'Could not scan local network.');
+        showToast({ type: 'error', message: err?.message || 'Could not scan local network.' });
       }
     } finally {
       setScanning(false);
     }
-  }, []);
+  }, [showToast]);
 
   useEffect(() => {
     if (visible) {
@@ -97,6 +98,7 @@ export function P2PDiscoverySheet({
     });
     const sub2 = DeviceEventEmitter.addListener('p2p-peer-paired', (data: any) => {
       setPairingPeerId(null);
+      setPendingPinInfo(null);
       const targetId = data?.peerId || data?.deviceId;
       if (targetId) {
         setPeers((prev) =>
@@ -114,15 +116,10 @@ export function P2PDiscoverySheet({
     setPairingPeerId(peer.peerId);
     try {
       const req = await requestPairing(peer.ip, peer.port);
-      const pin = req.pin;
-
-      Alert.alert(
-        'Pairing Request Sent',
-        `Verification PIN: ${pin}\n\nPlease tap "Accept & Pair" on "${peer.deviceName || peer.username}" to establish mutual connection.`,
-        [{ text: 'Dismiss', onPress: () => setPairingPeerId(null) }],
-      );
+      const peerName = peer.deviceName || peer.username || peer.ip;
+      setPendingPinInfo({ pin: String(req.pin), peerName });
     } catch (err: any) {
-      Alert.alert('Pairing Request Failed', err?.message || 'Could not reach peer device.');
+      showToast({ type: 'error', message: err?.message || 'Could not reach peer device.' });
       setPairingPeerId(null);
     }
   };
@@ -139,6 +136,35 @@ export function P2PDiscoverySheet({
         {scanning && (
           <View style={styles.progressWrap}>
             <View style={[styles.progressBar, { width: `${progress}%` }]} />
+          </View>
+        )}
+
+        {pendingPinInfo && (
+          <View
+            style={styles.pinBanner}
+            accessible
+            accessibilityLabel={`Verification PIN ${pendingPinInfo.pin}. Tap Accept and Pair on ${pendingPinInfo.peerName}.`}
+          >
+            <View style={styles.pinBannerTop}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.pinLabel}>VERIFICATION PIN</Text>
+                <Text style={styles.pinCode}>{pendingPinInfo.pin}</Text>
+              </View>
+              <TouchableOpacity
+                onPress={() => {
+                  setPendingPinInfo(null);
+                  setPairingPeerId(null);
+                }}
+                style={styles.pinDismissBtn}
+                accessibilityRole="button"
+                accessibilityLabel="Dismiss pairing PIN"
+              >
+                <AppIcon androidName="close" iosName="xmark" color={colors.textSecondary} size={18} />
+              </TouchableOpacity>
+            </View>
+            <Text style={styles.pinHint}>
+              Tap &ldquo;Accept &amp; Pair&rdquo; on {pendingPinInfo.peerName} to connect.
+            </Text>
           </View>
         )}
 
@@ -228,6 +254,48 @@ const createStyles = (colors: AppColors) => StyleSheet.create({
   progressBar: {
     height: 4,
     backgroundColor: colors.primary,
+  },
+  pinBanner: {
+    backgroundColor: colors.primarySoft,
+    borderWidth: 1,
+    borderColor: colors.primary,
+    borderRadius: Radius.lg,
+    padding: Spacing.three + 2,
+    marginBottom: Spacing.three,
+    gap: 4,
+  },
+  pinBannerTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: Spacing.two,
+  },
+  pinLabel: {
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 0.8,
+    color: colors.primary,
+  },
+  pinCode: {
+    fontSize: TextScale.xl,
+    fontWeight: '900',
+    letterSpacing: 4,
+    color: colors.text,
+    marginTop: 2,
+  },
+  pinDismissBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.surface,
+  },
+  pinHint: {
+    fontSize: TextScale.xs,
+    fontWeight: '600',
+    color: colors.textSecondary,
+    lineHeight: 17,
   },
   listContent: {
     gap: Spacing.two,

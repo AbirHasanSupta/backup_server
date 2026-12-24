@@ -70,7 +70,7 @@ import { ConfirmDialog, useToast } from '@/components/ui';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { useCollapsibleHeader } from '@/hooks/useCollapsibleHeader';
 import { useKeyboardHeight } from '@/hooks/useKeyboardHeight';
-import { clearAllDiskCache } from '@/utils/previewCacheManager';
+import { clearAllDiskCache, getPreviewCacheStats } from '@/utils/previewCacheManager';
 import { clearGeocodeCache } from '@/utils/geocode';
 import { invalidateCleanupCache } from '../../freeUpStorage';
 import { invalidatePendingBackupCache } from '../../pendingBackup';
@@ -119,6 +119,7 @@ export default function SettingsScreen() {
   const [confirmPeer, setConfirmPeer] = useState<{ id: string; label?: string } | null>(null);
   const [confirmServer, setConfirmServer] = useState<any | null>(null);
   const [confirmRefreshAll, setConfirmRefreshAll] = useState(false);
+  const [cacheSizeLabel, setCacheSizeLabel] = useState<string | null>(null);
 
   type ServerStatus = 'connected' | 'disconnected' | 'unknown' | 'checking';
   const [serverStatus, setServerStatus] = useState<ServerStatus>('unknown');
@@ -194,6 +195,9 @@ export default function SettingsScreen() {
     setServerNameState(name || '');
     setConnectionModeState(mode);
     setUsernameState(savedUsername || '');
+    getPreviewCacheStats()
+      .then((stats) => setCacheSizeLabel(stats.formattedSize))
+      .catch(() => setCacheSizeLabel(null));
 
     // If server name is not set or equals the IP, attempt to resolve friendly name from server
     if (ip && (!name || name === ip)) {
@@ -575,6 +579,8 @@ export default function SettingsScreen() {
       ]);
       invalidateCleanupCache();
       invalidatePendingBackupCache();
+      const updatedStats = await getPreviewCacheStats().catch(() => null);
+      setCacheSizeLabel(updatedStats?.formattedSize ?? '0 B');
       hapticSuccess();
       showToast({ type: 'success', message: 'Temporary preview & location caches cleared.' });
     } catch (err: any) {
@@ -1116,7 +1122,9 @@ export default function SettingsScreen() {
               accessibilityLabel="Clean disk cache"
             >
               <AppIcon androidName="delete_sweep" iosName="trash" color={colors.primary} size={18} fallback="C" />
-              <Text style={styles.outlineBtnText}>Clean disk cache</Text>
+              <Text style={styles.outlineBtnText}>
+                {cacheSizeLabel ? `Clean disk cache (${cacheSizeLabel})` : 'Clean disk cache'}
+              </Text>
             </AnimatedPressable>
             <Text style={styles.hintText}>
               Removes temporary preview images and disk cache files to free up storage space.

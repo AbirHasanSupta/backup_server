@@ -11,7 +11,6 @@ import {
   Pressable,
   KeyboardAvoidingView,
   Platform,
-  Alert,
 } from 'react-native';
 import Animated, {
   useSharedValue,
@@ -29,6 +28,7 @@ import { discoverServers } from '../../serverDiscovery';
 import { AppIcon } from '@/components/AppIcon';
 import { AnimatedPressable } from '@/components/AnimatedPressable';
 import { useAppTheme } from '@/hooks/use-app-theme';
+import { useToast } from '@/components/ui';
 import { useModalKeyboardHeight } from '@/hooks/useKeyboardHeight';
 import { setServerCertFingerprint, parseServerAddress, isPrivateNetworkAddress } from '../../settings';
 import { sanitizeErrorMessage } from '@/utils/errorUtils';
@@ -58,6 +58,7 @@ interface Props {
 
 export function ServerDiscoverySheet({ visible, onSelect, onClose }: Props) {
   const { colors } = useAppTheme();
+  const { showToast } = useToast();
   const insets = useSafeAreaInsets();
   const { keyboardHeight } = useModalKeyboardHeight();
   const styles = useMemo(() => createStyles(colors), [colors]);
@@ -181,16 +182,16 @@ export function ServerDiscoverySheet({ visible, onSelect, onClose }: Props) {
     } catch (err: any) {
       selectingRef.current = false;
       if (!mountedRef.current) return;
-      Alert.alert('Connection Failed', sanitizeErrorMessage(err, 'Could not save the selected server.'));
+      showToast({ type: 'error', message: sanitizeErrorMessage(err, 'Could not save the selected server.') });
       setSelecting(false);
     }
-  }, [onSelect, onClose]);
+  }, [onSelect, onClose, showToast]);
 
   const handleManualConnect = useCallback(() => {
     if (selectingRef.current) return;
     const parsed = parseServerAddress(manualUrl, 8000);
     if (!parsed.host) {
-      Alert.alert('Invalid address', 'Enter an IP, hostname, or URL like 192.168.1.100:8000 or desktop.tailnet.ts.net');
+      showToast({ type: 'warning', message: 'Enter an IP, hostname, or URL like 192.168.1.100:8000.' });
       return;
     }
     selectingRef.current = true;
@@ -205,7 +206,7 @@ export function ServerDiscoverySheet({ visible, onSelect, onClose }: Props) {
     });
     setManualUrl('');
     onClose();
-  }, [manualUrl, onSelect, onClose]);
+  }, [manualUrl, onSelect, onClose, showToast]);
 
   const busy = scanning || selecting;
 

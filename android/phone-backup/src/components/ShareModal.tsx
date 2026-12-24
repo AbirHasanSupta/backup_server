@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   Dimensions,
   FlatList,
   StyleSheet,
@@ -11,7 +10,7 @@ import {
   View,
 } from 'react-native';
 import { AppIcon } from '@/components/AppIcon';
-import { AppBottomSheet } from '@/components/ui/AppBottomSheet';
+import { AppBottomSheet, useToast } from '@/components/ui';
 import { AppColors, Radius, Spacing, TextScale } from '@/constants/theme';
 import { useModalKeyboardHeight } from '@/hooks/useKeyboardHeight';
 import {
@@ -51,6 +50,7 @@ export function ShareModal({
   onSubmit: (targetIds: string[], caption: string) => Promise<void>;
 }) {
   const { keyboardHeight } = useModalKeyboardHeight();
+  const { showToast } = useToast();
   const [devices, setDevices] = useState<ShareTargetDevice[]>([]);
   const [loading, setLoading] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -108,10 +108,10 @@ export function ShareModal({
   const handleSend = useCallback(async () => {
     if (selected.size === 0 || sending) return;
     if (count > MAX_SHARE_POST_FILES) {
-      Alert.alert(
-        'Too many items',
-        `You can share up to ${MAX_SHARE_POST_FILES} items in a single post. Deselect some items and try again.`,
-      );
+      showToast({
+        type: 'warning',
+        message: `You can share up to ${MAX_SHARE_POST_FILES} items in a single post.`,
+      });
       return;
     }
     const targetIds = Array.from(selected).filter(
@@ -124,7 +124,7 @@ export function ShareModal({
     } finally {
       setSending(false);
     }
-  }, [count, selected, sending, caption, onSubmit, devices]);
+  }, [count, selected, sending, caption, onSubmit, devices, showToast]);
 
   const isOverLimit = count > MAX_SHARE_POST_FILES;
 

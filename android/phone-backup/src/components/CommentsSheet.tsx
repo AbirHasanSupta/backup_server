@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   Dimensions,
   FlatList,
   Platform,
@@ -12,7 +11,7 @@ import {
   View,
 } from 'react-native';
 import { AppIcon } from '@/components/AppIcon';
-import { AppBottomSheet } from '@/components/ui/AppBottomSheet';
+import { AppBottomSheet, ConfirmDialog, useToast } from '@/components/ui';
 import { Radius, Spacing, TextScale } from '@/constants/theme';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { useModalKeyboardHeight } from '@/hooks/useKeyboardHeight';
@@ -60,11 +59,13 @@ export function CommentsSheet({
   onCountChange,
 }: CommentsSheetProps) {
   const { colors } = useAppTheme();
+  const { showToast } = useToast();
   const { keyboardHeight } = useModalKeyboardHeight();
   const [comments, setComments] = useState<UnifiedComment[]>([]);
   const [loading, setLoading] = useState(false);
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<UnifiedComment | null>(null);
 
   useEffect(() => {
     if (!visible || mediaId == null) return;
@@ -110,11 +111,11 @@ export function CommentsSheet({
       hapticSuccess();
     } catch {
       hapticError();
-      Alert.alert('Error', 'Could not post your comment. Check your connection and try again.');
+      showToast({ type: 'error', message: 'Could not post comment. Check your connection.' });
     } finally {
       setSending(false);
     }
-  }, [draft, mediaId, scope, sending, onCountChange]);
+  }, [draft, mediaId, scope, sending, onCountChange, showToast]);
 
   const performDelete = useCallback(async (commentId: number | string) => {
     try {
@@ -125,21 +126,19 @@ export function CommentsSheet({
         return next;
       });
       hapticLight();
+      showToast({ type: 'info', message: 'Comment deleted' });
     } catch {
       hapticError();
-      Alert.alert('Error', 'Could not delete the comment.');
+      showToast({ type: 'error', message: 'Could not delete the comment.' });
     }
-  }, [onCountChange]);
+  }, [onCountChange, showToast]);
 
   const handleDelete = useCallback((comment: UnifiedComment) => {
     if (!confirmDelete) {
       void performDelete(comment.id);
       return;
     }
-    Alert.alert('Delete comment', 'Remove this comment?', [
-      { text: 'Cancel', style: 'cancel' },
-      { text: 'Delete', style: 'destructive', onPress: () => { void performDelete(comment.id); } },
-    ]);
+    setDeleteTarget(comment);
   }, [confirmDelete, performDelete]);
 
   const canDeleteComment = (c: UnifiedComment) => Boolean(c.can_delete || c.is_own || isOwner);
@@ -261,6 +260,22 @@ export function CommentsSheet({
           )}
         </TouchableOpacity>
       </View>
+
+      <ConfirmDialog
+        visible={deleteTarget !== null}
+        title="Delete comment?"
+        message="Remove this comment permanently?"
+        confirmLabel="Delete"
+        tone="danger"
+        icon="delete_outline"
+        iosIcon="trash"
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={() => {
+          const target = deleteTarget;
+          setDeleteTarget(null);
+          if (target) void performDelete(target.id);
+        }}
+      />
     </AppBottomSheet>
   );
 }

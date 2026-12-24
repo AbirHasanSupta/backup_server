@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   StyleSheet,
   Switch,
   Text,
@@ -9,7 +8,7 @@ import {
   View,
 } from 'react-native';
 import { AppIcon } from '@/components/AppIcon';
-import { AppBottomSheet } from '@/components/ui/AppBottomSheet';
+import { AppBottomSheet, useToast } from '@/components/ui';
 import { AppColors, Radius, Spacing, TextScale } from '@/constants/theme';
 import { hapticError, hapticSelection, hapticSuccess } from '@/utils/haptics';
 import { saveReelToDevice } from '../../downloader';
@@ -58,6 +57,7 @@ export function ReelSettingsSheet({
   onRemoveFromHistory,
   onClose,
 }: ReelSettingsSheetProps) {
+  const { showToast } = useToast();
   const [saving, setSaving] = useState(false);
   const [saveProgress, setSaveProgress] = useState(0);
   const [saveSuccess, setSaveSuccess] = useState(false);
@@ -85,10 +85,10 @@ export function ReelSettingsSheet({
       }, sourceUrl);
       setSaveSuccess(true);
       hapticSuccess();
-      Alert.alert('Saved to device', 'This reel video has been saved to your photo gallery.');
+      showToast({ type: 'success', message: 'Saved reel to your gallery' });
     } catch (err: any) {
       hapticError();
-      Alert.alert('Save failed', err?.message || 'Could not save video to device.');
+      showToast({ type: 'error', message: err?.message || 'Could not save video to device.' });
     } finally {
       setSaving(false);
     }
