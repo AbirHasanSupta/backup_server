@@ -115,7 +115,7 @@ const FileThumbnail = React.memo(function FileThumbnail({
         style={styles.thumbnail}
         contentFit="cover"
         cachePolicy="memory"
-        transition={150}
+        transition={0}
       />
     );
   }

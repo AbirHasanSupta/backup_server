@@ -875,7 +875,7 @@ function SharedFeedCard({
                   accessibilityLabel={`Preview ${label}`}
                 >
                   {thumbUrl ? (
-                    <Image source={{ uri: thumbUrl }} style={feedCardStyles.itemsGridImage} contentFit="cover" transition={120} />
+                    <Image source={{ uri: thumbUrl }} style={feedCardStyles.itemsGridImage} contentFit="cover" transition={0} cachePolicy="memory-disk" />
                   ) : (
                     <View style={feedCardStyles.itemsGridPlaceholder}>
                       <AppIcon androidName={isVideo ? 'videocam' : 'image'} iosName={isVideo ? 'video' : 'photo'} color={colors.textMuted} size={24} />
@@ -4550,7 +4550,7 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
                 accessibilityLabel={node.isFolder ? (selectionMode ? `Toggle folder ${node.name}` : `Open folder ${node.name}`) : `Preview ${node.name}`}
               >
                 <View style={[styles.gridTileMedia, { backgroundColor: isMissingOnDisk ? colors.warningSoft : colors.surfaceSoft }]}>
-                  {thumbUrl ? <Image source={{ uri: thumbUrl }} style={styles.gridTileImage} contentFit="cover" transition={120} /> : (
+                  {thumbUrl ? <Image source={{ uri: thumbUrl }} style={styles.gridTileImage} contentFit="cover" transition={0} cachePolicy="memory-disk" /> : (
                     <AppIcon
                       androidName={node.isFolder ? 'folder' : (isMissingOnDisk ? 'cloud_off' : categoryMeta(category).icon)}
                       iosName={node.isFolder ? 'folder.fill' : (isMissingOnDisk ? 'icloud.slash' : categoryMeta(category).iosIcon)}
@@ -5506,13 +5506,6 @@ const pvStyles = StyleSheet.create({
   downloadBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: Spacing.three },
   downloadBtnText: { color: '#fff', fontSize: TextScale.sm, fontWeight: '600' },
 
-  zoomPill: {
-    position: 'absolute', top: 90, alignSelf: 'center', zIndex: 15,
-    backgroundColor: 'rgba(0,0,0,0.75)', paddingHorizontal: Spacing.four, paddingVertical: Spacing.two,
-    borderRadius: Radius.full, borderWidth: 1, borderColor: 'rgba(255,255,255,0.2)',
-  },
-  zoomPillText: { color: '#fff', fontSize: TextScale.xs, fontWeight: '600' },
-
   contentArea: {
     position: 'absolute', top: 0, left: 0, right: 0, bottom: 0,
     justifyContent: 'center', alignItems: 'center',
@@ -5532,36 +5525,6 @@ const pvStyles = StyleSheet.create({
     justifyContent: 'center', alignItems: 'center',
     gap: Spacing.three,
   },
-
-  navArrowLeft: {
-    position: 'absolute',
-    left: 8,
-    top: '50%',
-    marginTop: -24,
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: 'rgba(0,0,0,0.45)',
-    alignItems: 'center',
-    justifyContent: 'center',
-    zIndex: 20,
-  },
-  navArrowRight: {
-    position: 'absolute',
-    right: 8,
-    top: '50%',
-    marginTop: -24,
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: 'rgba(0,0,0,0.45)',
-    alignItems: 'center',
-    justifyContent: 'center',
-    zIndex: 20,
-  },
-  navArrowBtnInner: { width: '100%', height: '100%', alignItems: 'center', justifyContent: 'center' },
-  // For video: force full opacity so arrows are always visible (position stays centered, same as photos).
-  navArrowVideoPosition: { opacity: 1 },
 
   bottomBar: {
     position: 'absolute', bottom: 0, left: 0, right: 0, zIndex: 10,

@@ -739,8 +739,8 @@ export default function PlacesScreen() {
                         source={{ uri: thumbUrl }}
                         style={styles.placeCellImage}
                         contentFit="cover"
-                        transition={150}
-                        cachePolicy="disk"
+                        transition={0}
+                        cachePolicy="memory-disk"
                       />
                       {item.cover?.is_video && (
                         <View style={styles.videoBadge}>
@@ -824,7 +824,7 @@ export default function PlacesScreen() {
                   >
                     <View style={styles.tripCardCover}>
                       {coverUrl ? (
-                        <Image source={{ uri: coverUrl }} style={styles.tripCoverImage} contentFit="cover" transition={150} cachePolicy="disk" />
+                        <Image source={{ uri: coverUrl }} style={styles.tripCoverImage} contentFit="cover" transition={0} cachePolicy="memory-disk" />
                       ) : (
                         <View style={[styles.tripCoverFallback, { backgroundColor: colors.surfaceSoft }]}>
                           <AppIcon androidName="photo" iosName="photo" color={colors.textMuted} size={32} />
@@ -991,8 +991,8 @@ export default function PlacesScreen() {
                         source={{ uri: itemThumbUrl }}
                         style={styles.placeCellImage}
                         contentFit="cover"
-                        transition={150}
-                        cachePolicy="disk"
+                        transition={0}
+                        cachePolicy="memory-disk"
                       />
                       {item.is_video && (
                         <View style={styles.videoBadge}>
@@ -1151,7 +1151,7 @@ export default function PlacesScreen() {
                       )}
                       {!tripMapFailed && (
                         <View style={styles.mapPinOverlay}>
-                          <AppIcon androidName="place" iosName="mappin.circle.fill" color="#EF4444" size={28} />
+                          <AppIcon androidName="place" iosName="mappin.circle.fill" color={colors.error} size={28} />
                         </View>
                       )}
                     </TouchableOpacity>
@@ -1174,8 +1174,8 @@ export default function PlacesScreen() {
                         source={{ uri: itemThumbUrl }}
                         style={styles.placeCellImage}
                         contentFit="cover"
-                        transition={150}
-                        cachePolicy="disk"
+                        transition={0}
+                        cachePolicy="memory-disk"
                       />
                       {item.is_video && (
                         <View style={styles.videoBadge}>

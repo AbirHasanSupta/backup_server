@@ -385,7 +385,7 @@ export function DirectPostModal({
                     <Text style={[styles.fileName, { color: colors.text }]} numberOfLines={1}>
                       {file.name}
                     </Text>
-                    <Text style={[styles.fileSize, { color: tooLarge ? '#EF4444' : colors.textMuted }]}>
+                    <Text style={[styles.fileSize, { color: tooLarge ? colors.error : colors.textMuted }]}>
                       {formatFileSize(file.size)}{tooLarge ? ' · too large' : ''}
                     </Text>
                   </TouchableOpacity>
@@ -411,7 +411,7 @@ export function DirectPostModal({
                 <ActivityIndicator color={colors.primary} size="small" />
               </View>
             ) : devicesError ? (
-              <Text style={[styles.emptyDevicesText, { color: '#EF4444' }]}>
+              <Text style={[styles.emptyDevicesText, { color: colors.error }]}>
                 Could not load target devices. Check your connection and try again.
               </Text>
             ) : devices.length === 0 ? (

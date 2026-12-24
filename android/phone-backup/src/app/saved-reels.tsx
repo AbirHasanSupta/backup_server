@@ -678,7 +678,8 @@ function SavedReelCardBase({
           source={{ uri: thumbUrl }}
           style={StyleSheet.absoluteFill}
           contentFit="contain"
-          transition={150}
+          transition={0}
+          cachePolicy="memory-disk"
         />
       ) : null}
 
