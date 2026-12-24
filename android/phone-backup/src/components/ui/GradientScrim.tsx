@@ -1,5 +1,6 @@
 import React from 'react';
-import { StyleProp, StyleSheet, View, ViewStyle } from 'react-native';
+import { StyleProp, StyleSheet, ViewStyle } from 'react-native';
+import { LinearGradient } from 'expo-linear-gradient';
 
 export type GradientScrimProps = {
   direction: 'top' | 'bottom';
@@ -9,12 +10,9 @@ export type GradientScrimProps = {
   style?: StyleProp<ViewStyle>;
 };
 
-const STOPS = [0, 0.08, 0.18, 0.3, 0.44, 0.58, 0.72, 0.85, 0.94, 1];
-
 /**
- * Pure-RN smooth vertical scrim (no native gradient dependency required).
- * Renders stacked translucent bands with an eased opacity curve for crisp,
- * banding-free readability over bright video and photo frames.
+ * Hardware-accelerated vertical gradient scrim powered by expo-linear-gradient.
+ * Guarantees crisp text contrast over bright video/photo frames with zero banding.
  */
 export function GradientScrim({
   direction,
@@ -23,28 +21,25 @@ export function GradientScrim({
   color = '0,0,0',
   style,
 }: GradientScrimProps) {
-  const bands = direction === 'bottom' ? STOPS : [...STOPS].reverse();
+  const colors: [string, string, string] =
+    direction === 'bottom'
+      ? [`rgba(${color},0)`, `rgba(${color},${+(maxOpacity * 0.45).toFixed(3)})`, `rgba(${color},${maxOpacity})`]
+      : [`rgba(${color},${maxOpacity})`, `rgba(${color},${+(maxOpacity * 0.45).toFixed(3)})`, `rgba(${color},0)`];
+
   return (
-    <View
+    <LinearGradient
       pointerEvents="none"
+      colors={colors}
+      locations={[0, 0.55, 1]}
+      start={{ x: 0.5, y: 0 }}
+      end={{ x: 0.5, y: 1 }}
       style={[
         styles.base,
         direction === 'top' ? styles.top : styles.bottom,
         { height },
         style,
       ]}
-    >
-      {bands.map((stop, idx) => {
-        // Quadratic ease-in gives natural feathered falloff without hard edge
-        const alpha = +(stop * stop * maxOpacity).toFixed(3);
-        return (
-          <View
-            key={idx}
-            style={{ flex: 1, backgroundColor: `rgba(${color},${alpha})` }}
-          />
-        );
-      })}
-    </View>
+    />
   );
 }
 

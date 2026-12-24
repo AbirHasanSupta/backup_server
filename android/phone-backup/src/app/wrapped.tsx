@@ -3,6 +3,7 @@ import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator, StatusBar,
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import ViewShot, { captureRef } from 'react-native-view-shot';
+import Svg, { Circle } from 'react-native-svg';
 import * as Sharing from 'expo-sharing';
 
 import { AppColors, Spacing, Radius, TextScale, BottomTabInset } from '@/constants/theme';
@@ -202,27 +203,60 @@ export default function WrappedScreen() {
               <Text style={styles.cardTotal}>{stats.total.toLocaleString()}</Text>
               <Text style={styles.cardTotalLabel}>memories captured</Text>
 
-              {/* Accurate proportional photo vs video split bar */}
-              <View style={styles.splitBarWrap}>
-                <View style={[styles.splitBarTrack, { backgroundColor: colors.surfaceSoft }]}>
-                  {photoPct > 0 && (
-                    <View
-                      style={[
-                        styles.splitBarSegment,
-                        { flex: photoPct, backgroundColor: colors.primary },
-                      ]}
-                    />
-                  )}
-                  {videoPct > 0 && (
-                    <View
-                      style={[
-                        styles.splitBarSegment,
-                        { flex: videoPct, backgroundColor: colors.success },
-                      ]}
-                    />
-                  )}
-                </View>
-              </View>
+              {/* Proportional SVG donut chart for Photos vs Videos */}
+              {(() => {
+                const donutSize = 152;
+                const strokeW = 18;
+                const r = (donutSize - strokeW) / 2;
+                const c = 2 * Math.PI * r;
+                const photoArc = (photoPct / 100) * c;
+                const videoArc = (videoPct / 100) * c;
+                return (
+                  <View style={styles.donutWrap} accessible accessibilityLabel={`${photoPct}% photos, ${videoPct}% videos`}>
+                    <Svg width={donutSize} height={donutSize}>
+                      <Circle
+                        cx={donutSize / 2}
+                        cy={donutSize / 2}
+                        r={r}
+                        stroke={colors.surfaceSoft}
+                        strokeWidth={strokeW}
+                        fill="none"
+                      />
+                      {videoPct > 0 && (
+                        <Circle
+                          cx={donutSize / 2}
+                          cy={donutSize / 2}
+                          r={r}
+                          stroke={colors.success}
+                          strokeWidth={strokeW}
+                          fill="none"
+                          strokeDasharray={`${videoArc} ${c}`}
+                          strokeDashoffset={-photoArc}
+                          rotation={-90}
+                          origin={`${donutSize / 2}, ${donutSize / 2}`}
+                        />
+                      )}
+                      {photoPct > 0 && (
+                        <Circle
+                          cx={donutSize / 2}
+                          cy={donutSize / 2}
+                          r={r}
+                          stroke={colors.primary}
+                          strokeWidth={strokeW}
+                          fill="none"
+                          strokeDasharray={`${photoArc} ${c}`}
+                          rotation={-90}
+                          origin={`${donutSize / 2}, ${donutSize / 2}`}
+                        />
+                      )}
+                    </Svg>
+                    <View style={styles.donutCenter}>
+                      <Text style={styles.donutValue}>{stats.total.toLocaleString()}</Text>
+                      <Text style={styles.donutLabel}>total</Text>
+                    </View>
+                  </View>
+                );
+              })()}
 
               <View style={styles.ratioLegendRow}>
                 <View style={styles.legendItem}>
@@ -387,16 +421,28 @@ const createStyles = (colors: AppColors, insets: any) =>
     cardTotal: { fontSize: 56, fontWeight: '900', color: colors.text, letterSpacing: -1, marginTop: Spacing.four },
     cardTotalLabel: { fontSize: TextScale.sm, color: colors.textSecondary, fontWeight: '600', marginTop: -6, marginBottom: Spacing.four },
 
-    splitBarWrap: { width: '100%', marginBottom: Spacing.three },
-    splitBarTrack: {
-      width: '100%',
-      height: 16,
-      borderRadius: Radius.full,
-      overflow: 'hidden',
-      flexDirection: 'row',
-      gap: 2,
+    donutWrap: {
+      width: 152,
+      height: 152,
+      alignItems: 'center',
+      justifyContent: 'center',
+      marginBottom: Spacing.four,
     },
-    splitBarSegment: { height: '100%' },
+    donutCenter: {
+      position: 'absolute',
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    donutValue: {
+      fontSize: TextScale.lg,
+      fontWeight: '900',
+      color: colors.text,
+    },
+    donutLabel: {
+      fontSize: TextScale.xs,
+      fontWeight: '600',
+      color: colors.textMuted,
+    },
     monthBarCount: { fontSize: 9, fontWeight: '800', marginBottom: 3 },
 
     ratioLegendRow: { flexDirection: 'row', gap: Spacing.five, marginBottom: Spacing.six },

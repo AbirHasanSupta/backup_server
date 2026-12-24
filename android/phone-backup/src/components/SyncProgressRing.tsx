@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo } from 'react';
 import { View, Text, StyleSheet } from 'react-native';
+import Svg, { Circle } from 'react-native-svg';
 import Animated, {
   Easing,
+  useAnimatedProps,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
@@ -13,8 +15,14 @@ import { AppColors, Radius, Shadows, Spacing, TextScale } from '@/constants/them
 import { AppIcon } from '@/components/AppIcon';
 import { useAppTheme } from '@/hooks/use-app-theme';
 
+const AnimatedCircle = Animated.createAnimatedComponent(Circle);
+
 const RING_SIZE = 226;
 const INNER_SIZE = 176;
+const SVG_SIZE = RING_SIZE - 8;
+const STROKE_WIDTH = 7;
+const ARC_RADIUS = (SVG_SIZE - STROKE_WIDTH) / 2;
+const CIRCUMFERENCE = 2 * Math.PI * ARC_RADIUS;
 
 export type SyncPhase = 'scanning' | 'checking' | 'uploading' | 'stopping' | 'idle';
 
@@ -40,41 +48,55 @@ export function SyncProgressRing({
   const { colors } = useAppTheme();
   const reducedMotion = useReducedMotion();
   const styles = useMemo(() => createStyles(colors), [colors]);
+
   const pulse = useSharedValue(1);
   const sweep = useSharedValue(0);
   const glow = useSharedValue(0);
-  const activeSV = useSharedValue(isActive ? 1 : 0);
+  const progressSV = useSharedValue(0);
+
+  const isDeterminate = isActive && (phase === 'checking' || phase === 'uploading' || phase === 'stopping');
+  const clampedPct = Math.max(0, Math.min(100, progress));
 
   useEffect(() => {
-    activeSV.value = withTiming(isActive ? 1 : 0, { duration: reducedMotion ? 0 : 200 });
+    progressSV.value = withTiming(isDeterminate ? clampedPct / 100 : 0, {
+      duration: reducedMotion ? 0 : 280,
+      easing: Easing.out(Easing.cubic),
+    });
+  }, [clampedPct, isDeterminate, progressSV, reducedMotion]);
+
+  useEffect(() => {
     if (isActive && phase !== 'stopping' && !reducedMotion) {
       pulse.value = withRepeat(
         withSequence(
-          withTiming(1.06, { duration: 800, easing: Easing.inOut(Easing.ease) }),
-          withTiming(1, { duration: 800, easing: Easing.inOut(Easing.ease) })
+          withTiming(1.05, { duration: 900, easing: Easing.inOut(Easing.ease) }),
+          withTiming(1, { duration: 900, easing: Easing.inOut(Easing.ease) }),
         ),
         -1,
-        true
-      );
-      sweep.value = withRepeat(
-        withTiming(360, { duration: 1400, easing: Easing.linear }),
-        -1,
-        false
+        true,
       );
       glow.value = withRepeat(
         withSequence(
           withTiming(1, { duration: 1200, easing: Easing.inOut(Easing.ease) }),
-          withTiming(0.4, { duration: 1200, easing: Easing.inOut(Easing.ease) })
+          withTiming(0.35, { duration: 1200, easing: Easing.inOut(Easing.ease) }),
         ),
         -1,
-        true
+        true,
       );
+      if (!isDeterminate) {
+        sweep.value = withRepeat(
+          withTiming(360, { duration: 1300, easing: Easing.linear }),
+          -1,
+          false,
+        );
+      } else {
+        sweep.value = withTiming(0, { duration: 240 });
+      }
     } else {
-      pulse.value = withTiming(1, { duration: reducedMotion ? 0 : 300 });
-      sweep.value = withTiming(0, { duration: reducedMotion ? 0 : 300 });
-      glow.value = withTiming(0, { duration: reducedMotion ? 0 : 300 });
+      pulse.value = withTiming(1, { duration: reducedMotion ? 0 : 280 });
+      sweep.value = withTiming(0, { duration: reducedMotion ? 0 : 240 });
+      glow.value = withTiming(0, { duration: reducedMotion ? 0 : 280 });
     }
-  }, [isActive, phase, reducedMotion, pulse, sweep, glow, activeSV]);
+  }, [isActive, isDeterminate, phase, reducedMotion, pulse, sweep, glow]);
 
   const pulseStyle = useAnimatedStyle(() => ({
     transform: [{ scale: pulse.value }],
@@ -82,15 +104,24 @@ export function SyncProgressRing({
 
   const sweepStyle = useAnimatedStyle(() => ({
     transform: [{ rotate: `${sweep.value}deg` }],
-    opacity: activeSV.value,
   }));
 
   const glowStyle = useAnimatedStyle(() => ({
-    opacity: glow.value * 0.3,
+    opacity: glow.value * 0.28,
     transform: [{ scale: 1 + glow.value * 0.08 }],
   }));
 
-  const progressPct = Math.max(0, Math.min(100, Math.round(progress)));
+  const animatedArcProps = useAnimatedProps(() => ({
+    strokeDashoffset: CIRCUMFERENCE * (1 - progressSV.value),
+  }));
+
+  const progressPct = Math.round(clampedPct);
+  const arcColor =
+    phase === 'stopping'
+      ? colors.warning
+      : isActive
+        ? colors.primary
+        : colors.success;
 
   const label = (() => {
     if (!isActive) return 'Ready to back up';
@@ -103,16 +134,68 @@ export function SyncProgressRing({
 
   return (
     <View style={styles.container}>
-      {isActive && <Animated.View style={[styles.outerGlow, glowStyle]} />}
-      <Animated.View style={[styles.halo, pulseStyle]} />
-      <Animated.View style={[styles.sweep, sweepStyle]} />
+      <Animated.View style={[styles.outerGlow, glowStyle]} pointerEvents="none" />
+      <Animated.View style={[styles.halo, pulseStyle]} pointerEvents="none" />
+
       <View style={styles.ring}>
+        {/* True SVG progress arc (determinate while uploading/checking, rotating sweep while scanning) */}
+        <Animated.View style={[styles.svgWrap, !isDeterminate && isActive ? sweepStyle : undefined]} pointerEvents="none">
+          <Svg width={SVG_SIZE} height={SVG_SIZE}>
+            <Circle
+              cx={SVG_SIZE / 2}
+              cy={SVG_SIZE / 2}
+              r={ARC_RADIUS}
+              stroke={colors.surfaceBorder}
+              strokeWidth={STROKE_WIDTH}
+              fill="none"
+            />
+            {isDeterminate ? (
+              <AnimatedCircle
+                cx={SVG_SIZE / 2}
+                cy={SVG_SIZE / 2}
+                r={ARC_RADIUS}
+                stroke={arcColor}
+                strokeWidth={STROKE_WIDTH}
+                strokeLinecap="round"
+                fill="none"
+                strokeDasharray={`${CIRCUMFERENCE} ${CIRCUMFERENCE}`}
+                animatedProps={animatedArcProps}
+                rotation={-90}
+                origin={`${SVG_SIZE / 2}, ${SVG_SIZE / 2}`}
+              />
+            ) : isActive ? (
+              <Circle
+                cx={SVG_SIZE / 2}
+                cy={SVG_SIZE / 2}
+                r={ARC_RADIUS}
+                stroke={arcColor}
+                strokeWidth={STROKE_WIDTH}
+                strokeLinecap="round"
+                fill="none"
+                strokeDasharray={`${CIRCUMFERENCE * 0.28} ${CIRCUMFERENCE}`}
+                rotation={-90}
+                origin={`${SVG_SIZE / 2}, ${SVG_SIZE / 2}`}
+              />
+            ) : (
+              <Circle
+                cx={SVG_SIZE / 2}
+                cy={SVG_SIZE / 2}
+                r={ARC_RADIUS}
+                stroke={colors.success}
+                strokeWidth={STROKE_WIDTH - 2}
+                strokeOpacity={0.35}
+                fill="none"
+              />
+            )}
+          </Svg>
+        </Animated.View>
+
         <View style={styles.inner}>
           <View style={styles.iconWrap}>
             <AppIcon
               androidName={phase === 'stopping' ? 'hourglass_top' : isActive ? 'sync' : 'cloud_done'}
               iosName={phase === 'stopping' ? 'hourglass' : isActive ? 'arrow.triangle.2.circlepath' : 'checkmark.icloud'}
-              color={phase === 'stopping' ? colors.warning : isActive ? colors.primary : colors.success}
+              color={arcColor}
               size={30}
               fallback={phase === 'stopping' ? 'S' : isActive ? 'S' : 'OK'}
             />
@@ -157,22 +240,17 @@ const createStyles = (colors: AppColors) => StyleSheet.create({
     borderRadius: RING_SIZE / 2,
     backgroundColor: colors.primaryGlow,
   },
-  sweep: {
+  svgWrap: {
     position: 'absolute',
-    width: RING_SIZE - 10,
-    height: RING_SIZE - 10,
-    borderRadius: (RING_SIZE - 10) / 2,
-    borderWidth: 3,
-    borderColor: colors.transparent,
-    borderTopColor: colors.primary,
-    borderRightColor: colors.primaryLight,
+    width: SVG_SIZE,
+    height: SVG_SIZE,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   ring: {
-    width: RING_SIZE - 16,
-    height: RING_SIZE - 16,
-    borderRadius: (RING_SIZE - 16) / 2,
-    borderWidth: 1,
-    borderColor: colors.surfaceBorder,
+    width: SVG_SIZE,
+    height: SVG_SIZE,
+    borderRadius: SVG_SIZE / 2,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: colors.surface,
