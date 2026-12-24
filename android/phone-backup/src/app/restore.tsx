@@ -1724,6 +1724,8 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
   const [feedLoadingMore, setFeedLoadingMore] = useState(false);
   const [manageGroupItem, setManageGroupItem] = useState<RemoteFile | null>(null);
   const [feedDeviceFilter, setFeedDeviceFilter] = useState<{ id: string; name: string } | null>(null);
+  const [newPostsPending, setNewPostsPending] = useState(false);
+  const scrollYRef = useRef(0);
 
   const openDeviceFeed = useCallback((deviceId: string, deviceName: string) => {
     if (!deviceId) return;
@@ -2562,6 +2564,9 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
             }
             return [mapped, ...prev];
           });
+          if (scrollYRef.current > 240) {
+            setNewPostsPending(true);
+          }
         }
         fetchingRef.current = false;
         void handleFetch({ quiet: true, ignoreOffline: true, preserveSelection: true });
@@ -2589,6 +2594,9 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
             }
             return [mapped, ...prev];
           });
+          if (scrollYRef.current > 240) {
+            setNewPostsPending(true);
+          }
         }
         fetchingRef.current = false;
         void handleFetch({ quiet: true, ignoreOffline: true, preserveSelection: true });
@@ -4372,7 +4380,16 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
           !isFeedMode && libraryViewMode === 'grid' && styles.gridListContent,
         ]}
         showsVerticalScrollIndicator={false}
-        onScroll={isDownloading ? undefined : onListScroll}
+        onScroll={isDownloading ? undefined : (e) => {
+          onListScroll(e);
+          if (isFeedMode) {
+            const y = e?.nativeEvent?.contentOffset?.y ?? 0;
+            scrollYRef.current = y;
+            if (y < 120 && newPostsPending) {
+              setNewPostsPending(false);
+            }
+          }
+        }}
         onScrollEndDrag={isDownloading ? undefined : onListScrollEndDrag}
         onMomentumScrollEnd={isDownloading ? undefined : onListMomentumScrollEnd}
         scrollEventThrottle={16}
@@ -4900,6 +4917,41 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
           </Pressable>
         </Pressable>
       </Modal>
+
+      {/* Floating "New posts" pill when live shares arrive while scrolled down */}
+      {isFeedMode && newPostsPending && (
+        <TouchableOpacity
+          activeOpacity={0.88}
+          onPress={() => {
+            hapticLight();
+            setNewPostsPending(false);
+            scrollYRef.current = 0;
+            expandHeader(0);
+            listRef.current?.scrollToOffset({ offset: 0, animated: true });
+          }}
+          style={{
+            position: 'absolute',
+            top: Math.max(insets.top, 12) + 84,
+            alignSelf: 'center',
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 6,
+            paddingHorizontal: Spacing.four,
+            paddingVertical: 9,
+            borderRadius: Radius.full,
+            backgroundColor: colors.primary,
+            ...Shadows.soft,
+            zIndex: 35,
+          }}
+          accessibilityRole="button"
+          accessibilityLabel="New posts available. Tap to scroll to top."
+        >
+          <AppIcon androidName="arrow_upward" iosName="arrow.up" color={colors.white} size={15} />
+          <Text style={{ color: colors.white, fontSize: TextScale.xs, fontWeight: '800' }}>
+            New posts
+          </Text>
+        </TouchableOpacity>
+      )}
 
       {/* Reactors list on a feed item */}
       <ReactorsListSheet

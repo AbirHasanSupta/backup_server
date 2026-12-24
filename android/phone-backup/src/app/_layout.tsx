@@ -1,6 +1,14 @@
-import { Tabs, useRouter } from 'expo-router';
-import { useEffect, useMemo } from 'react';
-import { Platform, View, StyleSheet } from 'react-native';
+import { Tabs, usePathname, useRouter } from 'expo-router';
+import { useEffect, useMemo, useState } from 'react';
+import { DeviceEventEmitter, Platform, View, StyleSheet } from 'react-native';
+import {
+  useFonts,
+  Inter_400Regular,
+  Inter_500Medium,
+  Inter_600SemiBold,
+  Inter_700Bold,
+  Inter_800ExtraBold,
+} from '@expo-google-fonts/inter';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -42,6 +50,7 @@ import {
   todayStr as streakTodayStr,
 } from '../../streak';
 import { syncWidgetServerConfig } from '../../widget';
+import { getPendingBackupSummary } from '../../pendingBackup';
 import { AppColors, Radius, Shadows, TextScale } from '@/constants/theme';
 import { AppIcon } from '@/components/AppIcon';
 import { AppThemeProvider, useAppTheme } from '@/hooks/use-app-theme';
@@ -64,11 +73,13 @@ type TabIconProps = {
   /** iOS SF Symbol name for the active (filled) state — typically the `.fill` variant */
   iosNameFocused?: string;
   focused: boolean;
+  showDot?: boolean;
+  dotColor?: string;
   colors: AppColors;
   styles: ReturnType<typeof createStyles>;
 };
 
-function TabIcon({ androidName, androidNameFocused, iosName, iosNameFocused, focused, colors, styles }: TabIconProps) {
+function TabIcon({ androidName, androidNameFocused, iosName, iosNameFocused, focused, showDot = false, dotColor, colors, styles }: TabIconProps) {
   const scale = useSharedValue(focused ? 1 : 0);
 
   useEffect(() => {
@@ -94,6 +105,14 @@ function TabIcon({ androidName, androidNameFocused, iosName, iosNameFocused, foc
         weight={focused ? 'bold' : 'regular'}
         fallback="*"
       />
+      {showDot && (
+        <View
+          style={[
+            styles.tabBadgeDot,
+            { backgroundColor: dotColor ?? colors.primary, borderColor: colors.surface },
+          ]}
+        />
+      )}
     </Animated.View>
   );
 }
@@ -186,6 +205,15 @@ async function checkAndNotifyStreakRisk() {
 }
 
 export default function RootLayout() {
+  // Load Inter asynchronously without blocking startup if fonts take a moment.
+  useFonts({
+    Inter_400Regular,
+    Inter_500Medium,
+    Inter_600SemiBold,
+    Inter_700Bold,
+    Inter_800ExtraBold,
+  });
+
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <SafeAreaProvider>
@@ -205,6 +233,34 @@ function RootLayoutContent() {
   const insets = useSafeAreaInsets();
   const styles = useMemo(() => createStyles(colors, insets.bottom), [colors, insets.bottom]);
   const router = useRouter();
+  const pathname = usePathname();
+  const [hasPendingFiles, setHasPendingFiles] = useState(false);
+  const [hasNewFeedPosts, setHasNewFeedPosts] = useState(false);
+
+  useEffect(() => {
+    const refreshPendingDot = () => {
+      getPendingBackupSummary()
+        .then((s) => setHasPendingFiles((s?.count ?? 0) > 0))
+        .catch(() => {});
+    };
+    refreshPendingDot();
+    const s1 = DeviceEventEmitter.addListener('pending-backup-updated', refreshPendingDot);
+    const s2 = DeviceEventEmitter.addListener('sync-completed', refreshPendingDot);
+    const s3 = DeviceEventEmitter.addListener('feed_updated', () => setHasNewFeedPosts(true));
+    const s4 = DeviceEventEmitter.addListener('p2p-share-received', () => setHasNewFeedPosts(true));
+    return () => {
+      s1.remove();
+      s2.remove();
+      s3.remove();
+      s4.remove();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (pathname === '/feed') {
+      setHasNewFeedPosts(false);
+    }
+  }, [pathname]);
 
   useEffect(() => {
     (async () => {
@@ -313,13 +369,15 @@ function RootLayoutContent() {
           name="index"
           options={{
             title: 'Backup',
-            tabBarAccessibilityLabel: 'Backup dashboard tab',
+            tabBarAccessibilityLabel: hasPendingFiles ? 'Backup dashboard tab, new files pending' : 'Backup dashboard tab',
             tabBarIcon: ({ focused }) => (
               <TabIcon
                 androidName="cloud_upload"
                 iosName="icloud.and.arrow.up"
                 iosNameFocused="icloud.and.arrow.up.fill"
                 focused={focused}
+                showDot={hasPendingFiles && !focused}
+                dotColor={colors.warning}
                 colors={colors}
                 styles={styles}
               />
@@ -365,13 +423,15 @@ function RootLayoutContent() {
           name="feed"
           options={{
             title: 'Feed',
-            tabBarAccessibilityLabel: 'Shared feed tab',
+            tabBarAccessibilityLabel: hasNewFeedPosts ? 'Shared feed tab, new posts' : 'Shared feed tab',
             tabBarIcon: ({ focused }) => (
               <TabIcon
                 androidName="dynamic_feed"
                 iosName="heart.text.square"
                 iosNameFocused="heart.text.square.fill"
                 focused={focused}
+                showDot={hasNewFeedPosts && !focused}
+                dotColor={colors.accentPink}
                 colors={colors}
                 styles={styles}
               />
@@ -482,6 +542,16 @@ const createStyles = (colors: AppColors, bottomInset: number) => StyleSheet.crea
     width: 42,
     height: 32,
     borderRadius: Radius.full,
+    position: 'relative',
+  },
+  tabBadgeDot: {
+    position: 'absolute',
+    top: 3,
+    right: 6,
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    borderWidth: 1.5,
   },
   tabLabel: {
     fontSize: TextScale.xs,

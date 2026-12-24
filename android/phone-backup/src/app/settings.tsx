@@ -10,6 +10,7 @@ import {
   TouchableOpacity,
   RefreshControl,
   Platform,
+  Linking,
   DeviceEventEmitter,
 } from 'react-native';
 import Constants from 'expo-constants';
@@ -1194,6 +1195,30 @@ export default function SettingsScreen() {
                 : mode === 'dark'
                   ? 'Always using the dark theme.'
                   : 'Always using the light theme.'}
+            </Text>
+          </SettingsCard>
+        </Animated.View>
+
+        <Animated.View entering={FadeInDown.duration(300).delay(450)}>
+          <SectionHeader title="Background & Reliability" styles={styles} />
+          <SettingsCard styles={styles}>
+            <AnimatedPressable
+              style={styles.outlineBtn}
+              onPress={() => {
+                hapticLight();
+                Linking.openSettings().catch(() => {
+                  showToast({ type: 'error', message: 'Could not open system settings.' });
+                });
+              }}
+              scaleDown={0.96}
+              accessibilityRole="button"
+              accessibilityLabel="Open Android app settings for battery and notifications"
+            >
+              <AppIcon androidName="battery_saver" iosName="battery.100" color={colors.primary} size={18} />
+              <Text style={styles.outlineBtnText}>Battery &amp; notification settings</Text>
+            </AnimatedPressable>
+            <Text style={styles.hintText}>
+              To keep auto-backup reliable on Samsung, Xiaomi, or OnePlus phones, set Battery to Unrestricted and allow notifications.
             </Text>
           </SettingsCard>
         </Animated.View>
