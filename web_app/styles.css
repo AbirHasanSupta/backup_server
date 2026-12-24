@@ -2052,10 +2052,10 @@ html[data-theme="light"] .category-pill.active {
 .reel-unit {
   flex: 0 0 calc(100% - 4px);
   height: calc(100% - 4px);
-  width: min(100%, 980px);
+  width: 100%;
   min-height: 0;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(165px, 205px);
+  grid-template-columns: minmax(140px, 1fr) minmax(0, calc(var(--reel-player-max-height) * 0.5625)) minmax(140px, 1fr);
   gap: 16px;
   align-items: center;
   margin: 0 auto;
@@ -2064,12 +2064,13 @@ html[data-theme="light"] .category-pill.active {
 }
 
 .reel-media {
+  grid-column: 2;
   height: 100%;
   width: 100%;
   min-width: 0;
   display: flex;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: center;
 }
 
 .reel-card {
@@ -2078,7 +2079,7 @@ html[data-theme="light"] .category-pill.active {
   width: min(100%, calc(var(--reel-player-max-height) * 0.5625)) !important;
   max-width: 100% !important;
   height: auto !important;
-  max-height: var(--reel-player-max-height) !important;
+  max-height: min(100%, var(--reel-player-max-height)) !important;
   aspect-ratio: 9 / 16 !important;
   min-height: 0 !important;
   scroll-snap-align: none !important;
@@ -2349,7 +2350,11 @@ html[data-theme="light"] .category-pill.active {
 }
 
 .reel-sidebar {
+  grid-column: 3;
   height: 100%;
+  width: 100%;
+  max-width: 205px;
+  justify-self: start;
   min-width: 0;
   display: flex;
   flex-direction: column;
@@ -4190,6 +4195,15 @@ html[data-theme="light"] .toast::before {
     grid-template-columns: minmax(0, 1fr) minmax(145px, 175px);
     gap: 12px;
   }
+  #content.reels-mode .reel-media {
+    grid-column: 1;
+    justify-content: flex-end;
+  }
+  #content.reels-mode .reel-sidebar {
+    grid-column: 2;
+    max-width: none;
+    justify-self: stretch;
+  }
 }
 
 @media (max-width: 760px) {
@@ -4370,6 +4384,7 @@ html[data-theme="light"] .toast::before {
   }
 
   #content.reels-mode .reel-media {
+    grid-column: 1;
     min-height: 0;
     justify-content: center;
     align-items: center;
@@ -4403,7 +4418,10 @@ html[data-theme="light"] .toast::before {
   }
 
   #content.reels-mode .reel-sidebar {
+    grid-column: 1;
     width: min(100%, 680px);
+    max-width: none;
+    justify-self: center;
     height: auto;
     max-height: 96px;
     flex-direction: row;
@@ -4464,8 +4482,9 @@ html[data-theme="light"] .toast::before {
 
   .reel-library-nav { width: 34px; height: 38px; font-size: 22px; }
   .reel-library-player .reel-unit { grid-template-columns: minmax(0, 1fr) 100px; gap: 6px; }
+  .reel-library-player .reel-media { grid-column: 1; justify-content: center; }
   .reel-library-player .reel-card { width: min(100%, calc((100dvh - 110px) * 0.5625)) !important; border-radius: 12px !important; }
-  .reel-library-player .reel-sidebar { padding: 8px 0 4px; gap: 6px; }
+  .reel-library-player .reel-sidebar { grid-column: 2; max-width: none; justify-self: stretch; padding: 8px 0 4px; gap: 6px; }
 }
 
 @media (max-width: 440px) {
@@ -4821,19 +4840,20 @@ html[data-theme="light"] .preview-error p { color: #6e6e73; }
 }
 .reel-library-player::-webkit-scrollbar { display: none; }
 .reel-library-player .reel-unit {
-  flex: 0 0 100%; height: 100%; width: min(100%, 980px); min-height: 0;
-  display: grid; grid-template-columns: minmax(0, 1fr) minmax(165px, 205px);
+  flex: 0 0 100%; height: 100%; width: 100%; min-height: 0;
+  display: grid; grid-template-columns: minmax(140px, 1fr) minmax(0, calc(var(--reel-player-max-height) * .5625)) minmax(140px, 1fr);
   gap: 16px; align-items: center; margin: 0 auto;
   scroll-snap-align: start; scroll-snap-stop: always;
 }
-.reel-library-player .reel-media { height: 100%; min-width: 0; display: flex; justify-content: flex-end; align-items: center; }
+.reel-library-player .reel-media { grid-column: 2; height: 100%; width: 100%; min-width: 0; display: flex; justify-content: center; align-items: center; }
 .reel-library-player .reel-card {
   flex: 0 1 auto !important; width: min(100%, calc(var(--reel-player-max-height) * .5625)) !important;
-  max-width: 100% !important; height: auto !important; max-height: var(--reel-player-max-height) !important;
+  max-width: 100% !important; height: auto !important; max-height: min(100%, var(--reel-player-max-height)) !important;
   aspect-ratio: 9 / 16 !important; min-height: 0 !important; border-radius: 16px !important;
 }
 .reel-library-player .reel-sidebar {
-  height: 100%; min-width: 0; display: flex; flex-direction: column; align-items: flex-start;
+  grid-column: 3; height: 100%; width: 100%; max-width: 205px; justify-self: start; min-width: 0;
+  display: flex; flex-direction: column; align-items: flex-start;
   justify-content: flex-end; gap: 12px; padding: 6px 2px 14px; overflow: hidden;
 }
 .reel-library-close {
@@ -4851,14 +4871,14 @@ html[data-theme="light"] .preview-error p { color: #6e6e73; }
 @media (max-width: 760px) {
   .reel-library-player { --reel-player-max-height: calc(100dvh - 110px); padding: 0 6px; }
   .reel-library-player .reel-unit { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; gap: 4px; }
-  .reel-library-player .reel-media { min-height: 0; justify-content: center; align-items: center; }
+  .reel-library-player .reel-media { grid-column: 1; min-height: 0; justify-content: center; align-items: center; }
   .reel-library-player .reel-card {
     width: min(calc(100vw - 20px), calc(var(--reel-player-max-height) * .5625)) !important;
     max-width: min(calc(100vw - 20px), calc(var(--reel-player-max-height) * .5625)) !important;
     max-height: var(--reel-player-max-height) !important; border-radius: 12px !important;
   }
   .reel-library-player .reel-sidebar {
-    width: min(100%, 680px); height: auto; max-height: 96px; flex-direction: row; align-items: center;
+    grid-column: 1; width: min(100%, 680px); max-width: none; justify-self: center; height: auto; max-height: 96px; flex-direction: row; align-items: center;
     gap: 8px; padding: 4px 6px max(6px, env(safe-area-inset-bottom));
   }
   .reel-library-player .reel-info { min-width: 0; flex: 1 1 auto; max-height: 80px; overflow: hidden; }

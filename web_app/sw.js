@@ -1,4 +1,4 @@
-const CACHE_NAME = 'pb-cache-v30';
+const CACHE_NAME = 'pb-cache-v32';
 const APP_SHELL = [
   '/app/',
   '/app/styles.css',

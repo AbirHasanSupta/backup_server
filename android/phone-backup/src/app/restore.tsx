@@ -471,6 +471,35 @@ function flattenVisibleRows(nodes: TreeNode[], depth: number, expandedKeys: Set<
   }
 }
 
+type GridBreadcrumb = { key: string; label: string; depth: number };
+
+const ROOT_BREADCRUMB: GridBreadcrumb = { key: '__root__', label: 'All', depth: 0 };
+
+function resolveGridBreadcrumbs(root: TreeNode | null, gridPath: string[]): GridBreadcrumb[] {
+  if (!root) return [ROOT_BREADCRUMB];
+  const crumbs: GridBreadcrumb[] = [ROOT_BREADCRUMB];
+  let current = root;
+  for (let i = 0; i < gridPath.length; i++) {
+    const key = gridPath[i];
+    const child = current.children.find(entry => entry.key === key && entry.isFolder);
+    if (!child) return [ROOT_BREADCRUMB];
+    crumbs.push({ key: child.key, label: child.name, depth: i + 1 });
+    current = child;
+  }
+  return crumbs;
+}
+
+function resolveGridFolder(root: TreeNode | null, gridPath: string[]): TreeNode | null {
+  if (!root) return null;
+  let current = root;
+  for (const key of gridPath) {
+    const child = current.children.find(entry => entry.key === key && entry.isFolder);
+    if (!child) return root;
+    current = child;
+  }
+  return current;
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Sort helpers
 // ─────────────────────────────────────────────────────────────────────────────
@@ -2264,6 +2293,12 @@ function SourceSelector({
   const driveApiKeyRef = useRef(driveApiKey);
   const [driveBusy, setDriveBusy] = useState(false);
   const selectedSource = sharedSources.find(s => s.id === selectedSourceId);
+  const isDriveSource = (src: SharedSource) =>
+    Boolean(src.local || src.drive_folder_id || src.type === 'google_drive' || src.type === 'drive');
+  const openDriveModal = () => {
+    setShowSourceMenu(false);
+    setShowDriveModal(true);
+  };
 
   useEffect(() => {
     driveApiKeyRef.current = driveApiKey;
@@ -2285,22 +2320,31 @@ function SourceSelector({
   if (!showModeSwitch) return null;
 
   return (
-    <View style={[srcStyles.container, { backgroundColor: colors.surface, borderBottomColor: colors.surfaceBorder }]}>
-      <View style={srcStyles.pillRow}>
+    <View style={srcStyles.container}>
+      <View
+        style={[
+          srcStyles.segmentedTrack,
+          { backgroundColor: colors.surface, borderColor: colors.surfaceBorder },
+        ]}
+      >
         <TouchableOpacity
           onPress={() => {
             setShowSourceMenu(false);
             onModeChange('phone');
           }}
           style={[
-            srcStyles.pill,
-            { borderColor: mode === 'phone' ? colors.primary : colors.surfaceBorder,
-              backgroundColor: mode === 'phone' ? colors.primarySoft : 'transparent' },
+            srcStyles.segment,
+            mode === 'phone' && {
+              backgroundColor: colors.primarySoft,
+              borderColor: colors.primary,
+            },
           ]}
           activeOpacity={0.75}
+          accessibilityRole="button"
+          accessibilityState={{ selected: mode === 'phone' }}
         >
           <AppIcon androidName="smartphone" iosName="iphone" color={mode === 'phone' ? colors.primary : colors.textSecondary} size={14} />
-          <Text style={[srcStyles.pillText, { color: mode === 'phone' ? colors.primary : colors.textSecondary }]}>
+          <Text style={[srcStyles.segmentText, { color: mode === 'phone' ? colors.primary : colors.textSecondary }]} numberOfLines={1}>
             Phone Backups
           </Text>
         </TouchableOpacity>
@@ -2310,14 +2354,18 @@ function SourceSelector({
             onModeChange('shared');
           }}
           style={[
-            srcStyles.pill,
-            { borderColor: mode === 'shared' ? colors.primary : colors.surfaceBorder,
-              backgroundColor: mode === 'shared' ? colors.primarySoft : 'transparent' },
+            srcStyles.segment,
+            mode === 'shared' && {
+              backgroundColor: colors.primarySoft,
+              borderColor: colors.primary,
+            },
           ]}
           activeOpacity={0.75}
+          accessibilityRole="button"
+          accessibilityState={{ selected: mode === 'shared' }}
         >
           <AppIcon androidName="folder_open" iosName="folder" color={mode === 'shared' ? colors.primary : colors.textSecondary} size={14} />
-          <Text style={[srcStyles.pillText, { color: mode === 'shared' ? colors.primary : colors.textSecondary }]}>
+          <Text style={[srcStyles.segmentText, { color: mode === 'shared' ? colors.primary : colors.textSecondary }]} numberOfLines={1}>
             Shared Folders
           </Text>
         </TouchableOpacity>
@@ -2325,87 +2373,152 @@ function SourceSelector({
 
       {mode === 'shared' && (
         <View style={srcStyles.sourceRow}>
-          <TouchableOpacity
-            style={[srcStyles.addDriveButton, { borderColor: colors.primary, backgroundColor: colors.primarySoft }]}
-            onPress={() => setShowDriveModal(true)}
-            activeOpacity={0.8}
-          >
-            <AppIcon androidName="add_link" iosName="link.badge.plus" color={colors.primary} size={16} />
-            <Text style={[srcStyles.addDriveText, { color: colors.primary }]}>Add Google Drive folder</Text>
-          </TouchableOpacity>
-          {isOffline && sharedSources.length === 0 ? (
-            <Text style={[srcStyles.noSourceText, { color: colors.textMuted }]}>
-              Connect to a server for its shared folders, or add a public Drive folder above.
-            </Text>
-          ) : isLoadingSources ? (
-            <View style={srcStyles.sourceLoadingRow}>
-              <ActivityIndicator size="small" color={colors.primary} />
-              <Text style={[srcStyles.sourceLoadingText, { color: colors.textSecondary }]}>
-                Loading shared sources…
-              </Text>
+          {isLoadingSources ? (
+            <View style={srcStyles.sharedControlsRow}>
+              <View
+                style={[
+                  srcStyles.sourcePicker,
+                  srcStyles.sourceLoadingBox,
+                  { backgroundColor: colors.surface, borderColor: colors.surfaceBorder },
+                ]}
+              >
+                <ActivityIndicator size="small" color={colors.primary} />
+                <Text style={[srcStyles.sourceLoadingText, { color: colors.textSecondary }]} numberOfLines={1}>
+                  Loading shared folders…
+                </Text>
+              </View>
+              <TouchableOpacity
+                style={[srcStyles.addDriveIconBtn, { borderColor: colors.primary, backgroundColor: colors.primarySoft }]}
+                onPress={openDriveModal}
+                activeOpacity={0.8}
+                accessibilityRole="button"
+                accessibilityLabel="Add Google Drive folder"
+              >
+                <AppIcon androidName="add_link" iosName="link.badge.plus" color={colors.primary} size={18} />
+              </TouchableOpacity>
             </View>
           ) : sharedSources.length === 0 ? (
-            <Text style={[srcStyles.noSourceText, { color: colors.textMuted }]}>
-              No shared folders configured. Add a server folder in Settings or add a public Drive folder above.
-            </Text>
+            <View style={srcStyles.emptySharedWrap}>
+              <TouchableOpacity
+                style={[srcStyles.addDriveFullBtn, { borderColor: colors.primary, backgroundColor: colors.primarySoft }]}
+                onPress={openDriveModal}
+                activeOpacity={0.8}
+                accessibilityRole="button"
+                accessibilityLabel="Add Google Drive folder"
+              >
+                <AppIcon androidName="add_link" iosName="link.badge.plus" color={colors.primary} size={17} />
+                <Text style={[srcStyles.addDriveText, { color: colors.primary }]}>Add Google Drive folder</Text>
+              </TouchableOpacity>
+              <Text style={[srcStyles.noSourceText, { color: colors.textMuted }]}>
+                {isOffline
+                  ? 'Offline — connect to a server or add a public Drive folder.'
+                  : 'No server shared folders yet. Add one in Settings or link a Drive folder.'}
+              </Text>
+            </View>
           ) : (
             <>
-              {isOffline && (
-                <Text style={[srcStyles.noSourceText, { color: colors.textMuted }]}>
-                  Offline mode — showing Google Drive folders saved on this phone.
-                </Text>
-              )}
               <View style={srcStyles.sharedControlsRow}>
                 <TouchableOpacity
-                  style={[srcStyles.sourcePicker, { backgroundColor: colors.surfaceElevated, borderColor: colors.surfaceBorder }]}
+                  style={[
+                    srcStyles.sourcePicker,
+                    {
+                      backgroundColor: colors.surface,
+                      borderColor: showSourceMenu ? colors.primary : colors.surfaceBorder,
+                    },
+                  ]}
                   onPress={() => setShowSourceMenu(v => !v)}
                   activeOpacity={0.8}
+                  accessibilityRole="button"
+                  accessibilityLabel={selectedSource ? `Shared folder: ${selectedSource.label}` : 'Select a shared folder'}
+                  accessibilityState={{ expanded: showSourceMenu }}
                 >
-                  <AppIcon androidName="folder" iosName="folder.fill" color={colors.primary} size={16} />
+                  <AppIcon
+                    androidName={selectedSource && isDriveSource(selectedSource) ? 'cloud' : 'folder'}
+                    iosName={selectedSource && isDriveSource(selectedSource) ? 'cloud.fill' : 'folder.fill'}
+                    color={colors.primary}
+                    size={16}
+                  />
                   <Text style={[srcStyles.sourcePickerText, { color: colors.text }]} numberOfLines={1}>
                     {selectedSource ? selectedSource.label : 'Select a folder…'}
                   </Text>
-                  <AppIcon androidName={showSourceMenu ? 'expand_less' : 'expand_more'} iosName={showSourceMenu ? 'chevron.up' : 'chevron.down'} color={colors.textSecondary} size={18} />
+                  <AppIcon
+                    androidName={showSourceMenu ? 'expand_less' : 'expand_more'}
+                    iosName={showSourceMenu ? 'chevron.up' : 'chevron.down'}
+                    color={colors.textSecondary}
+                    size={18}
+                  />
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[srcStyles.addDriveIconBtn, { borderColor: colors.primary, backgroundColor: colors.primarySoft }]}
+                  onPress={openDriveModal}
+                  activeOpacity={0.8}
+                  accessibilityRole="button"
+                  accessibilityLabel="Add Google Drive folder"
+                >
+                  <AppIcon androidName="add_link" iosName="link.badge.plus" color={colors.primary} size={18} />
                 </TouchableOpacity>
               </View>
 
+              {isOffline && (
+                <Text style={[srcStyles.offlineSourceHint, { color: colors.textMuted }]} numberOfLines={1}>
+                  Offline · showing Google Drive folders saved on this phone
+                </Text>
+              )}
+
               {showSourceMenu && (
-                <View style={[srcStyles.sourceMenu, { backgroundColor: colors.surface, borderColor: colors.surfaceBorder }]}>
-                  {sharedSources.map(src => (
-                    <View
-                      key={src.id}
-                      style={[
-                        srcStyles.sourceMenuItem,
-                        src.id === selectedSourceId && { backgroundColor: colors.primarySoft },
-                      ]}
-                    >
-                      <TouchableOpacity
-                        style={srcStyles.sourceMenuSelect}
-                        onPress={() => {
-                          onSourceSelect(src);
-                          setShowSourceMenu(false);
-                        }}
-                        activeOpacity={0.75}
-                      >
-                        <AppIcon androidName="folder" iosName="folder.fill" color={src.id === selectedSourceId ? colors.primary : colors.textSecondary} size={16} />
-                        <Text style={[srcStyles.sourceMenuItemText, { color: src.id === selectedSourceId ? colors.primary : colors.text }]} numberOfLines={1}>
-                          {src.label}
-                        </Text>
-                        {src.id === selectedSourceId && (
-                          <AppIcon androidName="check" iosName="checkmark" color={colors.primary} size={14} />
-                        )}
-                      </TouchableOpacity>
-                      {src.local && (
-                        <TouchableOpacity
-                          onPress={() => onRemoveDriveFolder(src)}
-                          style={srcStyles.sourceRemove}
-                          accessibilityLabel={`Remove ${src.label} from this phone`}
+                <View style={[srcStyles.sourceMenu, { backgroundColor: colors.surfaceElevated, borderColor: colors.surfaceBorder }]}>
+                  <ScrollView style={srcStyles.sourceMenuScroll} nestedScrollEnabled showsVerticalScrollIndicator={false}>
+                    {sharedSources.map(src => {
+                      const active = src.id === selectedSourceId;
+                      const drive = isDriveSource(src);
+                      return (
+                        <View
+                          key={src.id}
+                          style={[
+                            srcStyles.sourceMenuItem,
+                            active && { backgroundColor: colors.primarySoft },
+                          ]}
                         >
-                          <AppIcon androidName="delete_outline" iosName="trash" color={colors.textMuted} size={16} />
-                        </TouchableOpacity>
-                      )}
-                    </View>
-                  ))}
+                          <TouchableOpacity
+                            style={srcStyles.sourceMenuSelect}
+                            onPress={() => {
+                              onSourceSelect(src);
+                              setShowSourceMenu(false);
+                            }}
+                            activeOpacity={0.75}
+                          >
+                            <AppIcon
+                              androidName={drive ? 'cloud' : 'folder'}
+                              iosName={drive ? 'cloud.fill' : 'folder.fill'}
+                              color={active ? colors.primary : colors.textSecondary}
+                              size={16}
+                            />
+                            <Text style={[srcStyles.sourceMenuItemText, { color: active ? colors.primary : colors.text }]} numberOfLines={1}>
+                              {src.label}
+                            </Text>
+                            {drive && (
+                              <View style={[srcStyles.sourceTypeBadge, { borderColor: active ? colors.primary : colors.surfaceBorder }]}>
+                                <Text style={[srcStyles.sourceTypeBadgeText, { color: active ? colors.primary : colors.textMuted }]}>Drive</Text>
+                              </View>
+                            )}
+                            {active && (
+                              <AppIcon androidName="check" iosName="checkmark" color={colors.primary} size={14} />
+                            )}
+                          </TouchableOpacity>
+                          {src.local && (
+                            <TouchableOpacity
+                              onPress={() => onRemoveDriveFolder(src)}
+                              style={srcStyles.sourceRemove}
+                              accessibilityRole="button"
+                              accessibilityLabel={`Remove ${src.label} from this phone`}
+                            >
+                              <AppIcon androidName="delete_outline" iosName="trash" color={colors.textMuted} size={16} />
+                            </TouchableOpacity>
+                          )}
+                        </View>
+                      );
+                    })}
+                  </ScrollView>
                 </View>
               )}
             </>
@@ -2482,28 +2595,50 @@ function SourceSelector({
 
 const srcStyles = StyleSheet.create({
   container: {
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    paddingBottom: Spacing.two,
-  },
-  pillRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.two,
-    paddingHorizontal: Spacing.four,
     paddingTop: Spacing.two,
   },
-  pill: {
+  segmentedTrack: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: Spacing.three,
-    paddingVertical: 7,
-    borderRadius: Radius.full,
-    borderWidth: 1.5,
+    marginHorizontal: Spacing.four,
+    padding: 3,
+    gap: 3,
+    borderRadius: Radius.md,
+    borderWidth: 1,
   },
-  pillText: { fontSize: TextScale.xs, fontWeight: '700' },
+  segment: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingHorizontal: Spacing.two,
+    paddingVertical: 7,
+    borderRadius: Radius.sm + 1,
+    borderWidth: 1,
+    borderColor: 'transparent',
+  },
+  segmentText: { fontSize: TextScale.xs, fontWeight: '700' },
   sourceRow: { paddingHorizontal: Spacing.four, paddingTop: Spacing.two },
-  addDriveButton: { alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 7, borderWidth: 1, borderRadius: Radius.md, paddingHorizontal: 11, paddingVertical: 8, marginBottom: Spacing.two },
+  emptySharedWrap: { gap: Spacing.one + 2 },
+  addDriveFullBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+    borderWidth: 1,
+    borderRadius: Radius.md,
+    paddingHorizontal: Spacing.three,
+    height: 40,
+  },
+  addDriveIconBtn: {
+    width: 40,
+    height: 40,
+    borderWidth: 1,
+    borderRadius: Radius.md,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   addDriveText: { fontSize: TextScale.xs, fontWeight: '700' },
   driveModalBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.55)', justifyContent: 'center', padding: 22 },
   driveModal: { borderWidth: 1, borderRadius: Radius.lg, padding: 20, gap: 12 },
@@ -2513,9 +2648,10 @@ const srcStyles = StyleSheet.create({
   driveInput: { borderWidth: 1, borderRadius: Radius.md, paddingHorizontal: 12, paddingVertical: 11, fontSize: 14 },
   driveModalActions: { flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center', gap: 8, marginTop: 4 },
   driveAction: { paddingHorizontal: 13, paddingVertical: 10, minWidth: 70, alignItems: 'center' },
-  sourceLoadingRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.two },
-  sourceLoadingText: { fontSize: TextScale.xs },
-  noSourceText: { fontSize: TextScale.xs, lineHeight: 18 },
+  sourceLoadingBox: { justifyContent: 'flex-start' },
+  sourceLoadingText: { fontSize: TextScale.xs, fontWeight: '600', flex: 1 },
+  noSourceText: { fontSize: TextScale.xs, lineHeight: 16 },
+  offlineSourceHint: { fontSize: TextScale.xs, fontWeight: '500', marginTop: Spacing.one },
   sharedControlsRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -2523,28 +2659,38 @@ const srcStyles = StyleSheet.create({
   },
   sourcePicker: {
     flex: 1,
+    height: 40,
     flexDirection: 'row',
     alignItems: 'center',
     gap: Spacing.two,
     borderWidth: 1,
     borderRadius: Radius.md,
     paddingHorizontal: Spacing.three,
-    paddingVertical: Spacing.two + 2,
   },
-  sourcePickerText: { flex: 1, fontSize: TextScale.sm, fontWeight: '500' },
+  sourcePickerText: { flex: 1, fontSize: TextScale.sm, fontWeight: '600' },
   sourceMenu: {
-    marginTop: Spacing.one,
+    marginTop: Spacing.one + 2,
     borderWidth: 1,
     borderRadius: Radius.md,
     overflow: 'hidden',
+  },
+  sourceMenuScroll: {
+    maxHeight: 220,
   },
   sourceMenuItem: {
     flexDirection: 'row',
     alignItems: 'center',
   },
-  sourceMenuSelect: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: Spacing.two, paddingHorizontal: Spacing.three, paddingVertical: Spacing.three },
-  sourceRemove: { paddingHorizontal: Spacing.three, paddingVertical: Spacing.three },
-  sourceMenuItemText: { flex: 1, fontSize: TextScale.sm, fontWeight: '500' },
+  sourceMenuSelect: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: Spacing.two, paddingHorizontal: Spacing.three, paddingVertical: Spacing.two + 2 },
+  sourceTypeBadge: {
+    borderWidth: 1,
+    borderRadius: Radius.sm,
+    paddingHorizontal: 5,
+    paddingVertical: 1,
+  },
+  sourceTypeBadgeText: { fontSize: 10, fontWeight: '700' },
+  sourceRemove: { paddingHorizontal: Spacing.three, paddingVertical: Spacing.two + 2 },
+  sourceMenuItemText: { flex: 1, fontSize: TextScale.sm, fontWeight: '600' },
   viewSwitcherWrap: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -2602,9 +2748,9 @@ function LibraryFilterBar({
   };
 
   return (
-    <View style={[filterStyles.wrap, isFeed && filterStyles.wrapFeed, { borderBottomColor: colors.surfaceBorder }]}>
+    <View style={[filterStyles.wrap, isFeed && filterStyles.wrapFeed]}>
       <View style={filterStyles.searchAndSortRow}>
-        <View style={[filterStyles.searchBox, { backgroundColor: colors.surfaceElevated, borderColor: colors.surfaceBorder }]}>
+        <View style={[filterStyles.searchBox, { backgroundColor: colors.surface, borderColor: colors.surfaceBorder }]}>
           <AppIcon androidName="search" iosName="magnifyingglass" color={colors.textMuted} size={16} />
           <TextInput
             style={[filterStyles.searchInput, { color: colors.text }]}
@@ -2625,12 +2771,41 @@ function LibraryFilterBar({
           )}
         </View>
 
+        {showMissingFilter && onToggleMissingOnly && (
+          <TouchableOpacity
+            onPress={onToggleMissingOnly}
+            disabled={missingDisabled}
+            activeOpacity={0.75}
+            style={[
+              filterStyles.iconToggleBtn,
+              missingOnly
+                ? { backgroundColor: colors.warningSoft, borderColor: colors.warningBorder }
+                : { backgroundColor: colors.surface, borderColor: colors.surfaceBorder },
+              missingDisabled && { opacity: 0.45 },
+            ]}
+            accessibilityRole="button"
+            accessibilityState={{ selected: missingOnly }}
+            accessibilityLabel="Filter files not on server disk"
+            accessibilityHint="Show only files recorded in DB that are missing from server disk"
+          >
+            <AppIcon
+              androidName="cloud_off"
+              iosName="icloud.slash"
+              color={missingOnly ? colors.warning : colors.textSecondary}
+              size={18}
+            />
+            {missingOnly && (
+              <View style={[filterStyles.activeDot, { backgroundColor: colors.warning }]} />
+            )}
+          </TouchableOpacity>
+        )}
+
         <TouchableOpacity
           onPress={() => setShowSortMenu(visible => !visible)}
           style={[
             filterStyles.sortButton,
             {
-              backgroundColor: showSortMenu ? colors.primarySoft : colors.surfaceElevated,
+              backgroundColor: showSortMenu ? colors.primarySoft : colors.surface,
               borderColor: showSortMenu ? colors.primary : colors.surfaceBorder,
             },
           ]}
@@ -2689,49 +2864,6 @@ function LibraryFilterBar({
         </View>
       )}
 
-      {showMissingFilter && onToggleMissingOnly && (
-        <View style={filterStyles.quickFilterRow}>
-          <TouchableOpacity
-            onPress={onToggleMissingOnly}
-            disabled={missingDisabled}
-            activeOpacity={0.75}
-            style={[
-              filterStyles.filterChip,
-              missingOnly
-                ? { backgroundColor: colors.warningSoft, borderColor: colors.warningBorder }
-                : { backgroundColor: colors.surfaceElevated, borderColor: colors.surfaceBorder },
-              missingDisabled && { opacity: 0.45 },
-            ]}
-            accessibilityRole="button"
-            accessibilityState={{ selected: missingOnly }}
-            accessibilityLabel="Filter files not on server disk"
-          >
-            <AppIcon
-              androidName="cloud_off"
-              iosName="icloud.slash"
-              color={missingOnly ? colors.warning : colors.textSecondary}
-              size={14}
-            />
-            <Text
-              style={[
-                filterStyles.filterChipText,
-                { color: missingOnly ? colors.warning : colors.textSecondary },
-              ]}
-            >
-              Not on disk
-            </Text>
-            {missingOnly && (
-              <View style={[filterStyles.filterChipDot, { backgroundColor: colors.warning }]} />
-            )}
-          </TouchableOpacity>
-          {missingOnly && (
-            <Text style={[filterStyles.missingHintText, { color: colors.textMuted }]} numberOfLines={1}>
-              In DB only · missing from disk
-            </Text>
-          )}
-        </View>
-      )}
-
       {isFiltering && (
         <Text style={[filterStyles.matchLabel, { color: colors.textMuted }]}>
           {matchCount.toLocaleString()} of {totalCount.toLocaleString()} {isFeed ? 'posts' : 'files'}
@@ -2745,15 +2877,13 @@ const filterStyles = StyleSheet.create({
   wrap: {
     paddingHorizontal: Spacing.four,
     paddingTop: Spacing.two,
-    paddingBottom: Spacing.two,
-    gap: Spacing.two,
-    borderBottomWidth: StyleSheet.hairlineWidth,
+    paddingBottom: Spacing.one + 2,
+    gap: Spacing.one + 2,
   },
   wrapFeed: {
-    paddingTop: Spacing.one,
-    paddingBottom: Spacing.one,
+    paddingTop: Spacing.one + 2,
+    paddingBottom: Spacing.one + 2,
     gap: Spacing.one,
-    borderBottomWidth: 0,
   },
   searchAndSortRow: {
     flexDirection: 'row',
@@ -2768,13 +2898,30 @@ const filterStyles = StyleSheet.create({
     borderWidth: 1,
     borderRadius: Radius.md,
     paddingHorizontal: Spacing.three,
-    minHeight: 40,
+    height: 40,
   },
   searchInput: {
     flex: 1,
     fontSize: TextScale.sm,
     fontWeight: '600',
     paddingVertical: 8,
+  },
+  iconToggleBtn: {
+    width: 40,
+    height: 40,
+    borderWidth: 1,
+    borderRadius: Radius.md,
+    alignItems: 'center',
+    justifyContent: 'center',
+    position: 'relative',
+  },
+  activeDot: {
+    position: 'absolute',
+    top: 6,
+    right: 6,
+    width: 6,
+    height: 6,
+    borderRadius: 3,
   },
   sortButton: {
     width: 40,
@@ -2785,7 +2932,7 @@ const filterStyles = StyleSheet.create({
     justifyContent: 'center',
   },
   sortMenu: {
-    marginTop: Spacing.one,
+    marginTop: Spacing.half,
     borderWidth: 1,
     borderRadius: Radius.md,
     overflow: 'hidden',
@@ -2799,34 +2946,6 @@ const filterStyles = StyleSheet.create({
   sortMenuItemText: { flex: 1, fontSize: TextScale.sm, fontWeight: '600' },
   sortDirection: { flexDirection: 'row', alignItems: 'center', gap: Spacing.one },
   sortDirectionText: { fontSize: TextScale.sm, fontWeight: '800' },
-  quickFilterRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.two,
-  },
-  filterChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: Spacing.three,
-    paddingVertical: 6,
-    borderRadius: Radius.full,
-    borderWidth: 1,
-  },
-  filterChipText: {
-    fontSize: TextScale.xs,
-    fontWeight: '700',
-  },
-  filterChipDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-  },
-  missingHintText: {
-    flex: 1,
-    fontSize: TextScale.xs,
-    fontWeight: '500',
-  },
   matchLabel: { fontSize: TextScale.xs, fontWeight: '600' },
 });
 
@@ -4582,12 +4701,21 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
 
   const handleAddDriveFolder = useCallback(async (link: string, apiKey: string) => {
     const source = await addGoogleDriveSource(link, '', apiKey);
+    libraryFetchGenRef.current += 1;
+    expandingFoldersRef.current.clear();
+    if (searchDebounceRef.current) clearTimeout(searchDebounceRef.current);
+    searchGenRef.current += 1;
     setSharedSources(prev => [...prev.filter(s => s.id !== source.id), source]);
     setSelectedSourceId(source.id);
+    setGridPath([]);
     setFiles([]);
     setTree(null);
     setExpandedKeys(new Set());
     setSelectedPaths(new Set());
+    setSelectionMode(false);
+    setSearchQuery('');
+    setSearchResults([]);
+    setIsSearching(false);
   }, []);
 
   const handleRemoveDriveFolder = useCallback((source: SharedSource) => {
@@ -4595,12 +4723,23 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
       { text: 'Cancel', style: 'cancel' },
       { text: 'Remove', style: 'destructive', onPress: () => {
         void removeGoogleDriveSource(source.id).then(() => {
-          setSharedSources(prev => prev.filter(item => item.id !== source.id));
+          const remaining = sharedSourcesRef.current.filter(item => item.id !== source.id);
+          setSharedSources(remaining);
           if (selectedSourceId === source.id) {
-            setSelectedSourceId(null);
+            libraryFetchGenRef.current += 1;
+            expandingFoldersRef.current.clear();
+            if (searchDebounceRef.current) clearTimeout(searchDebounceRef.current);
+            searchGenRef.current += 1;
+            setSelectedSourceId(remaining[0]?.id ?? null);
+            setGridPath([]);
             setFiles([]);
             setTree(null);
+            setExpandedKeys(new Set());
             setSelectedPaths(new Set());
+            setSelectionMode(false);
+            setSearchQuery('');
+            setSearchResults([]);
+            setIsSearching(false);
           }
         }).catch(() => Alert.alert('Could not remove folder', 'Please try again.'));
       } },
@@ -4710,18 +4849,22 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
   }, [loadSharedSources]);
 
   const handleSourceSelect = useCallback((source: SharedSource) => {
+    if (source.id === selectedSourceId) return;
+    libraryFetchGenRef.current += 1;
+    expandingFoldersRef.current.clear();
+    if (searchDebounceRef.current) clearTimeout(searchDebounceRef.current);
+    searchGenRef.current += 1;
     setSelectedSourceId(source.id);
     setGridPath([]);
     setFiles([]);
     setTree(null);
     setExpandedKeys(new Set());
     setSelectedPaths(new Set());
-    if (searchDebounceRef.current) clearTimeout(searchDebounceRef.current);
-    searchGenRef.current += 1;
+    setSelectionMode(false);
     setSearchQuery('');
     setSearchResults([]);
     setIsSearching(false);
-  }, []);
+  }, [selectedSourceId]);
 
   // Sorted tree — only recomputed when the file list or sort choice changes,
   // never on folder expand/collapse.
@@ -4831,16 +4974,10 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
     });
   }, [isFiltering, visibleRows, filteredFiles]);
 
-  const gridFolder = useMemo(() => {
-    if (!sortedTree) return null;
-    let current = sortedTree;
-    for (const key of gridPath) {
-      const child = current.children.find(entry => entry.key === key);
-      if (!child || !child.isFolder) return sortedTree;
-      current = child;
-    }
-    return current;
-  }, [sortedTree, gridPath]);
+  const breadcrumbScrollRef = useRef<ScrollView>(null);
+
+  const gridFolder = useMemo(() => resolveGridFolder(sortedTree, gridPath), [sortedTree, gridPath]);
+  const gridBreadcrumbs = useMemo(() => resolveGridBreadcrumbs(sortedTree, gridPath), [sortedTree, gridPath]);
 
   const gridNodes = useMemo(() => {
     if (isFiltering) return listRows.map(row => row.node);
@@ -5681,9 +5818,9 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
 
   const expandingFoldersRef = useRef<Set<string>>(new Set());
 
-  const handleToggleExpand = useCallback(async (nodeKey: string) => {
+  const handleToggleExpand = useCallback(async (nodeKey: string, forceExpand = false) => {
     const isExpanding = !expandedKeys.has(nodeKey);
-    if (!isExpanding) {
+    if (!isExpanding && !forceExpand) {
       setExpandedKeys(prev => {
         const next = new Set(prev);
         next.delete(nodeKey);
@@ -5770,8 +5907,20 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
   }, [expandedKeys, tree, sourceMode, selectedSourceId]);
 
   const handleGridOpenFolder = useCallback(async (node: TreeNode) => {
-    if (node.isFolder && await handleToggleExpand(node.key)) {
-      setGridPath(prev => [...prev, node.key]);
+    if (!node.isFolder) return;
+    if (node.loaded) {
+      setExpandedKeys(prev => {
+        if (prev.has(node.key)) return prev;
+        const next = new Set(prev);
+        next.add(node.key);
+        return next;
+      });
+      setGridPath(prev => (prev[prev.length - 1] === node.key ? prev : [...prev, node.key]));
+      listRef.current?.scrollToOffset({ offset: 0, animated: false });
+      return;
+    }
+    if (await handleToggleExpand(node.key, true)) {
+      setGridPath(prev => (prev[prev.length - 1] === node.key ? prev : [...prev, node.key]));
       listRef.current?.scrollToOffset({ offset: 0, animated: false });
     }
   }, [handleToggleExpand]);
@@ -6470,14 +6619,20 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
           style={[
             styles.pageHeader,
             {
-              paddingTop: Spacing.five,
+              paddingTop: Spacing.three,
               backgroundColor: colors.bg,
+              borderBottomColor: colors.surfaceBorder,
             },
             headerAnimatedStyle,
           ]}
         >
-          <View style={styles.pageHeaderTopRow}>
-          <View>
+          <View
+            style={[
+              styles.pageHeaderTopRow,
+              isFeedMode && feedDeviceFilter && styles.pageHeaderTopRowStandalone,
+            ]}
+          >
+          <View style={styles.pageHeaderTitleCol}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
               {isFeedMode && feedDeviceFilter && (
                 <TouchableOpacity onPress={closeDeviceFeed} hitSlop={10}>
@@ -6499,7 +6654,10 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
                 </AnimatedPressable>
               )}
             </View>
-            <Text style={styles.pageSubtitle}>
+            <Text
+              style={[styles.pageSubtitle, isPhoneBackupMode && missingOnly && { color: colors.warning }]}
+              numberOfLines={1}
+            >
               {isFeedMode
                 ? feedDeviceFilter
                   ? `${baseFeedFiles.length} ${baseFeedFiles.length === 1 ? 'post' : 'posts'} shared by ${feedDeviceFilter.name}`
@@ -6605,29 +6763,137 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
           />
           )}
           {!isFeedMode && Boolean(tree?.children.length) && (
-            <View style={[styles.viewModeRow, { borderColor: colors.surfaceBorder }]}>
-              <Text style={[styles.viewModeLabel, { color: colors.textSecondary }]}>View</Text>
-              {(['list', 'grid'] as const).map(mode => {
-                const active = libraryViewMode === mode;
-                return (
-                  <TouchableOpacity
-                    key={mode}
-                    onPress={() => handleLibraryViewMode(mode)}
-                    style={[styles.viewModeButton, active && { backgroundColor: colors.primarySoft }]}
-                    accessibilityRole="button"
-                    accessibilityState={{ selected: active }}
-                    accessibilityLabel={`${mode === 'grid' ? 'Grid' : 'List'} view`}
-                  >
-                    <AppIcon
-                      androidName={mode === 'grid' ? 'grid_view' : 'view_list'}
-                      iosName={mode === 'grid' ? 'square.grid.2x2' : 'list.bullet'}
-                      color={active ? colors.primary : colors.textMuted}
-                      size={17}
-                    />
-                    <Text style={[styles.viewModeButtonText, { color: active ? colors.primary : colors.textSecondary }]}>{mode === 'grid' ? 'Grid' : 'List'}</Text>
-                  </TouchableOpacity>
-                );
-              })}
+            <View
+              style={[
+                styles.viewModeRow,
+                libraryViewMode !== 'grid' && styles.viewModeRowEnd,
+              ]}
+            >
+              {libraryViewMode === 'grid' && (
+                <ScrollView
+                  ref={breadcrumbScrollRef}
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  style={styles.breadcrumbScroll}
+                  contentContainerStyle={styles.breadcrumbContent}
+                  onContentSizeChange={() => {
+                    breadcrumbScrollRef.current?.scrollToEnd({ animated: true });
+                  }}
+                >
+                  {isFiltering ? (
+                    <>
+                      <TouchableOpacity
+                        onPress={() => {
+                          setSearchQuery('');
+                          runSearch('');
+                          setGridPath([]);
+                          listRef.current?.scrollToOffset({ offset: 0, animated: false });
+                        }}
+                        style={styles.breadcrumbChip}
+                        activeOpacity={0.7}
+                        accessibilityRole="button"
+                        accessibilityLabel="Clear search and return to library root"
+                      >
+                        <AppIcon androidName="folder_open" iosName="folder" color={colors.textSecondary} size={13} />
+                        <Text style={[styles.breadcrumbText, { color: colors.textSecondary }]}>All</Text>
+                      </TouchableOpacity>
+                      <AppIcon androidName="chevron_right" iosName="chevron.right" color={colors.textMuted} size={13} />
+                      <View style={[styles.breadcrumbChip, styles.breadcrumbChipActive, { backgroundColor: colors.primarySoft }]}>
+                        <Text style={[styles.breadcrumbText, styles.breadcrumbTextActive, { color: colors.primary }]} numberOfLines={1}>
+                          Search
+                        </Text>
+                      </View>
+                    </>
+                  ) : (
+                    gridBreadcrumbs.map((crumb, index) => {
+                      const isLast = index === gridBreadcrumbs.length - 1;
+                      return (
+                        <React.Fragment key={`${crumb.depth}:${crumb.key}`}>
+                          {index > 0 && (
+                            <AppIcon
+                              androidName="chevron_right"
+                              iosName="chevron.right"
+                              color={colors.textMuted}
+                              size={13}
+                            />
+                          )}
+                          <TouchableOpacity
+                            onPress={() => {
+                              if (isLast) return;
+                              setGridPath(prev => prev.slice(0, crumb.depth));
+                              listRef.current?.scrollToOffset({ offset: 0, animated: false });
+                            }}
+                            disabled={isLast}
+                            activeOpacity={0.7}
+                            style={[
+                              styles.breadcrumbChip,
+                              isLast && [styles.breadcrumbChipActive, { backgroundColor: colors.primarySoft }],
+                            ]}
+                            accessibilityRole="button"
+                            accessibilityState={{ selected: isLast }}
+                            accessibilityLabel={crumb.depth === 0 ? 'Go to library root' : `Go to folder ${crumb.label}`}
+                          >
+                            {index === 0 && (
+                              <AppIcon
+                                androidName={isLast ? 'folder_open' : 'folder'}
+                                iosName="folder"
+                                color={isLast ? colors.primary : colors.textSecondary}
+                                size={13}
+                              />
+                            )}
+                            <Text
+                              style={[
+                                styles.breadcrumbText,
+                                isLast
+                                  ? [styles.breadcrumbTextActive, { color: colors.primary }]
+                                  : { color: colors.textSecondary },
+                              ]}
+                              numberOfLines={1}
+                            >
+                              {crumb.label}
+                            </Text>
+                          </TouchableOpacity>
+                        </React.Fragment>
+                      );
+                    })
+                  )}
+                </ScrollView>
+              )}
+
+              <View
+                style={[
+                  styles.viewModeTrack,
+                  { backgroundColor: colors.surface, borderColor: colors.surfaceBorder },
+                ]}
+              >
+                {(['list', 'grid'] as const).map(mode => {
+                  const active = libraryViewMode === mode;
+                  return (
+                    <TouchableOpacity
+                      key={mode}
+                      onPress={() => handleLibraryViewMode(mode)}
+                      style={[
+                        styles.viewModeButton,
+                        active && { backgroundColor: colors.primarySoft, borderColor: colors.primary },
+                      ]}
+                      activeOpacity={0.75}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: active }}
+                      accessibilityLabel={`${mode === 'grid' ? 'Grid' : 'List'} view`}
+                    >
+                      <AppIcon
+                        androidName={mode === 'grid' ? 'grid_view' : 'view_list'}
+                        iosName={mode === 'grid' ? 'square.grid.2x2' : 'list.bullet'}
+                        color={active ? colors.primary : colors.textMuted}
+                        size={15}
+                      />
+                      <Text style={[styles.viewModeButtonText, { color: active ? colors.primary : colors.textSecondary }]}>
+                        {mode === 'grid' ? 'Grid' : 'List'}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
             </View>
           )}
           {/* Hint Bar */}
@@ -6730,22 +6996,6 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
       )}
 
       <View style={scrollAreaStyle}>
-      {!isFeedMode && libraryViewMode === 'grid' && !isFiltering && (
-        <View style={[styles.gridBreadcrumb, { borderBottomColor: colors.surfaceBorder }]}>
-          <TouchableOpacity
-            onPress={() => { setGridPath(prev => prev.slice(0, -1)); listRef.current?.scrollToOffset({ offset: 0, animated: false }); }}
-            disabled={gridPath.length === 0}
-            style={styles.gridBackButton}
-            accessibilityLabel={gridPath.length ? 'Go to parent folder' : 'Library root'}
-          >
-            <AppIcon androidName={gridPath.length ? 'arrow_back' : 'folder_open'} iosName={gridPath.length ? 'chevron.left' : 'folder'} color={gridPath.length ? colors.primary : colors.textMuted} size={18} />
-          </TouchableOpacity>
-          <Text style={[styles.gridBreadcrumbText, { color: colors.text }]} numberOfLines={1}>
-            {gridPath.length ? gridFolder?.name || gridPath[gridPath.length - 1].split(/[/\\]/).pop() : 'All files'}
-          </Text>
-          {!!gridFolder?.children.length && <Text style={[styles.gridBreadcrumbCount, { color: colors.textMuted }]}>{gridFolder.children.length} items</Text>}
-        </View>
-      )}
       {/* File Tree or Shared Feed List */}
       <FlatList
         key={isFeedMode ? 'feed-list' : libraryViewMode === 'grid' ? 'library-grid' : 'library-list'}
@@ -7268,14 +7518,67 @@ const createStyles = (colors: AppColors) =>
   StyleSheet.create({
     root: { flex: 1 },
     listContent: { paddingHorizontal: Spacing.four, paddingTop: Spacing.two, flexGrow: 1 },
-    viewModeRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 6, paddingHorizontal: Spacing.four, paddingVertical: 5, borderBottomWidth: StyleSheet.hairlineWidth },
-    viewModeLabel: { fontSize: TextScale.xs, marginRight: 2 },
-    viewModeButton: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 10, paddingVertical: 6, borderRadius: Radius.full },
+    viewModeRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: Spacing.two,
+      paddingHorizontal: Spacing.four,
+      paddingTop: Spacing.half,
+      paddingBottom: Spacing.two,
+    },
+    viewModeRowEnd: {
+      justifyContent: 'flex-end',
+    },
+    breadcrumbScroll: {
+      flex: 1,
+      minWidth: 0,
+    },
+    breadcrumbContent: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 2,
+      paddingRight: Spacing.one,
+    },
+    breadcrumbChip: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+      paddingHorizontal: 7,
+      paddingVertical: 5,
+      borderRadius: Radius.sm,
+      maxWidth: 160,
+    },
+    breadcrumbChipActive: {
+      paddingHorizontal: 8,
+    },
+    breadcrumbText: {
+      fontSize: TextScale.xs,
+      fontWeight: '600',
+    },
+    breadcrumbTextActive: {
+      fontWeight: '700',
+    },
+    viewModeTrack: {
+      flexShrink: 0,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 2,
+      padding: 2,
+      borderRadius: Radius.full,
+      borderWidth: 1,
+    },
+    viewModeButton: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+      paddingHorizontal: 9,
+      paddingVertical: 5,
+      borderRadius: Radius.full,
+      borderWidth: 1,
+      borderColor: 'transparent',
+    },
     viewModeButtonText: { fontSize: TextScale.xs, fontWeight: '700' },
-    gridBreadcrumb: { minHeight: 44, flexDirection: 'row', alignItems: 'center', paddingHorizontal: Spacing.four, gap: Spacing.two, borderBottomWidth: StyleSheet.hairlineWidth },
-    gridBackButton: { width: 34, height: 34, alignItems: 'center', justifyContent: 'center' },
-    gridBreadcrumbText: { flex: 1, fontSize: TextScale.sm, fontWeight: '700' },
-    gridBreadcrumbCount: { fontSize: TextScale.xs },
     gridListContent: { paddingHorizontal: Spacing.two, paddingBottom: BottomTabInset + Spacing.eight },
     gridRow: { justifyContent: 'flex-start', gap: 8, paddingHorizontal: 4 },
     gridTile: { width: (SCREEN_W - 32 - 16) / 3, marginBottom: 10, borderRadius: Radius.md, borderWidth: 1, overflow: 'hidden', paddingBottom: 7 },
@@ -7296,11 +7599,21 @@ const createStyles = (colors: AppColors) =>
     gridVideoBadge: { position: 'absolute', right: 6, bottom: 6, width: 26, height: 26, borderRadius: 13, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(0,0,0,0.62)' },
     gridSelectBadge: { position: 'absolute', top: 6, right: 6, width: 23, height: 23, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(0,0,0,0.45)', borderWidth: 1.5, borderColor: '#fff' },
     pageHeader: {
-      paddingBottom: Spacing.three,
+      paddingBottom: 0,
+      borderBottomWidth: StyleSheet.hairlineWidth,
     },
     pageHeaderTopRow: {
       flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between',
-      paddingHorizontal: Spacing.five,
+      paddingHorizontal: Spacing.four,
+      paddingBottom: Spacing.half,
+      gap: Spacing.two,
+    },
+    pageHeaderTopRowStandalone: {
+      paddingBottom: Spacing.two + 2,
+    },
+    pageHeaderTitleCol: {
+      flex: 1,
+      minWidth: 0,
     },
     pageTitle: { fontSize: TextScale.xl, fontWeight: '800', color: colors.text, letterSpacing: -0.5 },
     pageSubtitle: { fontSize: TextScale.sm, color: colors.textSecondary, fontWeight: '500', marginTop: 2 },
@@ -7332,15 +7645,15 @@ const createStyles = (colors: AppColors) =>
 
     hintBar: {
       flexDirection: 'row', alignItems: 'center', gap: 5,
-      paddingHorizontal: Spacing.five, paddingVertical: 5,
-      borderBottomWidth: StyleSheet.hairlineWidth,
+      paddingHorizontal: Spacing.four, paddingVertical: 5,
+      borderTopWidth: StyleSheet.hairlineWidth,
     },
     hintText: { fontSize: TextScale.xs },
 
     selectionBar: {
       flexDirection: 'row', alignItems: 'center',
-      paddingHorizontal: Spacing.five, paddingVertical: Spacing.two,
-      borderBottomWidth: 1, gap: Spacing.two,
+      paddingHorizontal: Spacing.four, paddingVertical: Spacing.two,
+      borderTopWidth: StyleSheet.hairlineWidth, gap: Spacing.two,
     },
     selectionBarText: { fontSize: TextScale.sm, fontWeight: '600', flex: 1 },
     clearSelBtn: { paddingHorizontal: Spacing.two, paddingVertical: Spacing.one },
@@ -7357,9 +7670,9 @@ const createStyles = (colors: AppColors) =>
       flexDirection: 'row',
       alignItems: 'center',
       gap: 6,
-      paddingHorizontal: Spacing.five,
+      paddingHorizontal: Spacing.four,
       paddingVertical: 7,
-      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderTopWidth: StyleSheet.hairlineWidth,
     },
     manageFeedbackText: { fontSize: TextScale.xs, fontWeight: '700', flex: 1 },
     manageMenuOverlay: {
