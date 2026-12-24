@@ -640,6 +640,7 @@ function SharedFeedCard({
   const lastTapRef = useRef(0);
   const [showHeart, setShowHeart] = useState(false);
   const [allItemsVisible, setAllItemsVisible] = useState(false);
+  const [captionExpanded, setCaptionExpanded] = useState(false);
   const heartScale = useRef(new Animated.Value(0)).current;
   const sharerDisplayName = item.shared_by || item.shared_by_device_id || '';
   const initial = sharerDisplayName.trim().charAt(0).toUpperCase();
@@ -916,16 +917,39 @@ function SharedFeedCard({
 
         <PostKindBadge item={item} colors={colors} />
 
-        {!!(item.group_caption || item.caption) && (
-          <Text style={[feedCardStyles.caption, { color: colors.text }]}>
-            {!!item.shared_by && (
-              <Text style={{ fontWeight: '700', color: colors.text }}>
-                {item.shared_by}{' '}
+        {!!(item.group_caption || item.caption) && (() => {
+          const fullCaption = item.group_caption || item.caption || '';
+          const isLongCaption = fullCaption.length > 140 || fullCaption.split('\n').length > 3;
+          return (
+            <View>
+              <Text
+                style={[feedCardStyles.caption, { color: colors.text }]}
+                numberOfLines={isLongCaption && !captionExpanded ? 3 : undefined}
+                onPress={isLongCaption ? () => setCaptionExpanded((v) => !v) : undefined}
+              >
+                {!!item.shared_by && (
+                  <Text style={{ fontWeight: '700', color: colors.text }}>
+                    {item.shared_by}{' '}
+                  </Text>
+                )}
+                {fullCaption}
               </Text>
-            )}
-            {item.group_caption || item.caption}
-          </Text>
-        )}
+              {isLongCaption && (
+                <TouchableOpacity
+                  onPress={() => setCaptionExpanded((v) => !v)}
+                  hitSlop={6}
+                  style={{ alignSelf: 'flex-start', marginTop: 2 }}
+                  accessibilityRole="button"
+                  accessibilityLabel={captionExpanded ? 'Show less caption' : 'Show full caption'}
+                >
+                  <Text style={{ fontSize: TextScale.xs, color: colors.textMuted, fontWeight: '700' }}>
+                    {captionExpanded ? 'less' : 'more'}
+                  </Text>
+                </TouchableOpacity>
+              )}
+            </View>
+          );
+        })()}
 
         {commentCount > 0 && (
           <TouchableOpacity

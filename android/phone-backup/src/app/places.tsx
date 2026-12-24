@@ -23,11 +23,12 @@ import * as Sharing from 'expo-sharing';
 
 import { AppColors, Spacing, Radius, TextScale } from '@/constants/theme';
 import { AppIcon } from '@/components/AppIcon';
+import { useToast } from '@/components/ui';
 import { MediaLightbox, LightboxMediaItem } from '@/components/MediaLightbox';
 import { AnimatedListItem } from '@/components/AnimatedListItem';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { sanitizeErrorMessage } from '@/utils/errorUtils';
-import { hapticMedium, hapticLight } from '@/utils/haptics';
+import { hapticMedium, hapticLight, hapticSuccess, hapticError } from '@/utils/haptics';
 import { formatCaptureDateTime } from '@/utils/dateFormat';
 import { getPlaceName } from '@/utils/geocode';
 import { ShareModal } from '@/components/ShareModal';
@@ -147,6 +148,7 @@ export default function PlacesScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { colors, isDark } = useAppTheme();
+  const { showToast } = useToast();
   const { width } = useWindowDimensions();
   const styles = useMemo(() => createStyles(colors), [colors]);
 
@@ -287,7 +289,8 @@ export default function PlacesScreen() {
         if (!hasAnyList) {
           setError(sanitizeErrorMessage(err, 'Could not load places and trips.'));
         } else if (force) {
-          Alert.alert('Refresh Failed', sanitizeErrorMessage(err, 'Could not refresh places and trips.'));
+          hapticError();
+          showToast({ type: 'error', message: sanitizeErrorMessage(err, 'Could not refresh places and trips.') });
         }
       } else if (placesFailed || tripsFailed) {
         // Partial success — keep what we got; warn only on explicit refresh.
@@ -296,7 +299,7 @@ export default function PlacesScreen() {
           const err = (placesFailed && 'error' in placesOutcome ? placesOutcome.error : null)
             || (tripsFailed && 'error' in tripsOutcome ? tripsOutcome.error : null)
             || new Error('Partial refresh failed');
-          Alert.alert('Refresh Incomplete', sanitizeErrorMessage(err, 'Some data could not be refreshed.'));
+          showToast({ type: 'warning', message: sanitizeErrorMessage(err, 'Some data could not be refreshed.') });
         }
         setError(null);
       } else {
@@ -311,12 +314,13 @@ export default function PlacesScreen() {
       if (!hasAnyList) {
         setError(sanitizeErrorMessage(err, 'Could not load places and trips.'));
       } else if (force) {
-        Alert.alert('Refresh Failed', sanitizeErrorMessage(err, 'Could not refresh places and trips.'));
+        hapticError();
+        showToast({ type: 'error', message: sanitizeErrorMessage(err, 'Could not refresh places and trips.') });
       }
     } finally {
       setLoading(false);
     }
-  }, [applyCachedLists]);
+  }, [applyCachedLists, showToast]);
 
   useFocusEffect(
     useCallback(() => {
@@ -344,11 +348,12 @@ export default function PlacesScreen() {
       const tripsRes = await getTrips(undefined, { force: true });
       setTrips(Array.isArray(tripsRes?.trips) ? tripsRes.trips : []);
     } catch (err: any) {
-      Alert.alert('Refresh Failed', sanitizeErrorMessage(err, 'Could not refresh trips.'));
+      hapticError();
+      showToast({ type: 'error', message: sanitizeErrorMessage(err, 'Could not refresh trips.') });
     } finally {
       setTripsLoading(false);
     }
-  }, []);
+  }, [showToast]);
 
   useEffect(() => {
     let cancelled = false;
@@ -384,11 +389,12 @@ export default function PlacesScreen() {
       const res = await getPlaceItems(cluster.cluster_key, { force: true });
       setClusterItems(Array.isArray(res?.items) ? res.items : []);
     } catch (err: any) {
-      Alert.alert('Failed to Load', sanitizeErrorMessage(err, 'Could not load this place.'));
+      hapticError();
+      showToast({ type: 'error', message: sanitizeErrorMessage(err, 'Could not load this place.') });
     } finally {
       setClusterLoading(false);
     }
-  }, []);
+  }, [showToast]);
 
   const closeCluster = useCallback(() => {
     setActiveCluster(null);
@@ -415,11 +421,12 @@ export default function PlacesScreen() {
       const res = await getTripMedia(trip.id, { force: true });
       setTripItems(Array.isArray(res?.media) ? res.media : []);
     } catch (err: any) {
-      Alert.alert('Failed to Load', sanitizeErrorMessage(err, 'Could not load trip media.'));
+      hapticError();
+      showToast({ type: 'error', message: sanitizeErrorMessage(err, 'Could not load trip media.') });
     } finally {
       setTripLoading(false);
     }
-  }, []);
+  }, [showToast]);
 
   const closeTrip = useCallback(() => {
     setActiveTrip(null);
@@ -503,9 +510,11 @@ export default function PlacesScreen() {
       }
       await MediaLibrary.saveToLibraryAsync(tmpUri);
       await FileSystem.deleteAsync(tmpUri, { idempotent: true }).catch(() => {});
-      Alert.alert('Saved', 'Saved to your gallery!');
+      hapticSuccess();
+      showToast({ type: 'success', message: 'Saved to your gallery' });
     } catch (err: any) {
-      Alert.alert('Save Failed', sanitizeErrorMessage(err, 'Could not save file to device.'));
+      hapticError();
+      showToast({ type: 'error', message: sanitizeErrorMessage(err, 'Could not save file to device.') });
     } finally {
       setSaving(false);
     }
@@ -523,13 +532,14 @@ export default function PlacesScreen() {
       }
       const canShare = await Sharing.isAvailableAsync();
       if (!canShare) {
-        Alert.alert('Sharing Unavailable', 'Sharing is not available on this device.');
+        showToast({ type: 'warning', message: 'Sharing is not available on this device.' });
         return;
       }
       await Sharing.shareAsync(tmpUri);
       await FileSystem.deleteAsync(tmpUri, { idempotent: true }).catch(() => {});
     } catch (err: any) {
-      Alert.alert('Share Failed', sanitizeErrorMessage(err, 'Could not share this file.'));
+      hapticError();
+      showToast({ type: 'error', message: sanitizeErrorMessage(err, 'Could not share this file.') });
     } finally {
       setSharing(false);
     }
@@ -553,10 +563,13 @@ export default function PlacesScreen() {
     try {
       await createDeviceShare(targetIds, caption, items, { postKind, postTitle });
       setFeedShareVisible(false);
+      hapticSuccess();
+      showToast({ type: 'success', message: 'Shared to feed' });
     } catch (err: any) {
-      Alert.alert('Share Failed', sanitizeErrorMessage(err, 'Could not share to feed.'));
+      hapticError();
+      showToast({ type: 'error', message: sanitizeErrorMessage(err, 'Could not share to feed.') });
     }
-  }, [activeViewerItem, activeTrip, activeCluster, placeNames]);
+  }, [activeViewerItem, activeTrip, activeCluster, placeNames, showToast]);
 
   const handleAlbumShareSubmit = useCallback(async (targetIds: string[], caption: string) => {
     if (targetIds.length === 0) return;
@@ -576,16 +589,21 @@ export default function PlacesScreen() {
     try {
       await createDeviceShare(targetIds, caption, items, { postKind, postTitle });
       setAlbumShareVisible(false);
-      Alert.alert('Shared', `Sent ${items.length} ${items.length === 1 ? 'file' : 'files'} to ${targetIds.length} ${targetIds.length === 1 ? 'device' : 'devices'}.`);
+      hapticSuccess();
+      showToast({
+        type: 'success',
+        message: `Sent ${items.length} ${items.length === 1 ? 'file' : 'files'} to ${targetIds.length} ${targetIds.length === 1 ? 'device' : 'devices'}.`,
+      });
     } catch (err: any) {
-      Alert.alert('Share Failed', sanitizeErrorMessage(err, 'Could not share to feed.'));
+      hapticError();
+      showToast({ type: 'error', message: sanitizeErrorMessage(err, 'Could not share to feed.') });
     }
-  }, [activeTrip, activeCluster, tripItems, clusterItems, placeNames]);
+  }, [activeTrip, activeCluster, tripItems, clusterItems, placeNames, showToast]);
 
   const openInExternalMaps = (lat: number, lon: number) => {
     const url = `https://www.google.com/maps/search/?api=1&query=${lat},${lon}`;
     Linking.openURL(url).catch(() => {
-      Alert.alert('Could Not Open Map', `Coordinates: ${formatCoordinates(lat, lon)}`);
+      showToast({ type: 'error', message: `Could not open maps · ${formatCoordinates(lat, lon)}` });
     });
   };
 

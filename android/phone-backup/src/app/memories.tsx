@@ -25,8 +25,7 @@ import * as Sharing from 'expo-sharing';
 import { AppColors, Spacing, Radius, TextScale, BottomTabInset } from '@/constants/theme';
 import { AppIcon } from '@/components/AppIcon';
 import { AnimatedPressable } from '@/components/AnimatedPressable';
-import { AppBottomSheet } from '@/components/ui/AppBottomSheet';
-import { GradientScrim } from '@/components/ui/GradientScrim';
+import { AppBottomSheet, GradientScrim, useToast } from '@/components/ui';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { sanitizeErrorMessage } from '@/utils/errorUtils';
 import { hapticLight, hapticMedium, hapticSelection, hapticSuccess, hapticError } from '@/utils/haptics';
@@ -163,6 +162,7 @@ export default function MemoriesScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { colors, isDark } = useAppTheme();
+  const { showToast } = useToast();
   const styles = useMemo(() => createStyles(colors, insets), [colors, insets]);
 
   const cachedData = getCachedRecentMemories(7);
@@ -636,10 +636,10 @@ export default function MemoriesScreen() {
       await MediaLibrary.saveToLibraryAsync(tmpUri);
       await FileSystem.deleteAsync(tmpUri, { idempotent: true }).catch(() => {});
       hapticSuccess();
-      Alert.alert('Saved', 'Photo/Video saved to your gallery!');
+      showToast({ type: 'success', message: 'Saved to your gallery' });
     } catch (err: any) {
       hapticError();
-      Alert.alert('Save Failed', sanitizeErrorMessage(err, 'Could not save file to device.'));
+      showToast({ type: 'error', message: sanitizeErrorMessage(err, 'Could not save file to device.') });
     } finally {
       setFlashbackSaving(false);
     }
@@ -789,10 +789,10 @@ export default function MemoriesScreen() {
       await MediaLibrary.saveToLibraryAsync(tmpUri);
       await FileSystem.deleteAsync(tmpUri, { idempotent: true }).catch(() => {});
       hapticSuccess();
-      Alert.alert('Saved', 'Rewind Reel saved to your gallery!');
+      showToast({ type: 'success', message: 'Rewind Reel saved to your gallery' });
     } catch (err: any) {
       hapticError();
-      Alert.alert('Save Failed', sanitizeErrorMessage(err, 'Could not save the reel to device.'));
+      showToast({ type: 'error', message: sanitizeErrorMessage(err, 'Could not save the reel to device.') });
     } finally {
       setRewindSaving(false);
     }
@@ -807,7 +807,7 @@ export default function MemoriesScreen() {
       await downloadRewindReel(rewindYear, rewindMonth ?? undefined, tmpUri);
       const canShare = await Sharing.isAvailableAsync();
       if (!canShare) {
-        Alert.alert('Sharing Unavailable', 'Sharing is not available on this device.');
+        showToast({ type: 'warning', message: 'Sharing is not available on this device.' });
         return;
       }
       await Sharing.shareAsync(tmpUri, {
@@ -817,7 +817,7 @@ export default function MemoriesScreen() {
       await FileSystem.deleteAsync(tmpUri, { idempotent: true }).catch(() => {});
     } catch (err: any) {
       hapticError();
-      Alert.alert('Share Failed', sanitizeErrorMessage(err, 'Could not share the reel.'));
+      showToast({ type: 'error', message: sanitizeErrorMessage(err, 'Could not share the reel.') });
     } finally {
       setRewindSharing(false);
     }
@@ -848,10 +848,10 @@ export default function MemoriesScreen() {
       await MediaLibrary.saveToLibraryAsync(tmpUri);
       await FileSystem.deleteAsync(tmpUri, { idempotent: true }).catch(() => {});
       hapticSuccess();
-      Alert.alert('Saved', 'Photo/Video saved to your gallery!');
+      showToast({ type: 'success', message: 'Saved to your gallery' });
     } catch (err: any) {
       hapticError();
-      Alert.alert('Save Failed', sanitizeErrorMessage(err, 'Could not save file to device.'));
+      showToast({ type: 'error', message: sanitizeErrorMessage(err, 'Could not save file to device.') });
     } finally {
       setSavingItem(false);
     }
@@ -872,6 +872,7 @@ export default function MemoriesScreen() {
     try {
       await createDeviceShare(targetIds, caption, items, { postKind: shareKind, postTitle: shareTitle });
       hapticSuccess();
+      showToast({ type: 'success', message: 'Shared to feed' });
       setShareVisible(false);
       setShareItem(null);
       setShareItems([]);
@@ -879,9 +880,9 @@ export default function MemoriesScreen() {
       setShareTitle(null);
     } catch (err: any) {
       hapticError();
-      Alert.alert('Share Failed', sanitizeErrorMessage(err, 'Could not share to feed.'));
+      showToast({ type: 'error', message: sanitizeErrorMessage(err, 'Could not share to feed.') });
     }
-  }, [shareItem, shareItems, shareKind, shareTitle]);
+  }, [shareItem, shareItems, shareKind, shareTitle, showToast]);
 
   // PanResponder for swipe gestures in flashback:
   // Swipe right (dx > 50) -> next surprise

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator, StatusBar, Animated, Easing, Alert, BackHandler, AppState } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator, StatusBar, Animated, Easing, BackHandler, AppState } from 'react-native';
 import { Image } from 'expo-image';
 import { useRouter, useFocusEffect } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -9,9 +9,10 @@ import * as Sharing from 'expo-sharing';
 
 import { AppColors, Spacing, Radius, TextScale } from '@/constants/theme';
 import { AppIcon } from '@/components/AppIcon';
+import { useToast } from '@/components/ui';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { sanitizeErrorMessage } from '@/utils/errorUtils';
-import { hapticLight, hapticMedium, hapticSuccess } from '@/utils/haptics';
+import { hapticLight, hapticMedium, hapticSuccess, hapticError } from '@/utils/haptics';
 import { ShareModal } from '@/components/ShareModal';
 import { setUIPriorityMode } from '../../backgroundTask';
 import { formatCaptureDateTime } from '@/utils/dateFormat';
@@ -85,6 +86,7 @@ export default function RouletteScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { colors } = useAppTheme();
+  const { showToast } = useToast();
   const styles = useMemo(() => createStyles(colors, insets), [colors, insets]);
 
   const [serverConfig, setServerConfig] = useState<ServerConfig | null>(null);
@@ -252,9 +254,11 @@ export default function RouletteScreen() {
       }
       await MediaLibrary.saveToLibraryAsync(tmpUri);
       await FileSystem.deleteAsync(tmpUri, { idempotent: true }).catch(() => {});
-      Alert.alert('Saved', 'Saved to your gallery!');
+      hapticSuccess();
+      showToast({ type: 'success', message: 'Saved to your gallery' });
     } catch (err: any) {
-      Alert.alert('Save Failed', sanitizeErrorMessage(err, 'Could not save to device.'));
+      hapticError();
+      showToast({ type: 'error', message: sanitizeErrorMessage(err, 'Could not save to device.') });
     } finally {
       setSaving(false);
     }
@@ -276,13 +280,14 @@ export default function RouletteScreen() {
 
       const canShare = await Sharing.isAvailableAsync();
       if (!canShare) {
-        Alert.alert('Sharing Unavailable', 'Sharing is not available on this device.');
+        showToast({ type: 'warning', message: 'Sharing is not available on this device.' });
         return;
       }
       await Sharing.shareAsync(tmpUri);
       await FileSystem.deleteAsync(tmpUri, { idempotent: true }).catch(() => {});
     } catch (err: any) {
-      Alert.alert('Share Failed', sanitizeErrorMessage(err, 'Could not share this memory.'));
+      hapticError();
+      showToast({ type: 'error', message: sanitizeErrorMessage(err, 'Could not share this memory.') });
     } finally {
       setSharing(false);
     }
