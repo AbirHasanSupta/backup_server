@@ -3,6 +3,7 @@ import { ViewStyle, StyleProp } from 'react-native';
 import Animated, {
   useSharedValue,
   useAnimatedStyle,
+  useReducedMotion,
   withSpring,
   interpolate,
   runOnJS,
@@ -21,7 +22,9 @@ interface AnimatedPressableProps {
   disabled?: boolean;
   hitSlop?: number;
   accessibilityLabel?: string;
+  accessibilityHint?: string;
   accessibilityRole?: 'button' | 'link' | 'checkbox' | 'radio';
+  accessibilitySelected?: boolean;
   delayLongPress?: number;
   id?: string;
   haptic?: boolean;
@@ -38,11 +41,14 @@ export function AnimatedPressable({
   disabled = false,
   hitSlop = 0,
   accessibilityLabel,
+  accessibilityHint,
   accessibilityRole = 'button',
+  accessibilitySelected,
   delayLongPress = 350,
   id,
   haptic = false,
 }: AnimatedPressableProps) {
+  const reducedMotion = useReducedMotion();
   const pressed = useSharedValue(0);
 
   const invokePress = useCallback(() => {
@@ -90,7 +96,7 @@ export function AnimatedPressable({
 
   const animatedStyle = useAnimatedStyle(() => ({
     transform: [
-      { scale: interpolate(pressed.value, [0, 1], [1, scaleDown]) },
+      { scale: reducedMotion ? 1 : interpolate(pressed.value, [0, 1], [1, scaleDown]) },
     ],
     opacity: interpolate(pressed.value, [0, 1], [1, 0.85]),
   }));
@@ -103,8 +109,13 @@ export function AnimatedPressable({
         style={[style, animatedStyle, disabled && { opacity: 0.45 }]}
         accessible
         accessibilityLabel={accessibilityLabel}
+        accessibilityHint={accessibilityHint}
         accessibilityRole={accessibilityRole}
-        accessibilityState={{ disabled }}
+        accessibilityState={
+          accessibilitySelected !== undefined
+            ? { disabled, selected: accessibilitySelected }
+            : { disabled }
+        }
       >
         {children}
       </Animated.View>

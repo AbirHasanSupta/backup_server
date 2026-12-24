@@ -131,8 +131,8 @@ export function HistorySessionCard({ session }: Props) {
     failed:       colors.error,
   };
   const outcomeBg: Record<SyncOutcome, string> = {
-    completed:    colors.successSoft  ?? '#e4f8ef',
-    stopped:      colors.warningSoft  ?? '#fff4de',
+    completed:    colors.successSoft,
+    stopped:      colors.warningSoft,
     force_stopped:colors.errorSoft,
     failed:       colors.errorSoft,
   };

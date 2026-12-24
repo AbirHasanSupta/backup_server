@@ -11,6 +11,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { AppIcon } from '@/components/AppIcon';
+import { useAppTheme } from '@/hooks/use-app-theme';
 import { hapticMedium } from '@/utils/haptics';
 
  
@@ -40,14 +41,17 @@ export function SwipeableRow({
   onSwipeRight,
   leftIcon = 'sync',
   leftIosIcon = 'arrow.triangle.2.circlepath',
-  leftColor = '#2563EB',
+  leftColor,
   leftLabel = 'Refresh',
   rightIcon = 'delete',
   rightIosIcon = 'trash',
-  rightColor = '#DC2626',
+  rightColor,
   rightLabel = 'Remove',
   enabled = true,
 }: SwipeableRowProps) {
+  const { colors } = useAppTheme();
+  const resolvedLeftColor = leftColor ?? colors.primary;
+  const resolvedRightColor = rightColor ?? colors.error;
   const translateX = useSharedValue(0);
   const contextX = useSharedValue(0);
   const canSwipeLeft = !!onSwipeLeft;
@@ -132,13 +136,13 @@ export function SwipeableRow({
   return (
     <View style={styles.container}>
       {onSwipeRight && (
-        <Animated.View style={[styles.leftAction, { backgroundColor: leftColor }, leftActionStyle]}>
+        <Animated.View style={[styles.leftAction, { backgroundColor: resolvedLeftColor }, leftActionStyle]}>
           <AppIcon androidName={leftIcon} iosName={leftIosIcon} color="#fff" size={22} />
           <Text style={styles.actionLabel}>{leftLabel}</Text>
         </Animated.View>
       )}
       {onSwipeLeft && (
-        <Animated.View style={[styles.rightAction, { backgroundColor: rightColor }, rightActionStyle]}>
+        <Animated.View style={[styles.rightAction, { backgroundColor: resolvedRightColor }, rightActionStyle]}>
           <AppIcon androidName={rightIcon} iosName={rightIosIcon} color="#fff" size={22} />
           <Text style={styles.actionLabel}>{rightLabel}</Text>
         </Animated.View>

@@ -2111,6 +2111,9 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
   const [commentsItem, setCommentsItem] = useState<RemoteFile | null>(null);
   const [reactorsItem, setReactorsItem] = useState<RemoteFile | null>(null);
   const [hidePostTarget, setHidePostTarget] = useState<RemoteFile | null>(null);
+  const [driveRemoveTarget, setDriveRemoveTarget] = useState<SharedSource | null>(null);
+  const [manageConfirmDisk, setManageConfirmDisk] = useState<boolean | null>(null);
+  const [missingFileTarget, setMissingFileTarget] = useState<RemoteFile | null>(null);
   const [shareModalVisible, setShareModalVisible] = useState(false);
   const [singleShareFile, setSingleShareFile] = useState<RemoteFile | null>(null);
 
@@ -2220,31 +2223,31 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
   }, []);
 
   const handleRemoveDriveFolder = useCallback((source: SharedSource) => {
-    Alert.alert('Remove Google Drive folder?', `“${source.label}” will be removed from this phone. The files in Google Drive will not be deleted.`, [
-      { text: 'Cancel', style: 'cancel' },
-      { text: 'Remove', style: 'destructive', onPress: () => {
-        void removeGoogleDriveSource(source.id).then(() => {
-          const remaining = sharedSourcesRef.current.filter(item => item.id !== source.id);
-          setSharedSources(remaining);
-          if (selectedSourceId === source.id) {
-            libraryFetchGenRef.current += 1;
-            expandingFoldersRef.current.clear();
-            if (searchDebounceRef.current) clearTimeout(searchDebounceRef.current);
-            searchGenRef.current += 1;
-            setSelectedSourceId(remaining[0]?.id ?? null);
-            setGridPath([]);
-            setFiles([]);
-            setTree(null);
-            setExpandedKeys(new Set());
-            setSelectedPaths(new Set());
-            setSelectionMode(false);
-            setSearchQuery('');
-            setSearchResults([]);
-            setIsSearching(false);
-          }
-        }).catch(() => showToast({ type: 'error', message: 'Could not remove folder. Please try again.' }));
-      } },
-    ]);
+    setDriveRemoveTarget(source);
+  }, []);
+
+  const executeRemoveDriveFolder = useCallback((source: SharedSource) => {
+    void removeGoogleDriveSource(source.id).then(() => {
+      const remaining = sharedSourcesRef.current.filter(item => item.id !== source.id);
+      setSharedSources(remaining);
+      if (selectedSourceId === source.id) {
+        libraryFetchGenRef.current += 1;
+        expandingFoldersRef.current.clear();
+        if (searchDebounceRef.current) clearTimeout(searchDebounceRef.current);
+        searchGenRef.current += 1;
+        setSelectedSourceId(remaining[0]?.id ?? null);
+        setGridPath([]);
+        setFiles([]);
+        setTree(null);
+        setExpandedKeys(new Set());
+        setSelectedPaths(new Set());
+        setSelectionMode(false);
+        setSearchQuery('');
+        setSearchResults([]);
+        setIsSearching(false);
+      }
+      showToast({ type: 'info', message: `Removed "${source.label}"` });
+    }).catch(() => showToast({ type: 'error', message: 'Could not remove folder. Please try again.' }));
   }, [selectedSourceId, showToast]);
 
   // Server connection check: fast probe (≤1500ms) with mutual exclusivity (server vs p2p)
@@ -3242,24 +3245,7 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
   const handlePreview = useCallback((file: RemoteFile, postItems?: RemoteFile[]) => {
     if (!isFeedMode && file.missing_on_disk) {
       hapticLight();
-      Alert.alert(
-        'Not on server disk',
-        'This entry is still in the Phone backup database, but the file is missing from server disk.',
-        [
-          { text: 'OK', style: 'cancel' },
-          {
-            text: 'Select item',
-            onPress: () => {
-              setSelectionMode(true);
-              setSelectedPaths(prev => {
-                const next = new Set(prev);
-                next.add(file.path);
-                return next;
-              });
-            },
-          },
-        ]
-      );
+      setMissingFileTarget(file);
       return;
     }
     setWarmPreviewFile(file);
@@ -3906,28 +3892,8 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
       showToast({ type: 'warning', message: 'Connect to the backup server to manage files.' });
       return;
     }
-    const count = selectedPaths.size;
-    const noun = count === 1 ? 'file' : 'files';
-    if (deleteDisk) {
-      Alert.alert(
-        'Delete from disk?',
-        `Permanently delete ${count} ${noun} from both the server disk and the Phone backup list? Re-uploading the ${noun} will add ${count === 1 ? 'it' : 'them'} back.`,
-        [
-          { text: 'Cancel', style: 'cancel' },
-          { text: 'Delete from disk', style: 'destructive', onPress: () => { void executeManageSelectedFiles(true); } },
-        ]
-      );
-    } else {
-      Alert.alert(
-        'Remove from backup list?',
-        `Remove ${count} ${noun} from the Phone backup list? The actual ${noun} will stay on server disk and will reappear if uploaded again.`,
-        [
-          { text: 'Cancel', style: 'cancel' },
-          { text: 'Remove', style: 'default', onPress: () => { void executeManageSelectedFiles(false); } },
-        ]
-      );
-    }
-  }, [isPhoneBackupMode, isManagingFiles, selectedPaths.size, isOffline, executeManageSelectedFiles, showToast]);
+    setManageConfirmDisk(deleteDisk);
+  }, [isPhoneBackupMode, isManagingFiles, selectedPaths.size, isOffline, showToast]);
 
   const selectedVideoFiles = useMemo<RemoteFile[]>(() => {
     if (selectedPaths.size === 0) return [];
@@ -4678,6 +4644,68 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
         maxToRenderPerBatch={24}
         updateCellsBatchingPeriod={50}
         windowSize={9}
+        ListHeaderComponent={
+          isFeedMode && !feedDeviceFilter && !isFiltering ? (
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={{
+                paddingHorizontal: Spacing.four,
+                paddingBottom: Spacing.three,
+                gap: Spacing.two,
+              }}
+            >
+              {[
+                {
+                  key: 'memories',
+                  label: hasMemories ? 'On This Day' : 'Memories',
+                  icon: 'auto_awesome',
+                  ios: 'sparkles',
+                  tint: colors.accentPurple,
+                  route: '/memories',
+                  highlight: hasMemories,
+                },
+                { key: 'places', label: 'Places', icon: 'place', ios: 'mappin.and.ellipse', tint: colors.accentEmerald, route: '/places', highlight: false },
+                { key: 'quiz', label: 'Quiz', icon: 'psychology', ios: 'brain', tint: colors.primary, route: '/quiz', highlight: false },
+                { key: 'roulette', label: 'Roulette', icon: 'casino', ios: 'die.face.5.fill', tint: colors.accentAmber, route: '/roulette', highlight: false },
+                { key: 'wrapped', label: 'Wrapped', icon: 'insights', ios: 'chart.bar.fill', tint: colors.accentPink, route: '/wrapped', highlight: false },
+              ].map((chip) => (
+                <TouchableOpacity
+                  key={chip.key}
+                  onPress={() => {
+                    hapticLight();
+                    router.push(chip.route as any);
+                  }}
+                  activeOpacity={0.78}
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 6,
+                    paddingHorizontal: Spacing.three,
+                    paddingVertical: 8,
+                    borderRadius: Radius.full,
+                    backgroundColor: chip.highlight ? `${chip.tint}22` : colors.surface,
+                    borderWidth: 1,
+                    borderColor: chip.highlight ? chip.tint : colors.surfaceBorder,
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Open ${chip.label}`}
+                >
+                  <AppIcon androidName={chip.icon} iosName={chip.ios} color={chip.tint} size={15} />
+                  <Text
+                    style={{
+                      fontSize: TextScale.xs,
+                      fontWeight: '700',
+                      color: chip.highlight ? chip.tint : colors.text,
+                    }}
+                  >
+                    {chip.label}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </ScrollView>
+          ) : null
+        }
         ListFooterComponent={
           isFeedMode && files.length > 0 ? (
             <View style={{ paddingVertical: Spacing.four, alignItems: 'center', justifyContent: 'center' }}>
@@ -5157,6 +5185,66 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
         iosIcon="eye.slash.fill"
         onCancel={() => setHidePostTarget(null)}
         onConfirm={() => { void executeHidePost(); }}
+      />
+
+      <ConfirmDialog
+        visible={driveRemoveTarget !== null}
+        title="Remove Google Drive folder?"
+        message={`"${driveRemoveTarget?.label ?? ''}" will be removed from this phone. Files in Google Drive will not be deleted.`}
+        confirmLabel="Remove"
+        tone="danger"
+        icon="folder_delete"
+        iosIcon="folder.badge.minus"
+        onCancel={() => setDriveRemoveTarget(null)}
+        onConfirm={() => {
+          const target = driveRemoveTarget;
+          setDriveRemoveTarget(null);
+          if (target) executeRemoveDriveFolder(target);
+        }}
+      />
+
+      <ConfirmDialog
+        visible={manageConfirmDisk !== null}
+        title={manageConfirmDisk ? 'Delete from disk?' : 'Remove from backup list?'}
+        message={
+          manageConfirmDisk
+            ? `Permanently delete ${selectedPaths.size} ${selectedPaths.size === 1 ? 'file' : 'files'} from both the server disk and the Phone backup list? Re-uploading will add ${selectedPaths.size === 1 ? 'it' : 'them'} back.`
+            : `Remove ${selectedPaths.size} ${selectedPaths.size === 1 ? 'file' : 'files'} from the Phone backup list? The files will stay on server disk and reappear if uploaded again.`
+        }
+        confirmLabel={manageConfirmDisk ? 'Delete from disk' : 'Remove'}
+        tone={manageConfirmDisk ? 'danger' : 'warning'}
+        icon={manageConfirmDisk ? 'delete_forever' : 'delete_sweep'}
+        iosIcon={manageConfirmDisk ? 'trash.fill' : 'minus.circle'}
+        onCancel={() => setManageConfirmDisk(null)}
+        onConfirm={() => {
+          const delDisk = manageConfirmDisk === true;
+          setManageConfirmDisk(null);
+          void executeManageSelectedFiles(delDisk);
+        }}
+      />
+
+      <ConfirmDialog
+        visible={missingFileTarget !== null}
+        title="Not on server disk"
+        message="This entry is still in the Phone backup database, but the file is missing from server disk."
+        confirmLabel="Select item"
+        cancelLabel="Close"
+        tone="warning"
+        icon="cloud_off"
+        iosIcon="icloud.slash"
+        onCancel={() => setMissingFileTarget(null)}
+        onConfirm={() => {
+          const target = missingFileTarget;
+          setMissingFileTarget(null);
+          if (target) {
+            setSelectionMode(true);
+            setSelectedPaths(prev => {
+              const next = new Set(prev);
+              next.add(target.path);
+              return next;
+            });
+          }
+        }}
       />
     </View>
   );
