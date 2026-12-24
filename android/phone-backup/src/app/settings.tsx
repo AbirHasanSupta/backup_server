@@ -67,7 +67,7 @@ import {
 import { startP2PServer, stopP2PServer, getP2PServerStatus } from '../../p2pServer';
 import { AppIcon } from '@/components/AppIcon';
 import { AnimatedPressable } from '@/components/AnimatedPressable';
-import { useToast } from '@/components/ui/Toast';
+import { ConfirmDialog, useToast } from '@/components/ui';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { useCollapsibleHeader } from '@/hooks/useCollapsibleHeader';
 import { useKeyboardHeight } from '@/hooks/useKeyboardHeight';
@@ -117,6 +117,9 @@ export default function SettingsScreen() {
   const [p2pStatus, setP2PStatus] = useState<any>({ running: false, port: 8088 });
   const [pairedPeers, setPairedPeersState] = useState<any[]>([]);
   const [p2pDiscoveryVisible, setP2PDiscoveryVisible] = useState(false);
+  const [confirmPeer, setConfirmPeer] = useState<{ id: string; label?: string } | null>(null);
+  const [confirmServer, setConfirmServer] = useState<any | null>(null);
+  const [confirmRefreshAll, setConfirmRefreshAll] = useState(false);
 
   type ServerStatus = 'connected' | 'disconnected' | 'unknown' | 'checking';
   const [serverStatus, setServerStatus] = useState<ServerStatus>('unknown');
@@ -278,28 +281,23 @@ export default function SettingsScreen() {
   };
 
   const handleRemovePeer = (peerId: string, label?: string) => {
-    Alert.alert(
-      'Remove paired phone?',
-      `Unpair "${label || 'this device'}"? You can pair again anytime over Wi-Fi.`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Remove',
-          style: 'destructive',
-          onPress: async () => {
-            const updated = await removePairedPeer(peerId);
-            setPairedPeersState(updated);
-            hapticLight();
-            showToast({ type: 'info', message: 'Paired phone removed.' });
-          },
-        },
-      ],
-    );
+    setConfirmPeer({ id: peerId, label });
+  };
+
+  const confirmRemovePeer = async () => {
+    if (!confirmPeer) return;
+    const { id } = confirmPeer;
+    setConfirmPeer(null);
+    const updated = await removePairedPeer(id);
+    setPairedPeersState(updated);
+    hapticLight();
+    showToast({ type: 'info', message: 'Paired phone removed.' });
   };
 
   const handleSaveServer = async () => {
     if (!serverIp.trim()) {
-      Alert.alert('Missing server address', 'Please enter the server IP address or private-network hostname.');
+      hapticError();
+      showToast({ type: 'error', message: 'Enter the server IP or private-network hostname.' });
       return;
     }
 
@@ -308,12 +306,14 @@ export default function SettingsScreen() {
     const portNum = parsed.port;
 
     if (!cleanIp) {
-      Alert.alert('Invalid IP', 'Please enter a valid server IP or hostname.');
+      hapticError();
+      showToast({ type: 'error', message: 'Enter a valid server IP or hostname.' });
       return;
     }
 
     if (isNaN(portNum) || portNum < 1 || portNum > 65535) {
-      Alert.alert('Invalid port', 'Port must be a number between 1 and 65535.');
+      hapticError();
+      showToast({ type: 'error', message: 'Port must be between 1 and 65535.' });
       return;
     }
 
@@ -534,18 +534,17 @@ export default function SettingsScreen() {
   };
 
   const handleRemoveSaved = (item: any) => {
-    Alert.alert('Remove Server', `Remove "${item.name || item.ip}" from saved servers?`, [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Remove',
-        style: 'destructive',
-        onPress: async () => {
-          hapticLight();
-          const updated = await removeSavedServer(item.id);
-          setSavedServers(updated);
-        },
-      },
-    ]);
+    setConfirmServer(item);
+  };
+
+  const confirmRemoveSaved = async () => {
+    if (!confirmServer) return;
+    const target = confirmServer;
+    setConfirmServer(null);
+    hapticLight();
+    const updated = await removeSavedServer(target.id);
+    setSavedServers(updated);
+    showToast({ type: 'info', message: `Removed "${target.name || target.ip}".` });
   };
 
   const handleIntervalChange = async (minutes: number) => {
@@ -572,35 +571,35 @@ export default function SettingsScreen() {
       showToast({ type: 'success', message: 'Temporary preview & location caches cleared.' });
     } catch (err: any) {
       hapticError();
-      Alert.alert('Error', sanitizeErrorMessage(err, 'Could not clear disk cache.'));
+      showToast({
+        type: 'error',
+        message: sanitizeErrorMessage(err, 'Could not clear disk cache.'),
+      });
     }
   };
 
   const handleRefreshAll = () => {
-    Alert.alert(
-      'Refresh all backups',
-      'This clears the sync cache and re-checks every file against the server. Files missing on the server will be re-uploaded. Continue?',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Refresh all',
-          style: 'destructive',
-          onPress: async () => {
-            try {
-              const count = await clearAllUploads();
-              await clearScanSnapshot();
-              const result = await runSync(null, { forceRefreshAll: true });
-              Alert.alert(
-                'Refresh complete',
-                `Cleared ${count} cached entries. ${result?.uploaded ?? 0} files uploaded.`
-              );
-            } catch (err: any) {
-              Alert.alert('Error', sanitizeErrorMessage(err, 'Could not refresh backups. Check server status.'));
-            }
-          },
-        },
-      ]
-    );
+    setConfirmRefreshAll(true);
+  };
+
+  const executeRefreshAll = async () => {
+    setConfirmRefreshAll(false);
+    try {
+      const count = await clearAllUploads();
+      await clearScanSnapshot();
+      const result = await runSync(null, { forceRefreshAll: true });
+      hapticSuccess();
+      showToast({
+        type: 'success',
+        message: `Cleared ${count} cached · ${result?.uploaded ?? 0} uploaded.`,
+      });
+    } catch (err: any) {
+      hapticError();
+      showToast({
+        type: 'error',
+        message: sanitizeErrorMessage(err, 'Could not refresh backups. Check server status.'),
+      });
+    }
   };
 
   return (
@@ -1105,6 +1104,7 @@ export default function SettingsScreen() {
               style={styles.outlineBtn}
               onPress={handleCleanCache}
               scaleDown={0.95}
+              accessibilityRole="button"
               accessibilityLabel="Clean disk cache"
             >
               <AppIcon androidName="delete_sweep" iosName="trash" color={colors.primary} size={18} fallback="C" />
@@ -1122,6 +1122,7 @@ export default function SettingsScreen() {
               onPress={handleRefreshAll}
               disabled={isOffline}
               scaleDown={0.95}
+              accessibilityRole="button"
               accessibilityLabel="Refresh all backups"
             >
               <AppIcon androidName="restart_alt" iosName="arrow.clockwise" color={isOffline ? colors.textMuted : colors.error} size={18} fallback="R" />
@@ -1214,6 +1215,42 @@ export default function SettingsScreen() {
         visible={p2pDiscoveryVisible}
         colors={colors}
         onClose={() => setP2PDiscoveryVisible(false)}
+      />
+
+      <ConfirmDialog
+        visible={confirmPeer !== null}
+        title="Remove paired phone?"
+        message={`Unpair "${confirmPeer?.label || 'this device'}"? You can pair again anytime over Wi-Fi.`}
+        confirmLabel="Remove"
+        tone="danger"
+        icon="link_off"
+        iosIcon="iphone.slash"
+        onCancel={() => setConfirmPeer(null)}
+        onConfirm={() => { void confirmRemovePeer(); }}
+      />
+
+      <ConfirmDialog
+        visible={confirmServer !== null}
+        title="Remove saved server?"
+        message={`Remove "${confirmServer?.name || confirmServer?.ip || 'this server'}" from saved servers?`}
+        confirmLabel="Remove"
+        tone="danger"
+        icon="delete_forever"
+        iosIcon="trash.fill"
+        onCancel={() => setConfirmServer(null)}
+        onConfirm={() => { void confirmRemoveSaved(); }}
+      />
+
+      <ConfirmDialog
+        visible={confirmRefreshAll}
+        title="Refresh all backups?"
+        message="This clears the sync cache and re-checks every file against the server. Files missing on the server will be re-uploaded."
+        confirmLabel="Refresh all"
+        tone="warning"
+        icon="restart_alt"
+        iosIcon="arrow.clockwise"
+        onCancel={() => setConfirmRefreshAll(false)}
+        onConfirm={() => { void executeRefreshAll(); }}
       />
     </View>
   );
