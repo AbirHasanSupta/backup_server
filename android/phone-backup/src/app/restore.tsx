@@ -12,7 +12,6 @@ import {
   Dimensions,
   Pressable,
   PanResponder,
-  Animated,
   Linking,
   RefreshControl,
   BackHandler,
@@ -22,7 +21,6 @@ import {
 } from 'react-native';
 
 import ReAnimated from 'react-native-reanimated';
-import { Image } from 'expo-image';
 import { useEvent } from 'expo';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect, useRouter, useNavigation } from 'expo-router';
@@ -33,11 +31,13 @@ import { setUIPriorityMode, getCurrentSyncState } from '../../backgroundTask';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as MediaLibrary from 'expo-media-library/legacy';
 import { AppColors, Spacing, Radius, TextScale, BottomTabInset, Shadows } from '@/constants/theme';
-import { PostKindBadge, ReactionEmojiBar, ManageShareSheet, PostItemsModal } from '@/features/feed';
+import { FeedCard, ManageShareSheet } from '@/features/feed';
 import {
   SourceSelector,
   LibraryFilterBar,
   TreeNodeRow,
+  GridTile,
+  SelectionBar,
   SourceMode,
   SharedSource,
   SortField,
@@ -131,14 +131,6 @@ function safeMediaCall(fn: () => void): void {
   } catch (err) {
     console.warn('[Media] Player control failed:', err);
   }
-}
-
-/** Module-level (non-component) so Date.now() isn't flagged as an impure render call. */
-function registerDoubleTap(ref: { current: number }): boolean {
-  const now = Date.now();
-  const isDouble = now - ref.current < 300;
-  ref.current = now;
-  return isDouble;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -595,494 +587,6 @@ function buildFeedDisplayList(rawItems: any[], field: SortField, dir: SortDir): 
   const sortGroup = (g: RemoteFile[]) => g.slice().sort((x, y) => compareRemoteFiles(x, y, field, dir));
   return [...sortGroup(unreacted), ...sortGroup(reacted)];
 }
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Feed Card Component
-// ─────────────────────────────────────────────────────────────────────────────
-
-function SharedFeedCard({
-  item,
-  serverConfig,
-  sourceId,
-  onPreview,
-  onWarmPreview,
-  onReact,
-  onOpenComments,
-  onShowReactors,
-  onManage,
-  onHide,
-  onOpenDeviceProfile,
-  onOpenReels,
-  colors,
-}: {
-  item: RemoteFile;
-  serverConfig: ServerConfig;
-  sourceId: string;
-  onPreview: (file: RemoteFile, postItems?: RemoteFile[]) => void;
-  onWarmPreview: (file: RemoteFile) => void;
-  onReact: (file: RemoteFile, emoji: string) => void;
-  onOpenComments: (file: RemoteFile) => void;
-  onShowReactors: (file: RemoteFile) => void;
-  onManage: (file: RemoteFile) => void;
-  onHide: (file: RemoteFile) => void;
-  onOpenDeviceProfile: (deviceId: string, deviceName: string) => void;
-  onOpenReels: (items: RemoteFile[]) => void;
-  colors: AppColors;
-}) {
-  const items = item.group_items && item.group_items.length > 0 ? item.group_items : [item];
-  const [activeIndex, setActiveIndex] = useState(0);
-  const [cardWidth, setCardWidth] = useState(SCREEN_W);
-  const [mediaAspectRatio, setMediaAspectRatio] = useState<number | null>(null);
-  const effectiveRatio = mediaAspectRatio ?? 1.0;
-  const mediaHeight = Math.round(cardWidth / effectiveRatio);
-  const commentCount = item.comment_count ?? 0;
-  const isOwnPost = Boolean(item.is_own_post || (serverConfig?.deviceId && item.shared_by_device_id === serverConfig.deviceId));
-  const lastTapRef = useRef(0);
-  const [showHeart, setShowHeart] = useState(false);
-  const [allItemsVisible, setAllItemsVisible] = useState(false);
-  const [captionExpanded, setCaptionExpanded] = useState(false);
-  const heartScale = useRef(new Animated.Value(0)).current;
-  const sharerDisplayName = item.shared_by || item.shared_by_device_id || '';
-  const initial = sharerDisplayName.trim().charAt(0).toUpperCase();
-  const videoItems = items.filter((entry) => Boolean(entry.is_video || getFileCategory(entry.path) === 'video'));
-
-  const getThumbnail = (entry: RemoteFile) => {
-    const category = getFileCategory(entry.path);
-    const isVideo = entry.is_video ?? category === 'video';
-    const effectiveSourceId = entry.source_id ?? item.source_id ?? sourceId;
-    const localThumb = entry.thumb_uri || (entry as any).thumbUri || (isVideo ? null : entry.uri);
-    if (localThumb) return localThumb;
-    if (entry.uri && !isVideo) return entry.uri;
-    if (!serverConfig) return entry.uri || '';
-    if (entry.share_id != null) return buildShareThumbnailUrl(serverConfig, entry.share_id);
-    return isVideo
-      ? buildThumbnailUrl(serverConfig, entry.path, 'shared', effectiveSourceId)
-      : buildPreviewUrl(serverConfig, entry.path, 'shared', effectiveSourceId);
-  };
-
-  const handleImageLoad = (e: any) => {
-    const w = e?.source?.width;
-    const h = e?.source?.height;
-    if (w && h && !mediaAspectRatio) {
-      const rawRatio = w / h;
-      // Instagram clamps between 4:5 (0.8 portrait) and 1.91:1 (1.91 landscape)
-      const clampedRatio = Math.min(Math.max(rawRatio, 0.8), 1.91);
-      setMediaAspectRatio(clampedRatio);
-    }
-  };
-
-  const handleMediaPress = (subItem: RemoteFile) => {
-    const isDoubleTap = registerDoubleTap(lastTapRef);
-    if (isDoubleTap) {
-      if (!(item.user_reactions || []).includes('❤️')) {
-        onReact(item, '❤️');
-      }
-      setShowHeart(true);
-      heartScale.setValue(0);
-      Animated.sequence([
-        Animated.spring(heartScale, { toValue: 1, friction: 4, useNativeDriver: true }),
-        Animated.timing(heartScale, { toValue: 0, duration: 200, delay: 450, useNativeDriver: true }),
-      ]).start(() => setShowHeart(false));
-    } else {
-      onPreview(subItem, items);
-    }
-  };
-
-  return (
-    <View
-      style={[feedCardStyles.card, { backgroundColor: colors.surface, borderBottomColor: colors.surfaceBorder }]}
-      onLayout={(e) => {
-        const w = e.nativeEvent.layout.width;
-        if (w > 0 && Math.abs(w - cardWidth) > 1) {
-          setCardWidth(w);
-        }
-      }}
-    >
-      <View style={[feedCardStyles.cardHeader, { borderBottomColor: colors.surfaceBorder }]}>
-        <View style={feedCardStyles.sharerInfo}>
-          {!!sharerDisplayName && (
-            <TouchableOpacity
-              style={feedCardStyles.sharedByRow}
-              onPress={() => item.shared_by_device_id && onOpenDeviceProfile(item.shared_by_device_id, sharerDisplayName)}
-              hitSlop={6}
-              disabled={!item.shared_by_device_id}
-            >
-              <View style={[feedCardStyles.avatarCircle, { backgroundColor: colors.primarySoft }]}>
-                {initial ? (
-                  <Text style={[feedCardStyles.avatarInitial, { color: colors.primary }]}>{initial}</Text>
-                ) : (
-                  <AppIcon androidName="person" iosName="person.fill" color={colors.primary} size={14} />
-                )}
-              </View>
-              <View>
-                <Text style={[feedCardStyles.sharedByText, { color: colors.text }]} numberOfLines={1}>
-                  {sharerDisplayName}
-                </Text>
-                <Text style={[feedCardStyles.fileDate, { color: colors.textMuted }]}>
-                  {formatDate(item.created_at ?? item.modified_time)}
-                </Text>
-              </View>
-            </TouchableOpacity>
-          )}
-          {!sharerDisplayName && (
-            <Text style={[feedCardStyles.fileDate, { color: colors.textMuted }]}>
-              {formatDate(item.created_at ?? item.modified_time)}
-            </Text>
-          )}
-        </View>
-        <TouchableOpacity
-          onPress={() => (isOwnPost ? onManage(item) : onHide(item))}
-          style={feedCardStyles.menuBtn}
-          hitSlop={12}
-          accessibilityLabel={isOwnPost ? 'Manage post' : 'Hide post'}
-        >
-          <AppIcon androidName="more_vert" iosName="ellipsis" color={colors.textSecondary} size={20} />
-        </TouchableOpacity>
-      </View>
-
-      <View style={[feedCardStyles.mediaContainer, { width: cardWidth, height: mediaHeight }]}>
-        <FlatList
-          data={items}
-          keyExtractor={(it, idx) => (it.share_id != null ? String(it.share_id) : `${it.path}_${idx}`)}
-          horizontal
-          pagingEnabled
-          showsHorizontalScrollIndicator={false}
-          onScroll={(e) => {
-            const x = e.nativeEvent.contentOffset.x;
-            const idx = Math.round(x / (cardWidth || 1));
-            if (idx !== activeIndex && idx >= 0 && idx < items.length) {
-              setActiveIndex(idx);
-            }
-          }}
-          scrollEventThrottle={32}
-          renderItem={({ item: subItem, index: slideIndex }) => {
-            const category = getFileCategory(subItem.path);
-            const isVideo = subItem.is_video ?? category === 'video';
-            const thumbUrl = getThumbnail(subItem);
-
-            return (
-              <TouchableOpacity
-                style={[feedCardStyles.mediaWrap, { width: cardWidth, height: mediaHeight }]}
-                onPress={() => handleMediaPress(subItem)}
-                onPressIn={() => onWarmPreview(subItem)}
-                activeOpacity={0.9}
-              >
-                <Image
-                  source={{ uri: thumbUrl }}
-                  style={feedCardStyles.mediaImage}
-                  contentFit="cover"
-                  transition={0}
-                  cachePolicy="memory-disk"
-                  onLoad={handleImageLoad}
-                  onError={() => { if (!mediaAspectRatio) setMediaAspectRatio(1.0); }}
-                />
-                {isVideo && (
-                  <View style={feedCardStyles.videoBadge}>
-                    <AppIcon androidName="play_arrow" iosName="play.fill" color="#fff" size={24} />
-                  </View>
-                )}
-                {showHeart && slideIndex === activeIndex && (
-                  <Animated.View
-                    pointerEvents="none"
-                    style={[
-                      feedCardStyles.heartOverlay,
-                      { transform: [{ scale: heartScale }], opacity: heartScale },
-                    ]}
-                  >
-                    <AppIcon androidName="favorite" iosName="heart.fill" color="#FF2D55" size={76} />
-                  </Animated.View>
-                )}
-              </TouchableOpacity>
-            );
-          }}
-        />
-
-        {items.length > 1 && (
-          <View style={feedCardStyles.indexBadge}>
-            <Text style={feedCardStyles.indexBadgeText}>
-              {activeIndex + 1}/{items.length}
-            </Text>
-          </View>
-        )}
-      </View>
-
-      {items.length > 1 && (
-        <View style={feedCardStyles.dotsRow}>
-          {items.map((_, idx) => (
-            <View
-              key={idx}
-              style={[
-                feedCardStyles.dot,
-                idx === activeIndex
-                  ? [feedCardStyles.dotActive, { backgroundColor: colors.primary }]
-                  : [feedCardStyles.dotInactive, { backgroundColor: colors.surfaceBorder }],
-              ]}
-            />
-          ))}
-        </View>
-      )}
-
-      {items.length > 1 && (
-        <TouchableOpacity
-          style={[feedCardStyles.viewAllButton, { borderColor: colors.surfaceBorder }]}
-          onPress={() => setAllItemsVisible(true)}
-          accessibilityRole="button"
-          accessibilityLabel={`View all ${items.length} post items`}
-          activeOpacity={0.75}
-        >
-          <AppIcon androidName="grid_view" iosName="square.grid.2x2" color={colors.primary} size={16} />
-          <Text style={[feedCardStyles.viewAllText, { color: colors.primary }]}>View all {items.length} items</Text>
-        </TouchableOpacity>
-      )}
-
-      <PostItemsModal
-        visible={allItemsVisible}
-        items={items}
-        videoItems={videoItems}
-        colors={colors}
-        getThumbnail={getThumbnail}
-        isVideoItem={(entry) => Boolean(entry.is_video || getFileCategory(entry.path) === 'video')}
-        onClose={() => setAllItemsVisible(false)}
-        onOpenReels={onOpenReels}
-        onPreview={onPreview}
-      />
-
-      <View style={feedCardStyles.body}>
-        <ReactionEmojiBar
-          reactionCounts={item.reaction_counts}
-          userReactions={item.user_reactions}
-          onReact={(emoji) => onReact(item, emoji)}
-          onShowReactors={() => onShowReactors(item)}
-          colors={colors}
-        />
-
-        <View style={feedCardStyles.actionRow}>
-          <TouchableOpacity
-            onPress={() => onOpenComments(item)}
-            style={[feedCardStyles.commentBtn, { backgroundColor: colors.surfaceSoft, borderColor: colors.surfaceBorder }]}
-            activeOpacity={0.7}
-            accessibilityRole="button"
-            accessibilityLabel={commentCount > 0 ? `Open ${commentCount} comments` : 'Add a comment'}
-          >
-            <AppIcon androidName="chat_bubble_outline" iosName="bubble.left" color={colors.textSecondary} size={15} />
-            <Text style={[feedCardStyles.commentBtnText, { color: colors.textSecondary }]}>
-              {commentCount > 0 ? `${commentCount} ${commentCount === 1 ? 'Comment' : 'Comments'}` : 'Comment'}
-            </Text>
-          </TouchableOpacity>
-        </View>
-
-        <PostKindBadge item={item} colors={colors} />
-
-        {!!(item.group_caption || item.caption) && (() => {
-          const fullCaption = item.group_caption || item.caption || '';
-          const isLongCaption = fullCaption.length > 140 || fullCaption.split('\n').length > 3;
-          return (
-            <View>
-              <Text
-                style={[feedCardStyles.caption, { color: colors.text }]}
-                numberOfLines={isLongCaption && !captionExpanded ? 3 : undefined}
-                onPress={isLongCaption ? () => setCaptionExpanded((v) => !v) : undefined}
-              >
-                {!!item.shared_by && (
-                  <Text style={{ fontWeight: '700', color: colors.text }}>
-                    {item.shared_by}{' '}
-                  </Text>
-                )}
-                {fullCaption}
-              </Text>
-              {isLongCaption && (
-                <TouchableOpacity
-                  onPress={() => setCaptionExpanded((v) => !v)}
-                  hitSlop={6}
-                  style={{ alignSelf: 'flex-start', marginTop: 2 }}
-                  accessibilityRole="button"
-                  accessibilityLabel={captionExpanded ? 'Show less caption' : 'Show full caption'}
-                >
-                  <Text style={{ fontSize: TextScale.xs, color: colors.textMuted, fontWeight: '700' }}>
-                    {captionExpanded ? 'less' : 'more'}
-                  </Text>
-                </TouchableOpacity>
-              )}
-            </View>
-          );
-        })()}
-
-        {commentCount > 0 && (
-          <TouchableOpacity
-            onPress={() => onOpenComments(item)}
-            hitSlop={6}
-            style={{ marginTop: 4 }}
-          >
-            <Text style={{ fontSize: TextScale.xs, color: colors.textMuted, fontWeight: '500' }}>
-              View all {commentCount} {commentCount === 1 ? 'comment' : 'comments'}
-            </Text>
-          </TouchableOpacity>
-        )}
-      </View>
-    </View>
-  );
-}
-
-const feedCardStyles = StyleSheet.create({
-  card: {
-    overflow: 'hidden',
-    marginBottom: Spacing.two,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  cardHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: Spacing.three,
-    paddingVertical: Spacing.two + 2,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  viewAllButton: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, paddingVertical: 9, borderBottomWidth: StyleSheet.hairlineWidth },
-  viewAllText: { fontSize: TextScale.sm, fontWeight: '700' },
-  mediaContainer: {
-    position: 'relative',
-    width: '100%',
-    backgroundColor: '#000',
-  },
-  mediaWrap: {
-    backgroundColor: '#000',
-    position: 'relative',
-  },
-  mediaImage: {
-    width: '100%',
-    height: '100%',
-  },
-  videoBadge: {
-    position: 'absolute',
-    top: '50%',
-    left: '50%',
-    marginTop: -20,
-    marginLeft: -20,
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: 'rgba(0,0,0,0.65)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  heartOverlay: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  indexBadge: {
-    position: 'absolute',
-    top: Spacing.two,
-    right: Spacing.two,
-    backgroundColor: 'rgba(0,0,0,0.65)',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: Radius.full,
-  },
-  indexBadgeText: {
-    color: '#fff',
-    fontSize: TextScale.xs,
-    fontWeight: '700',
-  },
-  dotsRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 5,
-    paddingVertical: 6,
-  },
-  dot: {
-    height: 6,
-    borderRadius: 3,
-  },
-  dotActive: {
-    width: 14,
-  },
-  dotInactive: {
-    width: 6,
-  },
-  body: {
-    paddingHorizontal: Spacing.three,
-    paddingTop: Spacing.two,
-    paddingBottom: Spacing.three,
-    gap: Spacing.one,
-  },
-  headerRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    justifyContent: 'space-between',
-    gap: Spacing.two,
-  },
-  avatarCircle: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  avatarInitial: {
-    fontSize: TextScale.sm,
-    fontWeight: '800',
-  },
-  sharerInfo: {
-    flex: 1,
-    gap: 2,
-  },
-  sharedByRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.two,
-    flex: 1,
-  },
-  sharedByText: {
-    fontSize: TextScale.sm,
-    fontWeight: '700',
-    flexShrink: 1,
-  },
-  fileDate: {
-    fontSize: TextScale.xs,
-  },
-  menuBtn: {
-    padding: 4,
-  },
-  fileName: {
-    fontSize: TextScale.base,
-    fontWeight: '700',
-    flex: 1,
-  },
-  fileSize: {
-    fontSize: TextScale.xs,
-    marginTop: 2,
-  },
-  caption: {
-    fontSize: TextScale.sm,
-    lineHeight: 18,
-  },
-  actionRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: Spacing.two,
-  },
-  commentBtn: {
-    flexShrink: 0,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: Spacing.two + 2,
-    paddingVertical: 5,
-    borderRadius: Radius.full,
-    borderWidth: 1,
-  },
-  commentBtnText: {
-    fontSize: TextScale.xs,
-    fontWeight: '700',
-  },
-});
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Preview Modal
@@ -4253,10 +3757,12 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
         }
         renderItem={({ item }: { item: RemoteFile | FlatRow }) =>
           isFeedMode ? (
-            <SharedFeedCard
+            <FeedCard
               item={item as RemoteFile}
               serverConfig={serverConfig}
               sourceId={selectedSourceId!}
+              getFileCategory={getFileCategory}
+              formatDate={formatDate}
               onPreview={handlePreview}
               onWarmPreview={handleWarmPreview}
               onReact={handleToggleReaction}
@@ -4277,6 +3783,7 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
             const isPartial = selState === 'partial';
             const isLoadingSelection = loadingNodeKeys.has(node.key);
             const category = node.isFolder ? 'other' : getFileCategory(node.name);
+            const meta = categoryMeta(category);
             const file = node.file;
             const isMissingOnDisk = Boolean(file?.missing_on_disk);
             const thumbUrl = !isMissingOnDisk && file && (category === 'image' || category === 'video') && serverConfig
@@ -4292,61 +3799,26 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
               }
             };
             return (
-              <Pressable
-                style={[styles.gridTile, { backgroundColor: colors.surface, borderColor: (isSelected || isPartial) ? colors.primary : colors.surfaceBorder }]}
+              <GridTile
+                name={node.name}
+                isFolder={node.isFolder}
+                fileCount={node.fileCount}
+                fileSizeText={formatSize(file?.size || 0)}
+                category={category}
+                categoryIcon={meta.icon}
+                categoryIosIcon={meta.iosIcon}
+                isMissingOnDisk={isMissingOnDisk}
+                thumbUrl={thumbUrl}
+                selectionMode={selectionMode}
+                isSelected={isSelected}
+                isPartial={isPartial}
+                isLoadingSelection={isLoadingSelection}
                 onPress={press}
                 onPressIn={() => file && handleWarmPreview(file)}
                 onLongPress={() => selectionMode ? void handleToggleNode(node) : void handleEnterSelectionMode(node)}
-                delayLongPress={400}
-                android_ripple={{ color: colors.primarySoft }}
-                accessibilityRole="button"
-                accessibilityState={selectionMode ? { selected: isSelected, busy: isLoadingSelection } : undefined}
-                accessibilityLabel={node.isFolder ? (selectionMode ? `Toggle folder ${node.name}` : `Open folder ${node.name}`) : `Preview ${node.name}`}
-              >
-                <View style={[styles.gridTileMedia, { backgroundColor: isMissingOnDisk ? colors.warningSoft : colors.surfaceSoft }]}>
-                  {thumbUrl ? <Image source={{ uri: thumbUrl }} style={styles.gridTileImage} contentFit="cover" transition={0} cachePolicy="memory-disk" /> : (
-                    <AppIcon
-                      androidName={node.isFolder ? 'folder' : (isMissingOnDisk ? 'cloud_off' : categoryMeta(category).icon)}
-                      iosName={node.isFolder ? 'folder.fill' : (isMissingOnDisk ? 'icloud.slash' : categoryMeta(category).iosIcon)}
-                      color={node.isFolder ? colors.primary : (isMissingOnDisk ? colors.warning : colors.textMuted)}
-                      size={node.isFolder ? 36 : 30}
-                    />
-                  )}
-                  {isMissingOnDisk && (
-                    <View style={[styles.gridMissingBadge, { backgroundColor: colors.warningSoft, borderColor: colors.warningBorder }]}>
-                      <Text style={[styles.gridMissingBadgeText, { color: colors.warning }]}>Missing</Text>
-                    </View>
-                  )}
-                  {!node.isFolder && category === 'video' && (
-                    <View style={styles.gridVideoBadge}><AppIcon androidName="play_arrow" iosName="play.fill" color="#fff" size={17} /></View>
-                  )}
-                  {selectionMode && (
-                    <View
-                      style={[
-                        styles.gridSelectBadge,
-                        isSelected && { backgroundColor: colors.primary, borderColor: colors.primary },
-                        isPartial && { backgroundColor: colors.primarySoft, borderColor: colors.primary },
-                      ]}
-                    >
-                      {isLoadingSelection ? (
-                        <ActivityIndicator
-                          size="small"
-                          color={isPartial ? colors.primary : colors.white}
-                          style={styles.gridSelectSpinner}
-                        />
-                      ) : isSelected ? (
-                        <AppIcon androidName="check" iosName="checkmark" color="#fff" size={13} />
-                      ) : isPartial ? (
-                        <View style={styles.gridPartialDash} />
-                      ) : null}
-                    </View>
-                  )}
-                </View>
-                <Text style={[styles.gridTileName, { color: colors.text }]} numberOfLines={2}>{node.name}</Text>
-                <Text style={[styles.gridTileMeta, { color: colors.textMuted }]} numberOfLines={1}>
-                  {node.isFolder ? `${node.fileCount} ${node.fileCount === 1 ? 'file' : 'files'}` : formatSize(file?.size || 0)}
-                </Text>
-              </Pressable>
+                styles={styles}
+                colors={colors}
+              />
             );
           })() : (
             <TreeNodeRow
@@ -4599,61 +4071,19 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
           setShareModalVisible(true);
         };
 
-        if (allSelectedMissing) {
-          return (
-            <View collapsable={false} style={[styles.fabContainer, { bottom: BottomTabInset + Spacing.four }]}>
-              <TouchableOpacity
-                activeOpacity={0.82}
-                style={[styles.fabBtn, { backgroundColor: colors.surface, borderWidth: 1.5, borderColor: colors.warningBorder }, isOffline && styles.disabledBtn]}
-                onPress={() => { hapticLight(); handleConfirmManageFiles(false); }}
-                disabled={isOffline}
-                accessibilityRole="button"
-                accessibilityLabel="Remove selected missing files from backup list"
-              >
-                <AppIcon androidName="delete_sweep" iosName="minus.circle" color={colors.warning} size={18} />
-                <Text style={[styles.fabShareText, { color: colors.warning }]}>Remove</Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                activeOpacity={0.82}
-                style={[styles.fabBtn, { backgroundColor: colors.error }, isOffline && styles.disabledBtn]}
-                onPress={() => { hapticLight(); handleConfirmManageFiles(true); }}
-                disabled={isOffline}
-                accessibilityRole="button"
-                accessibilityLabel="Delete selected files from server disk and backup list"
-              >
-                <AppIcon androidName="delete_forever" iosName="trash.fill" color={colors.white} size={18} />
-                <Text style={styles.fabDownloadText}>Delete</Text>
-              </TouchableOpacity>
-            </View>
-          );
-        }
-
         return (
-          <View collapsable={false} style={[styles.fabContainer, { bottom: BottomTabInset + Spacing.four }]}>
-            <TouchableOpacity
-              activeOpacity={0.82}
-              style={[styles.fabBtn, styles.fabShareBtn, isShareDisabled && styles.disabledBtn]}
-              onPress={onSharePress}
-              disabled={isShareDisabled}
-              accessibilityRole="button"
-              accessibilityLabel="Share selected files"
-            >
-              <AppIcon androidName="share" iosName="square.and.arrow.up" color={colors.primary} size={18} />
-              <Text style={[styles.fabShareText, { color: colors.primary }]}>Share</Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              activeOpacity={0.85}
-              style={[styles.fabBtn, styles.fabDownloadBtn, isDownloadDisabled && styles.disabledBtn]}
-              onPress={handleDownload}
-              accessibilityRole="button"
-              accessibilityLabel="Download selected files"
-            >
-              <AppIcon androidName="download" iosName="arrow.down.circle" color={colors.white} size={18} />
-              <Text style={styles.fabDownloadText}>Download</Text>
-            </TouchableOpacity>
-          </View>
+          <SelectionBar
+            allSelectedMissing={allSelectedMissing}
+            isOffline={isOffline}
+            isShareDisabled={isShareDisabled}
+            isDownloadDisabled={isDownloadDisabled}
+            onRemoveMissing={() => { hapticLight(); handleConfirmManageFiles(false); }}
+            onDeleteMissing={() => { hapticLight(); handleConfirmManageFiles(true); }}
+            onShare={onSharePress}
+            onDownload={handleDownload}
+            styles={styles}
+            colors={colors}
+          />
         );
       })()}
 

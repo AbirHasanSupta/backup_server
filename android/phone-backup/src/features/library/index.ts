@@ -4,3 +4,7 @@ export { LibraryFilterBar, LIBRARY_SORT_OPTIONS } from './LibraryFilterBar';
 export type { SortField, SortDir, LibraryFilterBarProps } from './LibraryFilterBar';
 export { TreeNodeRow } from './TreeNodeRow';
 export type { TreeNodeRowProps, TreeNodeLike, TreeNodeFileLike } from './TreeNodeRow';
+export { GridTile } from './GridTile';
+export type { GridTileProps } from './GridTile';
+export { SelectionBar } from './SelectionBar';
+export type { SelectionBarProps } from './SelectionBar';
