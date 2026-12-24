@@ -59,6 +59,12 @@ def register_pending_connection(
             client.publish("channel:broadcast", json.dumps({"event": "pairing_request", "data": meta}))
         except Exception as exc:
             logger.debug("Redis pending connection mirror failed: %s", exc)
+    else:
+        try:
+            from services.ws_service import ws_service
+            ws_service.broadcast_event("pairing_request", meta)
+        except Exception:
+            pass
 
 
 def remove_pending_connection(req_id: str) -> None:
@@ -194,6 +200,12 @@ def resolve_connection(req_id: str, accepted: bool) -> None:
             pipe.execute()
         except Exception as exc:
             logger.debug("Redis pending connection resolve failed: %s", exc)
+    else:
+        try:
+            from services.ws_service import ws_service
+            ws_service.broadcast_event("pairing_resolved", {"id": req_id, "accepted": bool(accepted)})
+        except Exception:
+            pass
 
 
 def get_cluster_boot_time(fallback_start_time: float) -> float:
@@ -302,6 +314,11 @@ def add_log(message: str) -> None:
 
     client = _redis()
     if not client:
+        try:
+            from services.ws_service import ws_service
+            ws_service.broadcast_event("log", entry)
+        except Exception:
+            pass
         return
     try:
         pipe = client.pipeline()

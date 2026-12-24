@@ -19,16 +19,41 @@ _upload_pending: dict[str, dict[str, Any]] = {}
 _upload_timer: threading.Timer | None = None
 
 
+_main_loop: asyncio.AbstractEventLoop | None = None
+
+
+def set_main_event_loop(loop: asyncio.AbstractEventLoop | None) -> None:
+    """Register the FastAPI asyncio loop so background threads can emit local WS events."""
+    global _main_loop
+    _main_loop = loop
+
+
 class WebSocketService:
+    @staticmethod
+    def _dispatch_coro(coro) -> None:
+        try:
+            loop = asyncio.get_running_loop()
+            loop.create_task(coro)
+            return
+        except RuntimeError:
+            pass
+        target_loop = _main_loop
+        if target_loop is not None and not target_loop.is_closed():
+            try:
+                asyncio.run_coroutine_threadsafe(coro, target_loop)
+                return
+            except Exception:
+                pass
+        try:
+            coro.close()
+        except Exception:
+            pass
+
     @staticmethod
     def _dispatch_local_personal(device_id: str, payload: dict):
         try:
             from routers.websocket_hub import manager
-            try:
-                loop = asyncio.get_running_loop()
-                loop.create_task(manager.send_personal_message(device_id, payload))
-            except RuntimeError:
-                pass
+            WebSocketService._dispatch_coro(manager.send_personal_message(device_id, payload))
         except Exception:
             pass
 
@@ -36,11 +61,7 @@ class WebSocketService:
     def _dispatch_local_broadcast(payload: dict):
         try:
             from routers.websocket_hub import manager
-            try:
-                loop = asyncio.get_running_loop()
-                loop.create_task(manager.broadcast(payload))
-            except RuntimeError:
-                pass
+            WebSocketService._dispatch_coro(manager.broadcast(payload))
         except Exception:
             pass
 

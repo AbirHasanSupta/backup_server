@@ -58,7 +58,13 @@ async def lifespan(app: FastAPI):
     token_limit = _positive_int_env("API_THREADPOOL_WORKERS", default_threads)
     anyio.to_thread.current_default_thread_limiter().total_tokens = token_limit
     executor = ThreadPoolExecutor(max_workers=token_limit)
-    asyncio.get_running_loop().set_default_executor(executor)
+    running_loop = asyncio.get_running_loop()
+    running_loop.set_default_executor(executor)
+    try:
+        from services.ws_service import set_main_event_loop
+        set_main_event_loop(running_loop)
+    except Exception:
+        pass
     logger.info(
         "Configured API blocking-work pool with %s threads per process (SERVICE_ROLE=%s).",
         token_limit,
@@ -161,6 +167,11 @@ async def lifespan(app: FastAPI):
             except asyncio.CancelledError:
                 pass
         executor.shutdown(wait=False)
+        try:
+            from services.ws_service import set_main_event_loop
+            set_main_event_loop(None)
+        except Exception:
+            pass
         if role in ("all", "app"):
             try:
                 memories.release_scan_leader_if_held()

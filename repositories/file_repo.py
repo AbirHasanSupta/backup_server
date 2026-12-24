@@ -349,6 +349,13 @@ def delete_file_records(device_id: str, paths: List[str]) -> int:
             f"DELETE FROM files WHERE device_id = ? AND path IN ({placeholders})",
             params,
         )
+        if not is_postgres():
+            execute_write(
+                f"DELETE FROM trip_media WHERE media_id IN ("
+                f"SELECT id FROM media_index WHERE source_type = 'phone' AND source_key = ? AND relative_path IN ({placeholders})"
+                f")",
+                params,
+            )
         execute_write(
             f"DELETE FROM media_index WHERE source_type = 'phone' AND source_key = ? AND relative_path IN ({placeholders})",
             params,

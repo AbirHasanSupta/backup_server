@@ -272,7 +272,10 @@ def remove_device(device_id: str) -> bool:
     if is_postgres():
         n = execute_write("DELETE FROM devices WHERE device_id = ?", (device_id,))
         return n > 0
-    return db_remove_device(device_id)
+    n = execute_write("DELETE FROM devices WHERE device_id = ?", (device_id,))
+    if n == 0 and (isinstance(device_id, int) or (isinstance(device_id, str) and device_id.isdigit())):
+        n = execute_write("DELETE FROM devices WHERE id = ?", (int(device_id),))
+    return n > 0
 
 
 def find_device_by_name_model(device_name: str, device_model: str | None) -> Dict[str, Any] | None:
