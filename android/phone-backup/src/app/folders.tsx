@@ -1,5 +1,5 @@
 import React, { useState, useCallback, useMemo } from 'react';
-import { View, Text, FlatList, StyleSheet, StatusBar, Alert, RefreshControl, TouchableOpacity, BackHandler } from 'react-native';
+import { View, Text, FlatList, StyleSheet, StatusBar, RefreshControl, TouchableOpacity, BackHandler } from 'react-native';
 import * as FileSystem from 'expo-file-system/legacy';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect, useRouter } from 'expo-router';
@@ -21,11 +21,14 @@ import { AppColors, Spacing, Radius, TextScale, BottomTabInset, Shadows } from '
 import { FolderCard, Folder } from '@/components/FolderCard';
 import { FileTypeSelector } from '@/components/FileTypeSelector';
 import { AppIcon } from '@/components/AppIcon';
+import { EmptyState, useToast } from '@/components/ui';
+import { AnimatedListItem } from '@/components/AnimatedListItem';
 import { AnimatedPressable } from '@/components/AnimatedPressable';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { useCollapsibleHeader } from '@/hooks/useCollapsibleHeader';
 import { checkDeviceConnection } from '../../uploader';
 import { sanitizeErrorMessage } from '@/utils/errorUtils';
+import { hapticError, hapticSuccess } from '@/utils/haptics';
 
 const HEADER_HEIGHT = 120;
 
@@ -33,6 +36,7 @@ export default function FoldersScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const { colors, isDark } = useAppTheme();
+  const { showToast } = useToast();
   const styles = useMemo(() => createStyles(colors), [colors]);
 
   const [folders, setFolders] = useState<Folder[]>([]);
@@ -143,14 +147,26 @@ export default function FoldersScreen() {
       const name = decodeURIComponent(raw);
       const updated = await addFolder(perm.directoryUri, name);
       setFolders(updated);
+      hapticSuccess();
+      showToast({ type: 'success', message: `Added "${name}"` });
     } catch (err: any) {
-      Alert.alert('Error', sanitizeErrorMessage(err, 'Could not add folder. Check folder permissions.'));
+      hapticError();
+      showToast({
+        type: 'error',
+        message: sanitizeErrorMessage(err, 'Could not add folder. Check permissions.'),
+      });
     }
   };
 
   const handleRemove = async (uri: string) => {
+    const removed = folders.find((f) => f.uri === uri);
     const updated = await removeFolder(uri);
     setFolders(updated);
+    hapticSuccess();
+    showToast({
+      type: 'info',
+      message: removed ? `Removed "${removed.name}"` : 'Folder removed',
+    });
   };
 
   const handleRefresh = async (folder: Folder) => {
@@ -163,12 +179,17 @@ export default function FoldersScreen() {
         targetFolderUri: folder.uri,
       });
 
-      Alert.alert(
-        'Refresh complete',
-        `Finished backing up "${folder.name}". ${result?.uploaded ?? 0} files uploaded.`
-      );
+      hapticSuccess();
+      showToast({
+        type: 'success',
+        message: `Refreshed "${folder.name}" · ${result?.uploaded ?? 0} uploaded`,
+      });
     } catch (err: any) {
-      Alert.alert('Error', sanitizeErrorMessage(err, 'Could not refresh backup. Check server connection.'));
+      hapticError();
+      showToast({
+        type: 'error',
+        message: sanitizeErrorMessage(err, 'Could not refresh backup. Check server connection.'),
+      });
     } finally {
       setRefreshing(null);
     }
@@ -180,20 +201,16 @@ export default function FoldersScreen() {
   };
 
   const renderEmpty = () => (
-    <View style={styles.emptyState}>
-      <View style={styles.emptyIcon}>
-        <AppIcon androidName="folder_open" iosName="folder" color={colors.primary} size={34} fallback="F" />
-      </View>
-      <Text style={styles.emptyTitle}>Choose what gets backed up</Text>
-      <Text style={styles.emptyBody}>
-        Add a folder once and Phone Backup will keep it protected automatically.
-      </Text>
-      <Text style={styles.emptyGesture}>Swipe left on a folder to remove, right to refresh</Text>
-      <AnimatedPressable style={styles.emptyButton} onPress={handleAddFolder} scaleDown={0.95}>
-        <AppIcon androidName="add" iosName="plus" color={colors.white} size={18} fallback="+" />
-        <Text style={styles.emptyButtonText}>Add folder</Text>
-      </AnimatedPressable>
-    </View>
+    <EmptyState
+      icon="folder_open"
+      iosIcon="folder"
+      title="Choose what gets backed up"
+      subtitle="Add a folder once and Phone Backup will keep it protected automatically. Swipe left to remove, right to refresh."
+      actionLabel="Add folder"
+      actionIcon="add"
+      actionIosIcon="plus"
+      onAction={handleAddFolder}
+    />
   );
 
   return (
@@ -209,6 +226,7 @@ export default function FoldersScreen() {
           onPress={() => (router.canGoBack() ? router.back() : router.replace('/settings'))}
           style={styles.backBtn}
           hitSlop={12}
+          accessibilityRole="button"
           accessibilityLabel="Back to settings"
         >
           <AppIcon androidName="arrow_back" iosName="chevron.left" color={colors.text} size={22} />
@@ -248,15 +266,27 @@ export default function FoldersScreen() {
             },
           ]}
           ListHeaderComponent={
-            <Animated.View entering={FadeInDown.duration(300).delay(100)} style={styles.filterSection}>
-              <FileTypeSelector selected={selectedTypes} onChange={handleTypeChange} />
+            <Animated.View entering={FadeInDown.duration(300).delay(100)} style={styles.headerSections}>
+              <View style={styles.filterSection}>
+                <FileTypeSelector selected={selectedTypes} onChange={handleTypeChange} />
+              </View>
+              {isOffline && folders.length > 0 && (
+                <View style={styles.offlineBanner} accessible accessibilityLabel="Server offline. Folder refresh is paused until reconnected.">
+                  <AppIcon androidName="cloud_off" iosName="icloud.slash" color={colors.warning} size={16} />
+                  <Text style={styles.offlineBannerText}>
+                    Server offline — folder refresh is paused until reconnected.
+                  </Text>
+                </View>
+              )}
             </Animated.View>
           }
           ListEmptyComponent={renderEmpty}
-          renderItem={({ item }) => (
-            <View style={item.uri === refreshing ? styles.refreshingCard : undefined}>
-              <FolderCard folder={item} onRemove={handleRemove} onRefresh={handleRefresh} refreshDisabled={isOffline} />
-            </View>
+          renderItem={({ item, index }) => (
+            <AnimatedListItem index={index}>
+              <View style={item.uri === refreshing ? styles.refreshingCard : undefined}>
+                <FolderCard folder={item} onRemove={handleRemove} onRefresh={handleRefresh} refreshDisabled={isOffline} />
+              </View>
+            </AnimatedListItem>
           )}
           onScroll={onScroll}
           onScrollEndDrag={onScrollEndDrag}
@@ -339,13 +369,33 @@ const createStyles = (colors: AppColors) => StyleSheet.create({
     fontWeight: '900',
     color: colors.white,
   },
-  filterSection: {
+  headerSections: {
+    gap: Spacing.three,
     marginBottom: Spacing.four,
+  },
+  filterSection: {
     padding: Spacing.four,
     borderRadius: Radius.lg,
     backgroundColor: colors.surfaceSoft,
     borderWidth: 1,
     borderColor: colors.surfaceBorder,
+  },
+  offlineBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.two,
+    paddingHorizontal: Spacing.three + 2,
+    paddingVertical: Spacing.two + 2,
+    borderRadius: Radius.md,
+    backgroundColor: colors.warningSoft,
+    borderWidth: 1,
+    borderColor: colors.warningBorder,
+  },
+  offlineBannerText: {
+    flex: 1,
+    fontSize: TextScale.xs,
+    fontWeight: '600',
+    color: colors.warning,
   },
   listContent: {
     paddingHorizontal: Spacing.six,
@@ -353,58 +403,6 @@ const createStyles = (colors: AppColors) => StyleSheet.create({
   },
   listContentEmpty: {
     flexGrow: 1,
-  },
-  emptyState: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: Spacing.seven,
-    paddingTop: Spacing.eight,
-    gap: Spacing.three,
-  },
-  emptyIcon: {
-    width: 76,
-    height: 76,
-    borderRadius: Radius.full,
-    backgroundColor: colors.primarySoft,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: Spacing.one,
-  },
-  emptyTitle: {
-    fontSize: TextScale.lg,
-    fontWeight: '900',
-    color: colors.text,
-    textAlign: 'center',
-  },
-  emptyBody: {
-    fontSize: TextScale.base,
-    color: colors.textSecondary,
-    textAlign: 'center',
-    lineHeight: 22,
-    fontWeight: '600',
-  },
-  emptyGesture: {
-    fontSize: TextScale.xs,
-    color: colors.textMuted,
-    textAlign: 'center',
-    fontWeight: '600',
-    fontStyle: 'italic',
-  },
-  emptyButton: {
-    marginTop: Spacing.two,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.two,
-    minHeight: 48,
-    paddingHorizontal: Spacing.five,
-    borderRadius: Radius.full,
-    backgroundColor: colors.primary,
-  },
-  emptyButtonText: {
-    color: colors.white,
-    fontSize: TextScale.base,
-    fontWeight: '900',
   },
   refreshingCard: {
     opacity: 0.45,

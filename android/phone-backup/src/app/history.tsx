@@ -5,7 +5,6 @@ import {
   FlatList,
   StyleSheet,
   RefreshControl,
-  Alert,
   StatusBar,
   TouchableOpacity,
   BackHandler,
@@ -20,10 +19,14 @@ import type { SyncSession } from '@/components/HistorySessionCard';
 import { AppColors, Spacing, Radius, TextScale, BottomTabInset, Shadows } from '@/constants/theme';
 import { HistorySessionCard } from '@/components/HistorySessionCard';
 import { AppIcon } from '@/components/AppIcon';
+import { ConfirmDialog, EmptyState, useToast } from '@/components/ui';
 import { AnimatedPressable } from '@/components/AnimatedPressable';
 import { AnimatedListItem } from '@/components/AnimatedListItem';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { useCollapsibleHeader } from '@/hooks/useCollapsibleHeader';
+import { hapticSelection, hapticSuccess } from '@/utils/haptics';
+
+type HistoryFilter = 'all' | 'completed' | 'errors';
 
 function formatDuration(ms: number): string {
   const totalSecs = Math.floor(ms / 1000);
@@ -53,35 +56,22 @@ function formatDuration(ms: number): string {
   return mo > 0 ? `${years}y ${mo}mo` : `${years}y`;
 }
 
-interface EmptyStateProps {
-  styles: ReturnType<typeof createStyles>;
-  colors: AppColors;
-}
-
-function EmptyState({ styles, colors }: EmptyStateProps) {
-  return (
-    <View style={styles.emptyContainer}>
-      <View style={[styles.emptyIconWrap, { backgroundColor: colors.primarySoft }]}>
-        <AppIcon androidName="history" iosName="clock.arrow.circlepath" color={colors.primary} size={36} fallback="H" />
-      </View>
-      <Text style={styles.emptyTitle}>No sync history yet</Text>
-      <Text style={styles.emptySubtitle}>
-        Each time a sync completes, stops, or fails, a record will appear here
-        so you can verify exactly what was backed up.
-      </Text>
-    </View>
-  );
-}
-
 interface ListHeaderProps {
   styles: ReturnType<typeof createStyles>;
   colors: AppColors;
-  sessionCount: number;
   summary: { totalUploaded: number; totalErrors: number; totalDurationMs: number } | null;
-  onClear: () => void;
+  filter: HistoryFilter;
+  counts: { all: number; completed: number; errors: number };
+  onFilterChange: (next: HistoryFilter) => void;
 }
 
-function ListHeader({ styles, colors, sessionCount, summary, onClear }: ListHeaderProps) {
+function ListHeader({ styles, colors, summary, filter, counts, onFilterChange }: ListHeaderProps) {
+  const pills: { id: HistoryFilter; label: string; count: number }[] = [
+    { id: 'all', label: 'All', count: counts.all },
+    { id: 'completed', label: 'Completed', count: counts.completed },
+    { id: 'errors', label: 'Errors', count: counts.errors },
+  ];
+
   return (
     <>
       {summary && (
@@ -115,6 +105,46 @@ function ListHeader({ styles, colors, sessionCount, summary, onClear }: ListHead
         </Animated.View>
       )}
 
+      {counts.all > 0 && (
+        <View style={styles.filterRow}>
+          {pills.map((pill) => {
+            const active = filter === pill.id;
+            const isErrorPill = pill.id === 'errors' && pill.count > 0;
+            const activeBg = isErrorPill ? colors.errorSoft : colors.primarySoft;
+            const activeFg = isErrorPill ? colors.error : colors.primary;
+            return (
+              <TouchableOpacity
+                key={pill.id}
+                onPress={() => {
+                  if (filter !== pill.id) hapticSelection();
+                  onFilterChange(pill.id);
+                }}
+                style={[
+                  styles.filterPill,
+                  {
+                    backgroundColor: active ? activeBg : colors.surface,
+                    borderColor: active ? activeFg : colors.surfaceBorder,
+                  },
+                ]}
+                activeOpacity={0.75}
+                accessibilityRole="button"
+                accessibilityState={{ selected: active }}
+                accessibilityLabel={`${pill.label}, ${pill.count} sessions`}
+              >
+                <Text
+                  style={[
+                    styles.filterPillText,
+                    { color: active ? activeFg : colors.textSecondary },
+                  ]}
+                >
+                  {pill.label} ({pill.count})
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+      )}
+
       <View style={styles.listPad} />
     </>
   );
@@ -122,12 +152,15 @@ function ListHeader({ styles, colors, sessionCount, summary, onClear }: ListHead
 
 export default function HistoryScreen() {
   const { colors, isDark } = useAppTheme();
+  const { showToast } = useToast();
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const styles = useMemo(() => createStyles(colors), [colors]);
 
   const [sessions, setSessions] = useState<SyncSession[]>([]);
   const [refreshing, setRefreshing] = useState(false);
+  const [filter, setFilter] = useState<HistoryFilter>('all');
+  const [confirmClearVisible, setConfirmClearVisible] = useState(false);
 
   const headerHeight = Spacing.five + 88;
   const {
@@ -175,22 +208,39 @@ export default function HistoryScreen() {
   }, [load, expandHeader]);
 
   const handleClear = useCallback(() => {
-    Alert.alert(
-      'Clear History',
-      "This will permanently remove all sync history from this device. The server's records are not affected.",
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Clear All',
-          style: 'destructive',
-          onPress: async () => {
-            await clearSyncHistory();
-            setSessions([]);
-          },
-        },
-      ],
-    );
+    setConfirmClearVisible(true);
   }, []);
+
+  const handleConfirmClear = useCallback(async () => {
+    setConfirmClearVisible(false);
+    await clearSyncHistory();
+    setSessions([]);
+    setFilter('all');
+    hapticSuccess();
+    showToast({ type: 'info', message: 'Sync history cleared' });
+  }, [showToast]);
+
+  const counts = useMemo(() => {
+    let completed = 0;
+    let errors = 0;
+    for (const s of sessions) {
+      if ((s.outcome ?? 'completed') === 'completed' && (s.errors ?? 0) === 0) completed++;
+      if ((s.errors ?? 0) > 0 || s.outcome === 'failed' || s.outcome === 'force_stopped') errors++;
+    }
+    return { all: sessions.length, completed, errors };
+  }, [sessions]);
+
+  const filteredSessions = useMemo(() => {
+    if (filter === 'completed') {
+      return sessions.filter((s) => (s.outcome ?? 'completed') === 'completed' && (s.errors ?? 0) === 0);
+    }
+    if (filter === 'errors') {
+      return sessions.filter(
+        (s) => (s.errors ?? 0) > 0 || s.outcome === 'failed' || s.outcome === 'force_stopped'
+      );
+    }
+    return sessions;
+  }, [sessions, filter]);
 
   const summary = useMemo(() => {
     if (!sessions.length) return null;
@@ -213,6 +263,7 @@ export default function HistoryScreen() {
           onPress={() => (router.canGoBack() ? router.back() : router.replace('/settings'))}
           style={styles.backBtn}
           hitSlop={12}
+          accessibilityRole="button"
           accessibilityLabel="Back to settings"
         >
           <AppIcon androidName="arrow_back" iosName="chevron.left" color={colors.text} size={22} />
@@ -241,7 +292,7 @@ export default function HistoryScreen() {
       <Animated.View style={contentInsetStyle}>
         <FlatList<SyncSession>
           style={{ flex: 1 }}
-          data={sessions}
+          data={filteredSessions}
           keyExtractor={(item) => item.id}
           renderItem={({ item, index }) => (
             <AnimatedListItem index={index}>
@@ -252,17 +303,41 @@ export default function HistoryScreen() {
             <ListHeader
               styles={styles}
               colors={colors}
-              sessionCount={sessions.length}
               summary={summary}
-              onClear={handleClear}
+              filter={filter}
+              counts={counts}
+              onFilterChange={setFilter}
             />
           }
-          ListEmptyComponent={<EmptyState styles={styles} colors={colors} />}
+          ListEmptyComponent={
+            sessions.length === 0 ? (
+              <EmptyState
+                icon="history"
+                iosIcon="clock.arrow.circlepath"
+                title="No sync history yet"
+                subtitle="Each time a sync completes, stops, or fails, a record will appear here so you can verify exactly what was backed up."
+              />
+            ) : (
+              <EmptyState
+                icon={filter === 'errors' ? 'check_circle' : 'filter_list_off'}
+                iosIcon={filter === 'errors' ? 'checkmark.circle.fill' : 'line.3.horizontal.decrease.circle'}
+                title={filter === 'errors' ? 'No failed sessions' : 'No matching sessions'}
+                subtitle={
+                  filter === 'errors'
+                    ? 'Every recorded backup session finished cleanly.'
+                    : 'Try switching filters to view all recorded sessions.'
+                }
+                tone={filter === 'errors' ? 'success' : 'muted'}
+                actionLabel="Show all"
+                onAction={() => setFilter('all')}
+              />
+            )
+          }
           contentContainerStyle={[
             styles.listContent,
             {
               paddingTop: containerPaddingTop + Spacing.two,
-              paddingBottom: BottomTabInset + Spacing.five,
+              paddingBottom: BottomTabInset + insets.bottom + Spacing.five,
             },
           ]}
           refreshControl={
@@ -281,6 +356,18 @@ export default function HistoryScreen() {
           showsVerticalScrollIndicator={false}
         />
       </Animated.View>
+
+      <ConfirmDialog
+        visible={confirmClearVisible}
+        title="Clear sync history"
+        message="This will permanently remove all sync history from this device. The server's records are not affected."
+        confirmLabel="Clear all"
+        tone="danger"
+        icon="delete_sweep"
+        iosIcon="trash.fill"
+        onCancel={() => setConfirmClearVisible(false)}
+        onConfirm={handleConfirmClear}
+      />
     </View>
   );
 }
@@ -372,35 +459,23 @@ const createStyles = (colors: AppColors) => StyleSheet.create({
     height: 40,
     backgroundColor: colors.surfaceBorder,
   },
+  filterRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: Spacing.two,
+    marginTop: Spacing.three,
+  },
+  filterPill: {
+    paddingHorizontal: Spacing.three + 2,
+    paddingVertical: 7,
+    borderRadius: Radius.full,
+    borderWidth: 1,
+  },
+  filterPillText: {
+    fontSize: TextScale.xs,
+    fontWeight: '700',
+  },
   listPad: {
     height: Spacing.four,
-  },
-  emptyContainer: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: Spacing.seven,
-    paddingTop: Spacing.nine,
-    gap: Spacing.four,
-  },
-  emptyIconWrap: {
-    width: 88,
-    height: 88,
-    borderRadius: Radius.xxl,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  emptyTitle: {
-    fontSize: TextScale.md,
-    fontWeight: '800',
-    color: colors.text,
-    textAlign: 'center',
-  },
-  emptySubtitle: {
-    fontSize: TextScale.sm,
-    color: colors.textSecondary,
-    textAlign: 'center',
-    lineHeight: 22,
-    fontWeight: '500',
   },
 });

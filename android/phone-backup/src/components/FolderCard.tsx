@@ -1,11 +1,13 @@
-import React, { useMemo } from 'react';
-import { View, Text, StyleSheet, Alert } from 'react-native';
+import React, { useMemo, useState } from 'react';
+import { View, Text, StyleSheet } from 'react-native';
 import { AppColors, Radius, Shadows, Spacing, TextScale } from '@/constants/theme';
 import { AppIcon } from '@/components/AppIcon';
+import { ConfirmDialog } from '@/components/ui';
 import { AnimatedPressable } from '@/components/AnimatedPressable';
 import { SwipeableRow } from '@/components/SwipeableRow';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { formatLocalDateTime } from '@/utils/dateFormat';
+import { hapticLight, hapticWarning } from '@/utils/haptics';
 
 export interface Folder {
   uri: string;
@@ -23,27 +25,16 @@ interface Props {
 export function FolderCard({ folder, onRemove, onRefresh, refreshDisabled }: Props) {
   const { colors } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
+  const [confirmKind, setConfirmKind] = useState<'remove' | 'refresh' | null>(null);
 
   const handleRemove = () => {
-    Alert.alert(
-      'Remove folder',
-      `Stop backing up "${folder.name}"? Files already backed up will stay on the server.`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        { text: 'Remove', style: 'destructive', onPress: () => onRemove(folder.uri) },
-      ]
-    );
+    hapticWarning();
+    setConfirmKind('remove');
   };
 
   const handleRefresh = () => {
-    Alert.alert(
-      'Refresh backup',
-      `Re-upload all files in "${folder.name}"? This is useful when something looks missing on the server.`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        { text: 'Refresh', onPress: () => onRefresh(folder) },
-      ]
-    );
+    hapticLight();
+    setConfirmKind('refresh');
   };
 
   return (
@@ -81,6 +72,7 @@ export function FolderCard({ folder, onRemove, onRefresh, refreshDisabled }: Pro
             onPress={handleRefresh}
             disabled={refreshDisabled}
             scaleDown={0.85}
+            accessibilityRole="button"
             accessibilityLabel={`Refresh backup for ${folder.name}`}
           >
             <AppIcon androidName="sync" iosName="arrow.triangle.2.circlepath" color={refreshDisabled ? colors.textMuted : colors.primary} size={18} fallback="R" />
@@ -89,12 +81,43 @@ export function FolderCard({ folder, onRemove, onRefresh, refreshDisabled }: Pro
             style={[styles.actionBtn, styles.removeBtn]}
             onPress={handleRemove}
             scaleDown={0.85}
+            accessibilityRole="button"
             accessibilityLabel={`Remove ${folder.name}`}
           >
             <AppIcon androidName="close" iosName="xmark" color={colors.error} size={18} fallback="X" />
           </AnimatedPressable>
         </View>
       </View>
+
+      <ConfirmDialog
+        visible={confirmKind === 'remove'}
+        title="Remove folder"
+        message={`Stop backing up "${folder.name}"? Files already backed up will stay on the server.`}
+        confirmLabel="Remove"
+        tone="danger"
+        icon="folder_delete"
+        iosIcon="folder.badge.minus"
+        onCancel={() => setConfirmKind(null)}
+        onConfirm={() => {
+          setConfirmKind(null);
+          onRemove(folder.uri);
+        }}
+      />
+
+      <ConfirmDialog
+        visible={confirmKind === 'refresh'}
+        title="Refresh backup"
+        message={`Re-upload all files in "${folder.name}"? This is useful when something looks missing on the server.`}
+        confirmLabel="Refresh"
+        tone="primary"
+        icon="sync"
+        iosIcon="arrow.triangle.2.circlepath"
+        onCancel={() => setConfirmKind(null)}
+        onConfirm={() => {
+          setConfirmKind(null);
+          onRefresh(folder);
+        }}
+      />
     </SwipeableRow>
   );
 }
