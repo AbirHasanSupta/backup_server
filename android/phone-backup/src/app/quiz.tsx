@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { GestureResponderHandlers, View, Text, StyleSheet, TouchableOpacity, ActivityIndicator, StatusBar, BackHandler, PanResponder, Alert } from 'react-native';
+import { GestureResponderHandlers, View, Text, StyleSheet, TouchableOpacity, ActivityIndicator, StatusBar, BackHandler, PanResponder } from 'react-native';
 import { Image } from 'expo-image';
 import { useRouter, useFocusEffect } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -7,6 +7,7 @@ import * as FileSystem from 'expo-file-system';
 
 import { AppColors, Spacing, Radius, TextScale } from '@/constants/theme';
 import { AppIcon } from '@/components/AppIcon';
+import { useToast } from '@/components/ui';
 import { ShareModal } from '@/components/ShareModal';
 import {
   QuizShareCaptureView,
@@ -54,6 +55,7 @@ export default function QuizScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { colors } = useAppTheme();
+  const { showToast } = useToast();
   const styles = useMemo(() => createStyles(colors, insets), [colors, insets]);
 
   const [serverConfig, setServerConfig] = useState<ServerConfig | null>(null);
@@ -62,6 +64,8 @@ export default function QuizScreen() {
   const [items, setItems] = useState<QuizItem[]>([]);
   const [roundIdx, setRoundIdx] = useState(0);
   const [score, setScore] = useState(0);
+  const [streak, setStreak] = useState(0);
+  const [bestStreak, setBestStreak] = useState(0);
   const [answers, setAnswers] = useState<(number | null)[]>([]);
   const [selectedYear, setSelectedYear] = useState<number | null>(null);
   const [answerState, setAnswerState] = useState<AnswerState>('unanswered');
@@ -90,6 +94,8 @@ export default function QuizScreen() {
     setFinished(false);
     setRoundIdx(0);
     setScore(0);
+    setStreak(0);
+    setBestStreak(0);
     setAnswers([]);
     setSelectedYear(null);
     setAnswerState('unanswered');
@@ -153,8 +159,14 @@ export default function QuizScreen() {
     if (isCorrect) {
       hapticSuccess();
       setScore(s => s + 1);
+      setStreak(prev => {
+        const next = prev + 1;
+        setBestStreak(best => Math.max(best, next));
+        return next;
+      });
     } else {
       hapticError();
+      setStreak(0);
     }
     setAnswers(prev => {
       const next = [...prev];
@@ -255,10 +267,12 @@ export default function QuizScreen() {
       await createQuizShare(targetIds, caption, score, items.length, quizData, uris);
       if (!mountedRef.current) return;
       setFeedShareVisible(false);
-      Alert.alert('Shared!', 'Your Guess the Year result was posted to the feed.');
+      hapticSuccess();
+      showToast({ type: 'success', message: 'Posted your quiz result to the feed' });
     } catch (err: any) {
       if (!mountedRef.current || isQuizCaptureCancelled(err)) return;
-      Alert.alert('Share Failed', sanitizeErrorMessage(err, 'Could not share your quiz result.'));
+      hapticError();
+      showToast({ type: 'error', message: sanitizeErrorMessage(err, 'Could not share your quiz result.') });
     } finally {
       for (const uri of capturedUris) {
         await FileSystem.deleteAsync(uri, { idempotent: true }).catch(() => {});
@@ -305,7 +319,15 @@ export default function QuizScreen() {
         </TouchableOpacity>
         <Text style={styles.headerTitle}>Guess the Year</Text>
         {!finished && items.length > 0 ? (
-          <Text style={styles.scorePill}>{score} / {items.length}</Text>
+          <View style={styles.headerPillsRow}>
+            {streak >= 2 && (
+              <View style={styles.streakPill} accessible accessibilityLabel={`${streak} correct in a row`}>
+                <AppIcon androidName="local_fire_department" iosName="flame.fill" color={colors.accentAmber} size={13} />
+                <Text style={[styles.streakPillText, { color: colors.accentAmber }]}>{streak}</Text>
+              </View>
+            )}
+            <Text style={styles.scorePill}>{score} / {items.length}</Text>
+          </View>
         ) : (
           <View style={{ width: 40 }} />
         )}
@@ -335,6 +357,14 @@ export default function QuizScreen() {
           <AppIcon androidName="emoji_events" iosName="trophy.fill" color={colors.primary} size={56} />
           <Text style={styles.finishedScore}>{score} / {items.length}</Text>
           <Text style={styles.finishedLabel}>{scoreMessage}</Text>
+          {bestStreak >= 2 && (
+            <View style={styles.bestStreakBadge}>
+              <AppIcon androidName="local_fire_department" iosName="flame.fill" color={colors.accentAmber} size={15} />
+              <Text style={[styles.bestStreakText, { color: colors.accentAmber }]}>
+                Best streak: {bestStreak} in a row
+              </Text>
+            </View>
+          )}
           <TouchableOpacity
             style={styles.shareFeedBtn}
             onPress={() => setFeedShareVisible(true)}
@@ -471,6 +501,26 @@ const createStyles = (colors: AppColors, insets: any) =>
       backgroundColor: 'rgba(255,255,255,0.12)',
     },
     headerTitle: { color: '#fff', fontSize: TextScale.lg, fontWeight: '800' },
+    headerPillsRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: Spacing.two,
+    },
+    streakPill: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 3,
+      paddingHorizontal: 8,
+      paddingVertical: 5,
+      borderRadius: Radius.full,
+      backgroundColor: 'rgba(245,158,11,0.18)',
+      borderWidth: 1,
+      borderColor: 'rgba(245,158,11,0.38)',
+    },
+    streakPillText: {
+      fontSize: TextScale.xs,
+      fontWeight: '800',
+    },
     scorePill: {
       color: '#fff', fontSize: TextScale.sm, fontWeight: '800',
       backgroundColor: 'rgba(255,255,255,0.12)',
@@ -485,6 +535,22 @@ const createStyles = (colors: AppColors, insets: any) =>
 
     finishedScore: { fontSize: 48, fontWeight: '900', color: '#fff', marginTop: Spacing.four },
     finishedLabel: { fontSize: TextScale.base, color: 'rgba(255,255,255,0.75)', marginTop: Spacing.two, textAlign: 'center' },
+    bestStreakBadge: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 5,
+      marginTop: Spacing.three,
+      paddingHorizontal: Spacing.three + 2,
+      paddingVertical: 6,
+      borderRadius: Radius.full,
+      backgroundColor: 'rgba(245,158,11,0.18)',
+      borderWidth: 1,
+      borderColor: 'rgba(245,158,11,0.35)',
+    },
+    bestStreakText: {
+      fontSize: TextScale.xs,
+      fontWeight: '800',
+    },
     shareFeedBtn: {
       flexDirection: 'row', alignItems: 'center', gap: Spacing.two,
       backgroundColor: 'rgba(255,255,255,0.14)',
@@ -545,8 +611,8 @@ const createStyles = (colors: AppColors, insets: any) =>
       borderColor: 'rgba(255,255,255,0.2)',
       alignItems: 'center',
     },
-    optionBtnCorrect: { backgroundColor: 'rgba(34,197,94,0.35)', borderColor: '#22c55e' },
-    optionBtnWrong: { backgroundColor: 'rgba(239,68,68,0.35)', borderColor: '#ef4444' },
+    optionBtnCorrect: { backgroundColor: 'rgba(34,197,94,0.35)', borderColor: colors.success },
+    optionBtnWrong: { backgroundColor: 'rgba(239,68,68,0.35)', borderColor: colors.error },
     optionText: { color: '#fff', fontSize: TextScale.lg, fontWeight: '800' },
 
     feedbackRow: {

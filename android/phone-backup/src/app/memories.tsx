@@ -999,15 +999,27 @@ export default function MemoriesScreen() {
         }
       >
           <View style={styles.gamesRow}>
-            <TouchableOpacity style={styles.gameCard} onPress={() => router.push('/roulette')} activeOpacity={0.85}>
-              <View style={[styles.gameIconWrap, { backgroundColor: '#F59E0B22' }]}>
-                <AppIcon androidName="casino" iosName="die.face.5.fill" color="#F59E0B" size={20} />
+            <TouchableOpacity
+              style={styles.gameCard}
+              onPress={() => router.push('/roulette')}
+              activeOpacity={0.85}
+              accessibilityRole="button"
+              accessibilityLabel="Open Photo Roulette"
+            >
+              <View style={[styles.gameIconWrap, { backgroundColor: `${colors.accentAmber}22` }]}>
+                <AppIcon androidName="casino" iosName="die.face.5.fill" color={colors.accentAmber} size={20} />
               </View>
               <Text style={styles.gameCardText}>Photo Roulette</Text>
             </TouchableOpacity>
-            <TouchableOpacity style={styles.gameCard} onPress={() => router.push('/quiz')} activeOpacity={0.85}>
-              <View style={[styles.gameIconWrap, { backgroundColor: '#8B5CF622' }]}>
-                <AppIcon androidName="psychology" iosName="brain" color="#8B5CF6" size={20} />
+            <TouchableOpacity
+              style={styles.gameCard}
+              onPress={() => router.push('/quiz')}
+              activeOpacity={0.85}
+              accessibilityRole="button"
+              accessibilityLabel="Open Guess the Year quiz"
+            >
+              <View style={[styles.gameIconWrap, { backgroundColor: `${colors.accentPurple}22` }]}>
+                <AppIcon androidName="psychology" iosName="brain" color={colors.accentPurple} size={20} />
               </View>
               <Text style={styles.gameCardText}>Guess the Year</Text>
             </TouchableOpacity>
@@ -1015,15 +1027,23 @@ export default function MemoriesScreen() {
               style={styles.gameCard}
               onPress={() => openRewindPicker()}
               activeOpacity={0.85}
+              accessibilityRole="button"
+              accessibilityLabel="Open Rewind Reel picker"
             >
-              <View style={[styles.gameIconWrap, { backgroundColor: '#06B6D422' }]}>
-                <AppIcon androidName="movie" iosName="film" color="#06B6D4" size={20} />
+              <View style={[styles.gameIconWrap, { backgroundColor: `${colors.accentCyan}22` }]}>
+                <AppIcon androidName="movie" iosName="film" color={colors.accentCyan} size={20} />
               </View>
               <Text style={styles.gameCardText}>Rewind Reel</Text>
             </TouchableOpacity>
-            <TouchableOpacity style={styles.gameCard} onPress={() => router.push('/places')} activeOpacity={0.85}>
-              <View style={[styles.gameIconWrap, { backgroundColor: '#10B98122' }]}>
-                <AppIcon androidName="place" iosName="mappin.and.ellipse" color="#10B981" size={20} />
+            <TouchableOpacity
+              style={styles.gameCard}
+              onPress={() => router.push('/places')}
+              activeOpacity={0.85}
+              accessibilityRole="button"
+              accessibilityLabel="Open Places and Trips"
+            >
+              <View style={[styles.gameIconWrap, { backgroundColor: `${colors.accentEmerald}22` }]}>
+                <AppIcon androidName="place" iosName="mappin.and.ellipse" color={colors.accentEmerald} size={20} />
               </View>
               <Text style={styles.gameCardText}>Places</Text>
             </TouchableOpacity>
@@ -1862,6 +1882,7 @@ function NativeStoryVideoPlayer({
   videoModule: ExpoVideoModule;
   styles: any;
 }) {
+  const [muted, setMuted] = useState(false);
   const source = useMemo<VideoSource>(
     () => ({
       uri,
@@ -1877,6 +1898,17 @@ function NativeStoryVideoPlayer({
     p.volume = 1;
     safeMediaCall(() => p.play());
   });
+
+  const toggleMute = useCallback(() => {
+    setMuted((prev) => {
+      const next = !prev;
+      safeMediaCall(() => {
+        player.muted = next;
+      });
+      hapticLight();
+      return next;
+    });
+  }, [player]);
 
   useEffect(() => {
     if (isPaused) {
@@ -1919,6 +1951,20 @@ function NativeStoryVideoPlayer({
         contentFit="contain"
         surfaceType="textureView"
       />
+      <TouchableOpacity
+        style={styles.rewindMuteBtn}
+        onPress={toggleMute}
+        hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+        accessibilityRole="button"
+        accessibilityLabel={muted ? 'Unmute story video' : 'Mute story video'}
+      >
+        <AppIcon
+          androidName={muted ? 'volume_off' : 'volume_up'}
+          iosName={muted ? 'speaker.slash.fill' : 'speaker.wave.2.fill'}
+          color="#FFFFFF"
+          size={20}
+        />
+      </TouchableOpacity>
     </View>
   );
 }
