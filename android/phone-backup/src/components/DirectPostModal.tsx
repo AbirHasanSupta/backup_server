@@ -14,6 +14,7 @@ import { Image } from 'expo-image';
 import { AppColors, Spacing, Radius, TextScale, Shadows } from '@/constants/theme';
 import { AppIcon } from '@/components/AppIcon';
 import { AppBottomSheet } from '@/components/ui/AppBottomSheet';
+import { DeviceRecipientPicker } from '@/components/DeviceRecipientPicker';
 import { useToast } from '@/components/ui/Toast';
 import {
   listShareTargetDevices,
@@ -392,76 +393,24 @@ export function DirectPostModal({
               }}
             />
 
-            <View style={[styles.sectionHeaderRow, { marginTop: Spacing.two }]}>
-              <Text style={[styles.sectionLabel, { color: colors.textSecondary }]}>
-                Share with devices ({selectedDevices.size}/{devices.length})
-              </Text>
-              {devices.length > 1 && (
-                <TouchableOpacity onPress={toggleAllDevices} hitSlop={6} disabled={posting}>
-                  <Text style={[styles.toggleText, { color: colors.primary }]}>
-                    {allDevicesSelected ? 'Deselect all' : 'Select all'}
-                  </Text>
-                </TouchableOpacity>
+            <View style={{ marginTop: Spacing.two, marginBottom: Spacing.two }}>
+              {devicesError ? (
+                <Text style={[styles.emptyDevicesText, { color: colors.error }]}>
+                  Could not load target devices. Check your connection and try again.
+                </Text>
+              ) : (
+                <DeviceRecipientPicker
+                  devices={devices}
+                  selectedIds={selectedDevices}
+                  loading={loadingDevices}
+                  labelPrefix="Share with devices"
+                  emptyText="No other connected devices found. Pair another device before posting to the feed."
+                  onToggle={toggleDevice}
+                  onToggleAll={toggleAllDevices}
+                  disabled={posting}
+                />
               )}
             </View>
-
-            {loadingDevices ? (
-              <View style={styles.deviceLoading}>
-                <ActivityIndicator color={colors.primary} size="small" />
-              </View>
-            ) : devicesError ? (
-              <Text style={[styles.emptyDevicesText, { color: colors.error }]}>
-                Could not load target devices. Check your connection and try again.
-              </Text>
-            ) : devices.length === 0 ? (
-              <Text style={[styles.emptyDevicesText, { color: colors.textMuted }]}>
-                No other connected devices found. Pair another device before posting to the feed.
-              </Text>
-            ) : (
-              <View style={styles.devicesChipRow}>
-                {devices.map((d) => {
-                  const active = selectedDevices.has(d.device_id);
-                  return (
-                    <TouchableOpacity
-                      key={d.device_id}
-                      onPress={() => toggleDevice(d.device_id)}
-                      disabled={posting}
-                      style={[
-                        styles.deviceChip,
-                        {
-                          backgroundColor: active ? colors.primarySoft : colors.surfaceSoft,
-                          borderColor: active ? colors.primary : colors.surfaceBorder,
-                        },
-                      ]}
-                      accessibilityRole="checkbox"
-                      accessibilityState={{ checked: active, disabled: posting }}
-                      accessibilityLabel={`${d.display_name || d.device_name || d.device_id}${(d as any).is_p2p ? ', P2P Wi-Fi' : ''}`}
-                    >
-                      <AppIcon
-                        androidName={active ? 'check' : ((d as any).is_p2p ? 'wifi' : 'phone_android')}
-                        iosName={active ? 'checkmark' : ((d as any).is_p2p ? 'wifi' : 'iphone')}
-                        color={active ? colors.primary : ((d as any).is_p2p ? colors.accentEmerald : colors.textSecondary)}
-                        size={14}
-                      />
-                      <Text
-                        style={[
-                          styles.deviceChipText,
-                          { color: active ? colors.primary : colors.text },
-                        ]}
-                        numberOfLines={1}
-                      >
-                        {d.display_name || d.device_name || d.device_id}
-                      </Text>
-                      {Boolean((d as any).is_p2p) && (
-                        <View style={[styles.p2pBadge, { backgroundColor: colors.successSoft }]}>
-                          <Text style={[styles.p2pBadgeText, { color: colors.accentEmerald }]}>P2P</Text>
-                        </View>
-                      )}
-                    </TouchableOpacity>
-                  );
-                })}
-              </View>
-            )}
           </ScrollView>
 
           <TouchableOpacity

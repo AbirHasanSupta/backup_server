@@ -7,7 +7,6 @@ import {
   ActivityIndicator,
   StatusBar,
   FlatList,
-  Modal,
   Alert,
   useWindowDimensions,
   BackHandler,
@@ -23,6 +22,7 @@ import * as Sharing from 'expo-sharing';
 
 import { AppColors, Spacing, Radius, TextScale } from '@/constants/theme';
 import { AppIcon } from '@/components/AppIcon';
+import { AlbumDetailModal } from '@/features/places';
 import { useToast } from '@/components/ui';
 import { MediaLightbox, LightboxMediaItem } from '@/components/MediaLightbox';
 import { AnimatedListItem } from '@/components/AnimatedListItem';
@@ -191,16 +191,12 @@ export default function PlacesScreen() {
   const [feedShareVisible, setFeedShareVisible] = useState(false);
   const [albumShareVisible, setAlbumShareVisible] = useState(false);
 
-  const clusterPhotoCount = useMemo(() => clusterItems.filter(it => !it.is_video).length, [clusterItems]);
-  const clusterVideoCount = useMemo(() => clusterItems.filter(it => it.is_video).length, [clusterItems]);
   const filteredClusterItems = useMemo(() => {
     if (placeMediaFilter === 'photos') return clusterItems.filter(it => !it.is_video);
     if (placeMediaFilter === 'videos') return clusterItems.filter(it => it.is_video);
     return clusterItems;
   }, [clusterItems, placeMediaFilter]);
 
-  const tripPhotoCount = useMemo(() => tripItems.filter(it => !it.is_video).length, [tripItems]);
-  const tripVideoCount = useMemo(() => tripItems.filter(it => it.is_video).length, [tripItems]);
   const filteredTripItems = useMemo(() => {
     if (tripMediaFilter === 'photos') return tripItems.filter(it => !it.is_video);
     if (tripMediaFilter === 'videos') return tripItems.filter(it => it.is_video);
@@ -900,315 +896,113 @@ export default function PlacesScreen() {
         )
       )}
 
-      {/* Place Cluster Detail Modal */}
-      <Modal visible={!!activeCluster} animationType="slide" onRequestClose={closeCluster}>
-        <View style={[styles.root, { backgroundColor: colors.bg }]}>
-          <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} backgroundColor={colors.bg} />
-          <View style={[styles.header, { paddingTop: insets.top + Spacing.three }]}>
-            <TouchableOpacity style={styles.backBtn} onPress={closeCluster} accessibilityLabel="Close">
-              <AppIcon androidName="close" iosName="xmark" color={colors.text} size={22} />
-            </TouchableOpacity>
-            <View style={styles.headerCenter}>
-              <Text style={styles.headerTitle} numberOfLines={1}>
-                {activeCluster
-                  ? (placeNames[activeCluster.cluster_key] || formatCoordinates(activeCluster.lat, activeCluster.lon) || 'This Place')
-                  : 'This Place'}
-              </Text>
-              <Text style={styles.headerSubtitle} numberOfLines={1}>
-                {activeCluster ? `${formatCoordinates(activeCluster.lat, activeCluster.lon)} · ` : ''}
-                {clusterLoading
-                  ? 'Loading…'
-                  : clusterItems.length === 0
-                  ? '0 items'
-                  : clusterVideoCount > 0 && clusterPhotoCount > 0
-                  ? `${clusterPhotoCount} photo${clusterPhotoCount !== 1 ? 's' : ''}, ${clusterVideoCount} video${clusterVideoCount !== 1 ? 's' : ''}`
-                  : clusterVideoCount > 0
-                  ? `${clusterVideoCount} video${clusterVideoCount !== 1 ? 's' : ''}`
-                  : `${clusterPhotoCount} photo${clusterPhotoCount !== 1 ? 's' : ''}`}
-              </Text>
-            </View>
-            <TouchableOpacity
-              style={styles.backBtn}
-              onPress={() => setAlbumShareVisible(true)}
-              disabled={clusterItems.length === 0}
-              accessibilityLabel="Share place to feed"
-            >
-              <AppIcon androidName="post_add" iosName="square.and.arrow.up.on.square" color={colors.text} size={20} />
-            </TouchableOpacity>
-          </View>
+      {/* Unified Place Cluster Detail Modal */}
+      <AlbumDetailModal
+        visible={!!activeCluster}
+        title={
+          activeCluster
+            ? (placeNames[activeCluster.cluster_key] || formatCoordinates(activeCluster.lat, activeCluster.lon) || 'This Place')
+            : 'This Place'
+        }
+        subtitleMeta={activeCluster ? formatCoordinates(activeCluster.lat, activeCluster.lon) : undefined}
+        shareAccessibilityLabel="Share place to feed"
+        items={clusterItems}
+        loading={clusterLoading}
+        mediaFilter={placeMediaFilter}
+        onMediaFilterChange={setPlaceMediaFilter}
+        onClose={closeCluster}
+        onShare={() => setAlbumShareVisible(true)}
+        onOpenItem={openViewerForCluster}
+        getThumbUrl={(item) =>
+          serverConfig
+            ? buildThumbnailUrl(serverConfig, item.relative_path, item.source_type, item.source_id)
+            : undefined
+        }
+        emptyLabel={placeMediaFilter === 'videos' ? 'No videos found in this place.' : 'No photos found in this place.'}
+        keyPrefix="cluster"
+      />
 
-          {/* Place Media Filter Tabs */}
-          {clusterItems.length > 0 && !clusterLoading && (
-            <View style={[styles.filterBarWrap, { backgroundColor: colors.bg }]}>
-              <View style={[styles.filterBar, { backgroundColor: colors.surfaceSoft }]}>
-                <TouchableOpacity
-                  style={[styles.filterBtn, placeMediaFilter === 'all' && [styles.filterBtnActive, { backgroundColor: colors.primary }]]}
-                  onPress={() => { hapticLight(); setPlaceMediaFilter('all'); }}
-                  activeOpacity={0.8}
-                >
-                  <Text style={[styles.filterBtnText, { color: placeMediaFilter === 'all' ? '#fff' : colors.textSecondary }]}>
-                    All ({clusterItems.length})
-                  </Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={[styles.filterBtn, placeMediaFilter === 'photos' && [styles.filterBtnActive, { backgroundColor: colors.primary }]]}
-                  onPress={() => { hapticLight(); setPlaceMediaFilter('photos'); }}
-                  activeOpacity={0.8}
-                >
-                  <AppIcon androidName="photo" iosName="photo" color={placeMediaFilter === 'photos' ? '#fff' : colors.textSecondary} size={13} />
-                  <Text style={[styles.filterBtnText, { color: placeMediaFilter === 'photos' ? '#fff' : colors.textSecondary }]}>
-                    Photos ({clusterPhotoCount})
-                  </Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={[styles.filterBtn, placeMediaFilter === 'videos' && [styles.filterBtnActive, { backgroundColor: colors.primary }]]}
-                  onPress={() => { hapticLight(); setPlaceMediaFilter('videos'); }}
-                  activeOpacity={0.8}
-                >
-                  <AppIcon androidName="videocam" iosName="video" color={placeMediaFilter === 'videos' ? '#fff' : colors.textSecondary} size={13} />
-                  <Text style={[styles.filterBtnText, { color: placeMediaFilter === 'videos' ? '#fff' : colors.textSecondary }]}>
-                    Videos ({clusterVideoCount})
-                  </Text>
-                </TouchableOpacity>
-              </View>
-            </View>
-          )}
-
-          {clusterLoading ? (
-            <View style={styles.centered}>
-              <ActivityIndicator size="large" color={colors.primary} />
-            </View>
-          ) : (
-            <FlatList
-              data={filteredClusterItems}
-              keyExtractor={(item, idx) => `cluster_${item.source_type}:${item.source_id}:${item.relative_path}:${idx}`}
-              numColumns={3}
-              contentContainerStyle={{ padding: Spacing.four, paddingBottom: insets.bottom + Spacing.six, gap: gridGap }}
-              columnWrapperStyle={{ gap: gridGap }}
-              ListEmptyComponent={
-                <View style={styles.centeredEmptyModal}>
-                  <AppIcon androidName="perm_media" iosName="photo.on.rectangle" color={colors.textMuted} size={32} />
-                  <Text style={[styles.emptySubtitle, { marginTop: Spacing.two }]}>
-                    {placeMediaFilter === 'videos' ? 'No videos found in this place.' : 'No photos found in this place.'}
+      {/* Unified Trip Detail Modal with Map Card header */}
+      <AlbumDetailModal
+        visible={!!activeTrip}
+        title={activeTrip?.title || 'Trip Details'}
+        subtitleMeta={activeTrip ? formatTripDateRange(activeTrip.start_time, activeTrip.end_time) : undefined}
+        shareAccessibilityLabel="Share trip to feed"
+        items={tripItems}
+        loading={tripLoading}
+        mediaFilter={tripMediaFilter}
+        onMediaFilterChange={setTripMediaFilter}
+        onClose={closeTrip}
+        onShare={() => setAlbumShareVisible(true)}
+        onOpenItem={openViewerForTrip}
+        getThumbUrl={(item) =>
+          serverConfig
+            ? buildThumbnailUrl(serverConfig, item.relative_path, item.source_type, item.source_id)
+            : undefined
+        }
+        emptyLabel={tripMediaFilter === 'videos' ? 'No videos found in this trip.' : 'No photos found in this trip.'}
+        keyPrefix="trip_media"
+        headerContent={
+          activeTrip ? (
+            <View style={[styles.tripMapCard, { backgroundColor: colors.surface, borderColor: colors.surfaceBorder }]}>
+              <View style={styles.tripMapHeader}>
+                <View style={styles.tripMapHeaderInfo}>
+                  <Text style={[styles.tripMapTitle, { color: colors.text }]}>{activeTrip.title}</Text>
+                  <Text style={[styles.tripMapCoords, { color: colors.textSecondary }]}>
+                    {formatCoordinates(activeTrip.center_lat, activeTrip.center_lon)}
                   </Text>
                 </View>
-              }
-              renderItem={({ item, index }) => {
-                const itemThumbUrl = serverConfig
-                  ? buildThumbnailUrl(serverConfig, item.relative_path, item.source_type, item.source_id)
-                  : undefined;
-
-                return (
-                  <AnimatedListItem index={index}>
-                    <TouchableOpacity
-                      style={[styles.placeCell, { width: cellSize, height: cellSize }]}
-                      onPress={() => openViewerForCluster(index)}
-                      activeOpacity={0.85}
-                    >
-                      <Image
-                        source={{ uri: itemThumbUrl }}
-                        style={styles.placeCellImage}
-                        contentFit="cover"
-                        transition={0}
-                        cachePolicy="memory-disk"
-                      />
-                      {item.is_video && (
-                        <View style={styles.videoBadge}>
-                          <AppIcon androidName="play_arrow" iosName="play.fill" color="#fff" size={14} />
-                        </View>
-                      )}
-                    </TouchableOpacity>
-                  </AnimatedListItem>
-                );
-              }}
-              showsVerticalScrollIndicator={false}
-            />
-          )}
-        </View>
-      </Modal>
-
-      {/* Trip Detail Modal with Map Card & Media Grid */}
-      <Modal visible={!!activeTrip} animationType="slide" onRequestClose={closeTrip}>
-        <View style={[styles.root, { backgroundColor: colors.bg }]}>
-          <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} backgroundColor={colors.bg} />
-          <View style={[styles.header, { paddingTop: insets.top + Spacing.three }]}>
-            <TouchableOpacity style={styles.backBtn} onPress={closeTrip} accessibilityLabel="Close">
-              <AppIcon androidName="close" iosName="xmark" color={colors.text} size={22} />
-            </TouchableOpacity>
-            <View style={styles.headerCenter}>
-              <Text style={styles.headerTitle} numberOfLines={1}>
-                {activeTrip?.title || 'Trip Details'}
-              </Text>
-              <Text style={styles.headerSubtitle} numberOfLines={1}>
-                {activeTrip ? `${formatTripDateRange(activeTrip.start_time, activeTrip.end_time)} · ` : ''}
-                {tripLoading
-                  ? 'Loading…'
-                  : tripItems.length === 0
-                  ? '0 items'
-                  : tripVideoCount > 0 && tripPhotoCount > 0
-                  ? `${tripPhotoCount} photo${tripPhotoCount !== 1 ? 's' : ''}, ${tripVideoCount} video${tripVideoCount !== 1 ? 's' : ''}`
-                  : tripVideoCount > 0
-                  ? `${tripVideoCount} video${tripVideoCount !== 1 ? 's' : ''}`
-                  : `${tripPhotoCount} photo${tripPhotoCount !== 1 ? 's' : ''}`}
-              </Text>
-            </View>
-            <TouchableOpacity
-              style={styles.backBtn}
-              onPress={() => setAlbumShareVisible(true)}
-              disabled={tripItems.length === 0}
-              accessibilityLabel="Share trip to feed"
-            >
-              <AppIcon androidName="post_add" iosName="square.and.arrow.up.on.square" color={colors.text} size={20} />
-            </TouchableOpacity>
-          </View>
-
-          {/* Trip Media Filter Tabs */}
-          {tripItems.length > 0 && !tripLoading && (
-            <View style={[styles.filterBarWrap, { backgroundColor: colors.bg }]}>
-              <View style={[styles.filterBar, { backgroundColor: colors.surfaceSoft }]}>
                 <TouchableOpacity
-                  style={[styles.filterBtn, tripMediaFilter === 'all' && [styles.filterBtnActive, { backgroundColor: colors.primary }]]}
-                  onPress={() => { hapticLight(); setTripMediaFilter('all'); }}
+                  style={[styles.openMapBtn, { backgroundColor: colors.primarySoft }]}
+                  onPress={() => openInExternalMaps(activeTrip.center_lat, activeTrip.center_lon)}
                   activeOpacity={0.8}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Open ${activeTrip.title} in Maps`}
                 >
-                  <Text style={[styles.filterBtnText, { color: tripMediaFilter === 'all' ? '#fff' : colors.textSecondary }]}>
-                    All ({tripItems.length})
-                  </Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={[styles.filterBtn, tripMediaFilter === 'photos' && [styles.filterBtnActive, { backgroundColor: colors.primary }]]}
-                  onPress={() => { hapticLight(); setTripMediaFilter('photos'); }}
-                  activeOpacity={0.8}
-                >
-                  <AppIcon androidName="photo" iosName="photo" color={tripMediaFilter === 'photos' ? '#fff' : colors.textSecondary} size={13} />
-                  <Text style={[styles.filterBtnText, { color: tripMediaFilter === 'photos' ? '#fff' : colors.textSecondary }]}>
-                    Photos ({tripPhotoCount})
-                  </Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={[styles.filterBtn, tripMediaFilter === 'videos' && [styles.filterBtnActive, { backgroundColor: colors.primary }]]}
-                  onPress={() => { hapticLight(); setTripMediaFilter('videos'); }}
-                  activeOpacity={0.8}
-                >
-                  <AppIcon androidName="videocam" iosName="video" color={tripMediaFilter === 'videos' ? '#fff' : colors.textSecondary} size={13} />
-                  <Text style={[styles.filterBtnText, { color: tripMediaFilter === 'videos' ? '#fff' : colors.textSecondary }]}>
-                    Videos ({tripVideoCount})
-                  </Text>
+                  <AppIcon androidName="map" iosName="map" color={colors.primary} size={15} />
+                  <Text style={[styles.openMapBtnText, { color: colors.primary }]}>Open Map</Text>
                 </TouchableOpacity>
               </View>
-            </View>
-          )}
-
-          {tripLoading ? (
-            <View style={styles.centered}>
-              <ActivityIndicator size="large" color={colors.primary} />
-            </View>
-          ) : (
-            <FlatList
-              data={filteredTripItems}
-              keyExtractor={(item, idx) => `trip_media_${item.id || idx}_${item.relative_path}`}
-              numColumns={3}
-              contentContainerStyle={{ padding: Spacing.four, paddingBottom: insets.bottom + Spacing.six, gap: gridGap }}
-              columnWrapperStyle={{ gap: gridGap }}
-              ListEmptyComponent={
-                <View style={styles.centeredEmptyModal}>
-                  <AppIcon androidName="perm_media" iosName="photo.on.rectangle" color={colors.textMuted} size={32} />
-                  <Text style={[styles.emptySubtitle, { marginTop: Spacing.two }]}>
-                    {tripMediaFilter === 'videos' ? 'No videos found in this trip.' : 'No photos found in this trip.'}
-                  </Text>
-                </View>
-              }
-              ListHeaderComponent={
-                activeTrip ? (
-                  <View style={[styles.tripMapCard, { backgroundColor: colors.surface, borderColor: colors.surfaceBorder }]}>
-                    <View style={styles.tripMapHeader}>
-                      <View style={styles.tripMapHeaderInfo}>
-                        <Text style={[styles.tripMapTitle, { color: colors.text }]}>{activeTrip.title}</Text>
-                        <Text style={[styles.tripMapCoords, { color: colors.textSecondary }]}>
-                          {formatCoordinates(activeTrip.center_lat, activeTrip.center_lon)}
-                        </Text>
-                      </View>
-                      <TouchableOpacity
-                        style={[styles.openMapBtn, { backgroundColor: colors.primarySoft }]}
-                        onPress={() => openInExternalMaps(activeTrip.center_lat, activeTrip.center_lon)}
-                        activeOpacity={0.8}
-                      >
-                        <AppIcon androidName="map" iosName="map" color={colors.primary} size={15} />
-                        <Text style={[styles.openMapBtnText, { color: colors.primary }]}>Open Map</Text>
-                      </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.tripMapVisualWrap, { backgroundColor: colors.surfaceSoft }]}
+                onPress={() => openInExternalMaps(activeTrip.center_lat, activeTrip.center_lon)}
+                activeOpacity={0.9}
+                accessibilityRole="button"
+                accessibilityLabel={`Open ${activeTrip.title} map preview`}
+              >
+                {!tripMapFailed ? (
+                  <Image
+                    source={{
+                      uri: `https://staticmap.openstreetmap.de/staticmap.php?center=${activeTrip.center_lat},${activeTrip.center_lon}&zoom=11&size=600x260&markers=${activeTrip.center_lat},${activeTrip.center_lon},ol-marker`,
+                    }}
+                    style={styles.tripMapImage}
+                    contentFit="cover"
+                    transition={200}
+                    onError={() => setTripMapFailed(true)}
+                  />
+                ) : (
+                  <View style={styles.tripMapFallback}>
+                    <View style={[styles.tripMapFallbackIcon, { backgroundColor: colors.primarySoft }]}>
+                      <AppIcon androidName="map" iosName="map.fill" color={colors.primary} size={26} />
                     </View>
-                    <TouchableOpacity
-                      style={[styles.tripMapVisualWrap, { backgroundColor: colors.surfaceSoft }]}
-                      onPress={() => openInExternalMaps(activeTrip.center_lat, activeTrip.center_lon)}
-                      activeOpacity={0.9}
-                      accessibilityRole="button"
-                      accessibilityLabel={`Open ${activeTrip.title} in Maps`}
-                    >
-                      {!tripMapFailed ? (
-                        <Image
-                          source={{
-                            uri: `https://staticmap.openstreetmap.de/staticmap.php?center=${activeTrip.center_lat},${activeTrip.center_lon}&zoom=11&size=600x260&markers=${activeTrip.center_lat},${activeTrip.center_lon},ol-marker`,
-                          }}
-                          style={styles.tripMapImage}
-                          contentFit="cover"
-                          transition={200}
-                          onError={() => setTripMapFailed(true)}
-                        />
-                      ) : (
-                        <View style={styles.tripMapFallback}>
-                          <View style={[styles.tripMapFallbackIcon, { backgroundColor: colors.primarySoft }]}>
-                            <AppIcon androidName="map" iosName="map.fill" color={colors.primary} size={26} />
-                          </View>
-                          <Text style={[styles.tripMapFallbackTitle, { color: colors.text }]}>
-                            Tap to view in Maps
-                          </Text>
-                          <Text style={[styles.tripMapFallbackSub, { color: colors.textMuted }]}>
-                            Map preview unavailable offline
-                          </Text>
-                        </View>
-                      )}
-                      {!tripMapFailed && (
-                        <View style={styles.mapPinOverlay}>
-                          <AppIcon androidName="place" iosName="mappin.circle.fill" color={colors.error} size={28} />
-                        </View>
-                      )}
-                    </TouchableOpacity>
+                    <Text style={[styles.tripMapFallbackTitle, { color: colors.text }]}>
+                      Tap to view in Maps
+                    </Text>
+                    <Text style={[styles.tripMapFallbackSub, { color: colors.textMuted }]}>
+                      Map preview unavailable offline
+                    </Text>
                   </View>
-                ) : null
-              }
-              renderItem={({ item, index }) => {
-                const itemThumbUrl = serverConfig
-                  ? buildThumbnailUrl(serverConfig, item.relative_path, item.source_type, item.source_id)
-                  : undefined;
-
-                return (
-                  <AnimatedListItem index={index}>
-                    <TouchableOpacity
-                      style={[styles.placeCell, { width: cellSize, height: cellSize }]}
-                      onPress={() => openViewerForTrip(index)}
-                      activeOpacity={0.85}
-                    >
-                      <Image
-                        source={{ uri: itemThumbUrl }}
-                        style={styles.placeCellImage}
-                        contentFit="cover"
-                        transition={0}
-                        cachePolicy="memory-disk"
-                      />
-                      {item.is_video && (
-                        <View style={styles.videoBadge}>
-                          <AppIcon androidName="play_arrow" iosName="play.fill" color="#fff" size={14} />
-                        </View>
-                      )}
-                    </TouchableOpacity>
-                  </AnimatedListItem>
-                );
-              }}
-              showsVerticalScrollIndicator={false}
-            />
-          )}
-        </View>
-      </Modal>
+                )}
+                {!tripMapFailed && (
+                  <View style={styles.mapPinOverlay}>
+                    <AppIcon androidName="place" iosName="mappin.circle.fill" color={colors.error} size={28} />
+                  </View>
+                )}
+              </TouchableOpacity>
+            </View>
+          ) : null
+        }
+      />
 
       {/* Full-Screen Zero-Blink Gesture Lightbox (no nav arrows, dynamic pinch/double-tap zoom) */}
       {viewerIndex !== null && (() => {

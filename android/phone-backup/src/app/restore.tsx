@@ -34,7 +34,7 @@ import { setUIPriorityMode, getCurrentSyncState } from '../../backgroundTask';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as MediaLibrary from 'expo-media-library/legacy';
 import { AppColors, Spacing, Radius, TextScale, BottomTabInset, Shadows } from '@/constants/theme';
-import { PostKindBadge, ReactionEmojiBar, ManageShareSheet } from '@/features/feed';
+import { PostKindBadge, ReactionEmojiBar, ManageShareSheet, PostItemsModal } from '@/features/feed';
 import {
   SourceSelector,
   LibraryFilterBar,
@@ -630,7 +630,6 @@ function SharedFeedCard({
   colors: AppColors;
 }) {
   const items = item.group_items && item.group_items.length > 0 ? item.group_items : [item];
-  const insets = useSafeAreaInsets();
   const [activeIndex, setActiveIndex] = useState(0);
   const [cardWidth, setCardWidth] = useState(SCREEN_W);
   const [mediaAspectRatio, setMediaAspectRatio] = useState<number | null>(null);
@@ -836,61 +835,17 @@ function SharedFeedCard({
         </TouchableOpacity>
       )}
 
-      {allItemsVisible && <Modal visible animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setAllItemsVisible(false)}>
-        <View style={[feedCardStyles.itemsModal, { backgroundColor: colors.bg, paddingTop: Math.max(insets.top, 12), paddingBottom: Math.max(insets.bottom, 12) }]}>
-          <View style={[feedCardStyles.itemsModalHeader, { borderBottomColor: colors.surfaceBorder }]}>
-            <View style={{ flex: 1 }}>
-              <Text style={[feedCardStyles.itemsModalTitle, { color: colors.text }]}>Post items</Text>
-              <Text style={[feedCardStyles.itemsModalSubtitle, { color: colors.textSecondary }]}>{items.length} {items.length === 1 ? 'item' : 'items'}</Text>
-            </View>
-            {videoItems.length > 0 && (
-              <TouchableOpacity
-                style={[feedCardStyles.openReelsButton, { backgroundColor: colors.primarySoft }]}
-                onPress={() => { setAllItemsVisible(false); onOpenReels(videoItems); }}
-                accessibilityRole="button"
-                accessibilityLabel={`Open ${videoItems.length} post videos in Reels`}
-              >
-                <AppIcon androidName="movie" iosName="play.rectangle" color={colors.primary} size={16} />
-                <Text style={[feedCardStyles.openReelsText, { color: colors.primary }]}>Open in Reels</Text>
-              </TouchableOpacity>
-            )}
-            <TouchableOpacity onPress={() => setAllItemsVisible(false)} hitSlop={10} accessibilityLabel="Close post items">
-              <AppIcon androidName="close" iosName="xmark" color={colors.textSecondary} size={23} />
-            </TouchableOpacity>
-          </View>
-          <FlatList
-            data={items}
-            numColumns={3}
-            keyExtractor={(entry, idx) => entry.share_id != null ? `post-item:${entry.share_id}` : `${entry.path}:${idx}`}
-            contentContainerStyle={feedCardStyles.itemsGrid}
-            columnWrapperStyle={feedCardStyles.itemsGridRow}
-            renderItem={({ item: entry }) => {
-              const isVideo = Boolean(entry.is_video || getFileCategory(entry.path) === 'video');
-              const label = entry.path.split(/[/\\]/).pop() || entry.path;
-              const thumbUrl = getThumbnail(entry);
-              return (
-                <TouchableOpacity
-                  style={[feedCardStyles.itemsGridCell, { backgroundColor: colors.surfaceSoft }]}
-                  onPress={() => { setAllItemsVisible(false); onPreview(entry, items); }}
-                  activeOpacity={0.8}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Preview ${label}`}
-                >
-                  {thumbUrl ? (
-                    <Image source={{ uri: thumbUrl }} style={feedCardStyles.itemsGridImage} contentFit="cover" transition={0} cachePolicy="memory-disk" />
-                  ) : (
-                    <View style={feedCardStyles.itemsGridPlaceholder}>
-                      <AppIcon androidName={isVideo ? 'videocam' : 'image'} iosName={isVideo ? 'video' : 'photo'} color={colors.textMuted} size={24} />
-                    </View>
-                  )}
-                  {isVideo && <View style={feedCardStyles.itemsGridVideo}><AppIcon androidName="play_arrow" iosName="play.fill" color="#fff" size={16} /></View>}
-                  <Text style={[feedCardStyles.itemsGridName, { color: colors.text }]} numberOfLines={1}>{label}</Text>
-                </TouchableOpacity>
-              );
-            }}
-          />
-        </View>
-      </Modal>}
+      <PostItemsModal
+        visible={allItemsVisible}
+        items={items}
+        videoItems={videoItems}
+        colors={colors}
+        getThumbnail={getThumbnail}
+        isVideoItem={(entry) => Boolean(entry.is_video || getFileCategory(entry.path) === 'video')}
+        onClose={() => setAllItemsVisible(false)}
+        onOpenReels={onOpenReels}
+        onPreview={onPreview}
+      />
 
       <View style={feedCardStyles.body}>
         <ReactionEmojiBar

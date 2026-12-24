@@ -2,15 +2,15 @@ import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Dimensions,
-  FlatList,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
-import { AppIcon } from '@/components/AppIcon';
 import { AppBottomSheet, useToast } from '@/components/ui';
+import { DeviceRecipientPicker } from '@/components/DeviceRecipientPicker';
 import { AppColors, Radius, Spacing, TextScale } from '@/constants/theme';
 import { useModalKeyboardHeight } from '@/hooks/useKeyboardHeight';
 import {
@@ -159,93 +159,21 @@ export function ShareModal({
           accessibilityLabel="Post caption"
         />
 
-        <View style={styles.sectionHeader}>
-          <Text style={[styles.sectionLabel, { color: colors.textSecondary }]}>
-            Send to devices ({selected.size}/{devices.length})
-          </Text>
-          {devices.length > 1 && (
-            <TouchableOpacity
-              onPress={toggleSelectAll}
-              hitSlop={8}
-              accessibilityRole="button"
-              accessibilityLabel={allSelected ? 'Deselect all devices' : 'Select all devices'}
-            >
-              <Text style={[styles.selectAllText, { color: colors.primary }]}>
-                {allSelected ? 'Deselect all' : 'Select all'}
-              </Text>
-            </TouchableOpacity>
-          )}
-        </View>
-
-        {loading ? (
-          <View style={styles.centerPad}>
-            <ActivityIndicator color={colors.primary} />
-          </View>
-        ) : devices.length === 0 ? (
-          <View style={styles.centerPad}>
-            <Text style={[styles.emptyText, { color: colors.textMuted }]}>
-              No other devices are connected to share with.
-            </Text>
-          </View>
-        ) : (
-          <FlatList
-            data={devices}
-            keyExtractor={(d) => d.device_id}
-            style={{ maxHeight: keyboardHeight > 0 ? SCREEN_H * 0.24 : SCREEN_H * 0.44 }}
-            contentContainerStyle={styles.listContent}
-            keyboardShouldPersistTaps="handled"
-            renderItem={({ item: d }) => {
-              const active = selected.has(d.device_id);
-              const name = d.display_name || d.device_name || 'Unknown device';
-              const initial = name.trim().charAt(0).toUpperCase() || 'D';
-              return (
-                <TouchableOpacity
-                  onPress={() => toggle(d.device_id)}
-                  style={[
-                    styles.deviceRow,
-                    {
-                      borderColor: active ? colors.primary : colors.surfaceBorder,
-                      backgroundColor: active ? colors.primarySoft : colors.surfaceSoft,
-                    },
-                  ]}
-                  activeOpacity={0.8}
-                  accessibilityRole="checkbox"
-                  accessibilityState={{ checked: active }}
-                  accessibilityLabel={`Share with ${name}${d.is_p2p ? ', P2P Wi-Fi' : ''}`}
-                >
-                  <View style={[styles.avatar, { backgroundColor: active ? colors.primary : colors.surfaceElevated }]}>
-                    <Text style={[styles.avatarText, { color: active ? '#FFFFFF' : colors.textSecondary }]}>
-                      {initial}
-                    </Text>
-                  </View>
-                  <View style={styles.deviceInfo}>
-                    <View style={styles.nameRow}>
-                      <Text style={[styles.deviceName, { color: colors.text }]} numberOfLines={1}>
-                        {name}
-                      </Text>
-                      {Boolean(d.is_p2p) && (
-                        <View style={[styles.p2pBadge, { backgroundColor: colors.successSoft }]}>
-                          <Text style={[styles.p2pBadgeText, { color: colors.success }]}>P2P Wi-Fi</Text>
-                        </View>
-                      )}
-                    </View>
-                    {!!d.device_model && (
-                      <Text style={[styles.deviceModel, { color: colors.textMuted }]} numberOfLines={1}>
-                        {d.device_model}
-                      </Text>
-                    )}
-                  </View>
-                  <AppIcon
-                    androidName={active ? 'check_circle' : 'radio_button_unchecked'}
-                    iosName={active ? 'checkmark.circle.fill' : 'circle'}
-                    color={active ? colors.primary : colors.textMuted}
-                    size={22}
-                  />
-                </TouchableOpacity>
-              );
-            }}
+        <ScrollView
+          style={{ maxHeight: keyboardHeight > 0 ? SCREEN_H * 0.28 : SCREEN_H * 0.48 }}
+          contentContainerStyle={styles.listContent}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+        >
+          <DeviceRecipientPicker
+            devices={devices}
+            selectedIds={selected}
+            loading={loading}
+            onToggle={toggle}
+            onToggleAll={toggleSelectAll}
+            disabled={sending}
           />
-        )}
+        </ScrollView>
 
         <TouchableOpacity
           onPress={handleSend}
