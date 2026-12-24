@@ -14,7 +14,6 @@ import {
   Animated,
   RefreshControl,
   PanResponder,
-  Alert,
   BackHandler,
   DeviceEventEmitter,
 } from 'react-native';
@@ -27,7 +26,7 @@ import { Spacing, Radius, TextScale, Shadows } from '@/constants/theme';
 import { AppIcon } from '@/components/AppIcon';
 import { CommentsSheet } from '@/components/CommentsSheet';
 import { ReelSettingsSheet } from '@/components/ReelSettingsSheet';
-import { GradientScrim } from '@/components/ui/GradientScrim';
+import { ConfirmDialog, GradientScrim, useToast } from '@/components/ui';
 import { formatRelativeOrLocal } from '@/utils/dateFormat';
 import { ShareModal } from '@/components/ShareModal';
 import { useAppTheme } from '@/hooks/use-app-theme';
@@ -959,6 +958,8 @@ const SavedReelCard = React.memo(SavedReelCardBase);
 
 export default function SavedReelsScreen() {
   const { colors, isDark } = useAppTheme();
+  const { showToast } = useToast();
+  const [confirmClearHistory, setConfirmClearHistory] = useState(false);
   const insets = useSafeAreaInsets();
   const router = useRouter();
 
@@ -1244,26 +1245,19 @@ export default function SavedReelsScreen() {
 
   const handleClearHistory = useCallback(() => {
     if (historyReels.length === 0) return;
-    Alert.alert(
-      'Clear watch history?',
-      `Remove all ${historyReels.length} reel${historyReels.length === 1 ? '' : 's'} from your watch history?`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Clear all',
-          style: 'destructive',
-          onPress: async () => {
-            const snapshot = historyReels;
-            setHistoryReels([]);
-            hapticLight();
-            await Promise.allSettled(
-              snapshot.map((it) => deleteWatchHistoryItem(it.share_id, it.reel_id || String(it.share_id))),
-            );
-          },
-        },
-      ],
+    setConfirmClearHistory(true);
+  }, [historyReels.length]);
+
+  const executeClearHistory = useCallback(async () => {
+    setConfirmClearHistory(false);
+    const snapshot = historyReels;
+    setHistoryReels([]);
+    hapticLight();
+    await Promise.allSettled(
+      snapshot.map((it) => deleteWatchHistoryItem(it.share_id, it.reel_id || String(it.share_id))),
     );
-  }, [historyReels]);
+    showToast({ type: 'info', message: 'Watch history cleared' });
+  }, [historyReels, showToast]);
 
   const handleToggleSave = useCallback(async (item: SavedReelItem) => {
     hapticSelection();
@@ -1453,12 +1447,12 @@ export default function SavedReelsScreen() {
           repostCount: item.repost_count,
         });
         hapticError();
-        Alert.alert('Could not cancel repost', err?.message || 'Failed to remove repost.');
+        showToast({ type: 'error', message: err?.message || 'Could not cancel repost.' });
       }
     } else {
       setRepostTarget(item);
     }
-  }, [activeSegment, savedReels, likedReels, repostedReels, historyReels]);
+  }, [activeSegment, savedReels, likedReels, repostedReels, historyReels, showToast]);
 
   const handleRepostSubmit = useCallback(async (targetDeviceIds: string[], caption: string) => {
     if (!repostTarget) return;
@@ -1486,12 +1480,13 @@ export default function SavedReelsScreen() {
         repostCount: nextCount,
       });
       hapticSuccess();
+      showToast({ type: 'success', message: 'Reel reposted' });
       setRepostTarget(null);
     } catch (err: any) {
       hapticError();
-      Alert.alert('Could not repost', err?.message || 'Failed to repost reel.');
+      showToast({ type: 'error', message: err?.message || 'Could not repost reel.' });
     }
-  }, [repostTarget]);
+  }, [repostTarget, showToast]);
 
   const handleGoBack = useCallback(() => {
     if (viewerIndex != null) {
@@ -1925,6 +1920,17 @@ export default function SavedReelsScreen() {
         onPlaybackSpeedChange={setPlaybackSpeed}
         colors={colors}
         onClose={() => setSettingsTarget(null)}
+      />
+      <ConfirmDialog
+        visible={confirmClearHistory}
+        title="Clear watch history?"
+        message={`Remove all ${historyReels.length} reel${historyReels.length === 1 ? '' : 's'} from your watch history?`}
+        confirmLabel="Clear all"
+        tone="danger"
+        icon="delete_sweep"
+        iosIcon="trash.fill"
+        onCancel={() => setConfirmClearHistory(false)}
+        onConfirm={() => { void executeClearHistory(); }}
       />
     </View>
   );

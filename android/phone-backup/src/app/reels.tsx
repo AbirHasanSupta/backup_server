@@ -14,7 +14,6 @@ import {
   LayoutChangeEvent,
   RefreshControl,
   PanResponder,
-  Alert,
   BackHandler,
   DeviceEventEmitter,
   AppState,
@@ -29,8 +28,7 @@ import { AppColors, Spacing, Radius, TextScale, Shadows } from '@/constants/them
 import { AppIcon } from '@/components/AppIcon';
 import { CommentsSheet } from '@/components/CommentsSheet';
 import { ReelSettingsSheet } from '@/components/ReelSettingsSheet';
-import { AppBottomSheet } from '@/components/ui/AppBottomSheet';
-import { GradientScrim } from '@/components/ui/GradientScrim';
+import { AppBottomSheet, GradientScrim, useToast } from '@/components/ui';
 import { ShareModal } from '@/components/ShareModal';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import {
@@ -1220,6 +1218,7 @@ const ReelCard = React.memo(ReelCardBase);
 
 export default function ReelsScreen() {
   const { colors } = useAppTheme();
+  const { showToast } = useToast();
   const insets = useSafeAreaInsets();
   const navigation = useNavigation();
   const router = useRouter();
@@ -1334,7 +1333,7 @@ export default function ReelsScreen() {
     }
     if (!defaultSourceKey) {
       hapticError();
-      Alert.alert('Error', 'Could not determine source device or folder.');
+      showToast({ type: 'error', message: 'Could not determine source device or folder.' });
       return;
     }
     const items = [{
@@ -1367,15 +1366,15 @@ export default function ReelsScreen() {
       const shared = res?.count ?? 1;
       hapticSuccess();
       setShareTarget(null);
-      Alert.alert(
-        'Shared',
-        `Sent ${shared} ${shared === 1 ? 'reel' : 'reels'} to ${targetDeviceIds.length} ${targetDeviceIds.length === 1 ? 'device' : 'devices'}.`,
-      );
+      showToast({
+        type: 'success',
+        message: `Sent ${shared} ${shared === 1 ? 'reel' : 'reels'} to ${targetDeviceIds.length} ${targetDeviceIds.length === 1 ? 'device' : 'devices'}.`,
+      });
     } catch (err: any) {
       hapticError();
-      Alert.alert('Share Failed', err?.message || 'Could not share the reel.');
+      showToast({ type: 'error', message: err?.message || 'Could not share the reel.' });
     }
-  }, [shareTarget, serverConfig]);
+  }, [shareTarget, serverConfig, showToast]);
 
   const hasMoreRef = useRef(false);
   const offsetRef = useRef(0);
@@ -1811,12 +1810,12 @@ export default function ReelsScreen() {
       const sourceUrl = item.download_url || (item.is_local_drive ? item.uri || undefined : undefined) || (item.uri && !item.uri.startsWith('http') ? item.uri : undefined);
       await saveReelToDevice(item.share_id, item.path, () => {}, sourceUrl);
       hapticSuccess();
-      Alert.alert('Saved to device', 'This video has been saved to your photo gallery.');
+      showToast({ type: 'success', message: 'Saved to your photo gallery' });
     } catch (err: any) {
       hapticError();
-      Alert.alert('Save failed', err?.message || 'Could not save video to device.');
+      showToast({ type: 'error', message: err?.message || 'Could not save video to device.' });
     }
-  }, []);
+  }, [showToast]);
 
   const handleReact = useCallback(async (item: ReelItem, emoji: string) => {
     if (item.media_id == null) return;
@@ -1947,12 +1946,12 @@ export default function ReelsScreen() {
           repostCount: item.repost_count,
         });
         hapticError();
-        Alert.alert('Could not cancel repost', err?.message || 'Failed to remove repost.');
+        showToast({ type: 'error', message: err?.message || 'Could not cancel repost.' });
       }
     } else {
       setRepostTarget(item);
     }
-  }, []);
+  }, [showToast]);
 
   const handleRepostSubmit = useCallback(async (targetDeviceIds: string[], caption: string) => {
     if (!repostTarget) return;
@@ -1995,12 +1994,13 @@ export default function ReelsScreen() {
         repostCount: nextCount,
       });
       hapticSuccess();
+      showToast({ type: 'success', message: 'Reel reposted' });
       setRepostTarget(null);
     } catch (err: any) {
       hapticError();
-      Alert.alert('Could not repost', err?.message || 'Failed to repost reel.');
+      showToast({ type: 'error', message: err?.message || 'Could not repost reel.' });
     }
-  }, [repostTarget]);
+  }, [repostTarget, showToast]);
 
   const handleCommentAdded = useCallback((reelId: string, count?: number) => {
     const targetItem = reelsRef.current.find(r => r.reel_id === reelId);

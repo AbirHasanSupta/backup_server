@@ -8,16 +8,18 @@ import {
   StatusBar,
   FlatList,
   ScrollView,
-  Alert,
+  TextInput,
   RefreshControl,
   DeviceEventEmitter,
   BackHandler,
 } from 'react-native';
+import { Image } from 'expo-image';
 import * as FileSystem from 'expo-file-system/legacy';
 import { useRouter, useFocusEffect } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppColors, Spacing, Radius, TextScale } from '@/constants/theme';
 import { AppIcon } from '@/components/AppIcon';
+import { AppBottomSheet, EmptyState, useToast } from '@/components/ui';
 import { MediaLightbox, LightboxMediaItem } from '@/components/MediaLightbox';
 import { AnimatedPressable } from '@/components/AnimatedPressable';
 import { AnimatedListItem } from '@/components/AnimatedListItem';
@@ -97,14 +99,28 @@ async function copySafToCache(uri: string, name: string): Promise<string | null>
   }
 }
 
+type PendingSort = 'newest' | 'oldest' | 'largest' | 'smallest' | 'name';
+
+const PENDING_SORT_OPTIONS: { id: PendingSort; label: string; androidIcon: string; iosIcon: string }[] = [
+  { id: 'newest', label: 'Newest first', androidIcon: 'schedule', iosIcon: 'clock' },
+  { id: 'oldest', label: 'Oldest first', androidIcon: 'history', iosIcon: 'clock.arrow.circlepath' },
+  { id: 'largest', label: 'Largest size', androidIcon: 'arrow_downward', iosIcon: 'arrow.down' },
+  { id: 'smallest', label: 'Smallest size', androidIcon: 'arrow_upward', iosIcon: 'arrow.up' },
+  { id: 'name', label: 'File name', androidIcon: 'sort_by_alpha', iosIcon: 'textformat' },
+];
+
 export default function PendingBackupScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { colors, isDark } = useAppTheme();
+  const { showToast } = useToast();
   const styles = useMemo(() => createStyles(colors), [colors]);
 
   const [files, setFiles] = useState<PendingFile[]>([]);
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [searchQuery, setSearchQuery] = useState('');
+  const [sortOption, setSortOption] = useState<PendingSort>('newest');
+  const [sortSheetVisible, setSortSheetVisible] = useState(false);
   const [scanning, setScanning] = useState(false);
   const [backingUp, setBackingUp] = useState(false);
   const [backupProgress, setBackupProgress] = useState({ done: 0, total: 0 });
@@ -158,7 +174,7 @@ export default function PendingBackupScreen() {
   const refresh = useCallback(async () => {
     const syncState = await getCurrentSyncState().catch(() => null);
     if (syncState?.active) {
-      Alert.alert('Sync in progress', 'Wait for the current backup to finish, then refresh again.');
+      showToast({ type: 'warning', message: 'Sync in progress — wait for it to finish, then refresh.' });
       return;
     }
 
@@ -198,14 +214,14 @@ export default function PendingBackupScreen() {
       }
     } catch {
       hapticError();
-      Alert.alert('Scan failed', 'Could not scan folders. Try again.');
+      showToast({ type: 'error', message: 'Could not scan folders. Try again.' });
     } finally {
       if (gen === genRef.current) {
         setScanning(false);
         setScanStatus('');
       }
     }
-  }, []);
+  }, [showToast]);
 
   useEffect(() => {
     const onSyncCompleted = () => {
@@ -251,7 +267,7 @@ export default function PendingBackupScreen() {
 
     const syncState = await getCurrentSyncState().catch(() => null);
     if (syncState?.active) {
-      Alert.alert('Sync in progress', 'Wait for the current backup to finish before uploading from here.');
+      showToast({ type: 'warning', message: 'Sync in progress — wait before uploading from here.' });
       return;
     }
 
@@ -274,21 +290,24 @@ export default function PendingBackupScreen() {
       if (result.uploaded.length > 0) hapticSuccess();
       if (result.errors.length > 0) {
         hapticError();
-        Alert.alert(
-          'Some uploads failed',
-          `${result.uploaded.length} backed up, ${result.errors.length} failed.`
-        );
+        showToast({
+          type: 'warning',
+          message: `${result.uploaded.length} backed up, ${result.errors.length} failed.`,
+        });
       } else if (result.uploaded.length > 0) {
-        Alert.alert('Backup complete', `${result.uploaded.length} file${result.uploaded.length === 1 ? '' : 's'} backed up.`);
+        showToast({
+          type: 'success',
+          message: `${result.uploaded.length} file${result.uploaded.length === 1 ? '' : 's'} backed up.`,
+        });
       }
     } catch {
       hapticError();
-      Alert.alert('Backup failed', 'Could not upload selected files.');
+      showToast({ type: 'error', message: 'Could not upload selected files.' });
     } finally {
       setBackingUp(false);
       setBackupProgress({ done: 0, total: 0 });
     }
-  }, []);
+  }, [showToast]);
 
   const handleBackupSelected = useCallback(() => {
     hapticMedium();
@@ -336,9 +355,36 @@ export default function PendingBackupScreen() {
     closePreviewRef.current = closePreview;
   }, [closePreview]);
 
+  const filteredFiles = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const list = q
+      ? files.filter(
+          (f) =>
+            getDisplayName(f).toLowerCase().includes(q) ||
+            getFolderLabel(f.relativePath).toLowerCase().includes(q)
+        )
+      : files.slice();
+    list.sort((a, b) => {
+      switch (sortOption) {
+        case 'oldest':
+          return (a.modifiedTime || 0) - (b.modifiedTime || 0);
+        case 'largest':
+          return (b.size || 0) - (a.size || 0);
+        case 'smallest':
+          return (a.size || 0) - (b.size || 0);
+        case 'name':
+          return getDisplayName(a).localeCompare(getDisplayName(b));
+        case 'newest':
+        default:
+          return (b.modifiedTime || 0) - (a.modifiedTime || 0);
+      }
+    });
+    return list;
+  }, [files, searchQuery, sortOption]);
+
   const previewableFiles = useMemo(
-    () => files.filter((file) => getFileCategory(getDisplayName(file)) !== 'other'),
-    [files]
+    () => filteredFiles.filter((file) => getFileCategory(getDisplayName(file)) !== 'other'),
+    [filteredFiles]
   );
 
   const totalPendingBytes = useMemo(
@@ -382,13 +428,61 @@ export default function PendingBackupScreen() {
       </View>
 
       {files.length > 0 && !busy && (
-        <View style={styles.toolbar}>
-          <TouchableOpacity onPress={allSelected ? clearSelection : selectAll}>
-            <Text style={styles.toolbarAction}>{allSelected ? 'Clear' : 'Select all'}</Text>
-          </TouchableOpacity>
-          <Text style={styles.toolbarMeta}>
-            {selected.size > 0 ? `${selected.size} selected` : `${files.length} pending`}
-          </Text>
+        <View style={styles.controlsWrap}>
+          <View style={styles.searchRow}>
+            <View style={[styles.searchBox, { backgroundColor: colors.surface, borderColor: colors.surfaceBorder }]}>
+              <AppIcon androidName="search" iosName="magnifyingglass" color={colors.textMuted} size={16} />
+              <TextInput
+                value={searchQuery}
+                onChangeText={setSearchQuery}
+                placeholder="Search pending files…"
+                placeholderTextColor={colors.textMuted}
+                style={[styles.searchInput, { color: colors.text }]}
+                autoCapitalize="none"
+                autoCorrect={false}
+                returnKeyType="search"
+                accessibilityLabel="Search pending files"
+              />
+              {searchQuery.length > 0 && (
+                <TouchableOpacity
+                  onPress={() => setSearchQuery('')}
+                  hitSlop={8}
+                  accessibilityRole="button"
+                  accessibilityLabel="Clear search"
+                >
+                  <AppIcon androidName="close" iosName="xmark.circle.fill" color={colors.textMuted} size={16} />
+                </TouchableOpacity>
+              )}
+            </View>
+            <TouchableOpacity
+              onPress={() => setSortSheetVisible(true)}
+              style={[
+                styles.sortBtn,
+                { backgroundColor: colors.surface, borderColor: colors.surfaceBorder },
+              ]}
+              activeOpacity={0.75}
+              accessibilityRole="button"
+              accessibilityLabel="Sort pending files"
+            >
+              <AppIcon androidName="sort" iosName="arrow.up.arrow.down" color={colors.textSecondary} size={18} />
+            </TouchableOpacity>
+          </View>
+          <View style={styles.toolbar}>
+            <TouchableOpacity
+              onPress={allSelected ? clearSelection : selectAll}
+              accessibilityRole="button"
+              accessibilityLabel={allSelected ? 'Clear selection' : 'Select all pending files'}
+            >
+              <Text style={styles.toolbarAction}>{allSelected ? 'Clear' : 'Select all'}</Text>
+            </TouchableOpacity>
+            <Text style={styles.toolbarMeta}>
+              {selected.size > 0
+                ? `${selected.size} selected`
+                : searchQuery.trim()
+                  ? `${filteredFiles.length} of ${files.length}`
+                  : `${files.length} pending`}
+            </Text>
+          </View>
         </View>
       )}
 
@@ -441,9 +535,20 @@ export default function PendingBackupScreen() {
         </ScrollView>
       ) : (
         <FlatList
-          data={files}
+          data={filteredFiles}
           keyExtractor={(item) => fileKey(item)}
           contentContainerStyle={[styles.listContent, { paddingBottom: insets.bottom + 96 }]}
+          ListEmptyComponent={
+            <EmptyState
+              icon="search_off"
+              iosIcon="magnifyingglass"
+              title="No matching files"
+              subtitle={`Nothing matched "${searchQuery.trim()}".`}
+              actionLabel="Clear search"
+              onAction={() => setSearchQuery('')}
+              tone="muted"
+            />
+          }
           refreshControl={
             <RefreshControl
               refreshing={scanning}
@@ -459,10 +564,47 @@ export default function PendingBackupScreen() {
             return (
               <AnimatedListItem index={index}>
                 <View style={[styles.row, isSelected && styles.rowSelected]}>
-                  <TouchableOpacity style={styles.checkWrap} onPress={() => toggleSelect(item)}>
+                  <TouchableOpacity
+                    style={styles.checkWrap}
+                    onPress={() => toggleSelect(item)}
+                    accessibilityRole="checkbox"
+                    accessibilityState={{ checked: isSelected }}
+                    accessibilityLabel={`Select ${getDisplayName(item)}`}
+                  >
                     <View style={[styles.checkbox, isSelected && { backgroundColor: colors.primary, borderColor: colors.primary }]}>
                       {isSelected ? <AppIcon androidName="check" iosName="checkmark" color={colors.white} size={14} /> : null}
                     </View>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={styles.thumbWrap}
+                    onPress={() => (category === 'other' ? toggleSelect(item) : openPreview(item))}
+                    activeOpacity={0.8}
+                    accessibilityRole="button"
+                    accessibilityLabel={category === 'other' ? getDisplayName(item) : `Preview ${getDisplayName(item)}`}
+                  >
+                    {category === 'image' ? (
+                      <Image
+                        source={{ uri: item.uri }}
+                        style={styles.thumb}
+                        contentFit="cover"
+                        cachePolicy="memory"
+                        transition={0}
+                      />
+                    ) : (
+                      <View style={[styles.thumb, styles.thumbFallback, { backgroundColor: colors.surfaceSoft }]}>
+                        <AppIcon
+                          androidName={category === 'video' ? 'videocam' : 'description'}
+                          iosName={category === 'video' ? 'video.fill' : 'doc.fill'}
+                          color={category === 'video' ? colors.primary : colors.textMuted}
+                          size={20}
+                        />
+                      </View>
+                    )}
+                    {category === 'video' && (
+                      <View style={styles.thumbVideoBadge}>
+                        <AppIcon androidName="play_arrow" iosName="play.fill" color="#fff" size={11} />
+                      </View>
+                    )}
                   </TouchableOpacity>
                   <TouchableOpacity style={styles.rowBody} onPress={() => toggleSelect(item)}>
                     <Text style={styles.fileName} numberOfLines={1}>{getDisplayName(item)}</Text>
@@ -471,19 +613,6 @@ export default function PendingBackupScreen() {
                       {item.size > 0 ? ` · ${formatBytes(item.size)}` : ''}
                       {item.modifiedTime ? ` · ${formatDate(item.modifiedTime)}` : ''}
                     </Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    style={styles.previewBtn}
-                    onPress={() => openPreview(item)}
-                    disabled={category === 'other'}
-                    accessibilityLabel="Preview file"
-                  >
-                    <AppIcon
-                      androidName={category === 'video' ? 'videocam' : category === 'image' ? 'image' : 'description'}
-                      iosName={category === 'video' ? 'video.fill' : category === 'image' ? 'photo.fill' : 'doc.fill'}
-                      color={category === 'other' ? colors.textMuted : colors.primary}
-                      size={20}
-                    />
                   </TouchableOpacity>
                 </View>
               </AnimatedListItem>
@@ -508,6 +637,52 @@ export default function PendingBackupScreen() {
           )}
         </View>
       )}
+
+      <AppBottomSheet
+        visible={sortSheetVisible}
+        onClose={() => setSortSheetVisible(false)}
+        title="Sort Pending Files"
+        maxHeightRatio={0.55}
+      >
+        <View style={{ gap: Spacing.two, paddingBottom: Spacing.three }}>
+          {PENDING_SORT_OPTIONS.map((opt) => {
+            const active = sortOption === opt.id;
+            return (
+              <TouchableOpacity
+                key={opt.id}
+                onPress={() => {
+                  hapticSelection();
+                  setSortOption(opt.id);
+                  setSortSheetVisible(false);
+                }}
+                style={[
+                  styles.sortOptionRow,
+                  {
+                    borderColor: active ? colors.primary : colors.surfaceBorder,
+                    backgroundColor: active ? colors.primarySoft : colors.surfaceSoft,
+                  },
+                ]}
+                accessibilityRole="button"
+                accessibilityState={{ selected: active }}
+                accessibilityLabel={opt.label}
+              >
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: Spacing.three }}>
+                  <AppIcon
+                    androidName={opt.androidIcon}
+                    iosName={opt.iosIcon}
+                    color={active ? colors.primary : colors.textSecondary}
+                    size={18}
+                  />
+                  <Text style={[styles.sortOptionText, { color: active ? colors.primary : colors.text }]}>
+                    {opt.label}
+                  </Text>
+                </View>
+                {active && <AppIcon androidName="check" iosName="checkmark" color={colors.primary} size={18} />}
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+      </AppBottomSheet>
 
       {backingUp && (
         <View style={styles.uploadOverlay}>
@@ -645,15 +820,58 @@ const createStyles = (colors: AppColors) => StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  controlsWrap: {
+    paddingHorizontal: Spacing.four,
+    paddingBottom: Spacing.two,
+    gap: Spacing.two,
+  },
+  searchRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.two,
+  },
+  searchBox: {
+    flex: 1,
+    height: 40,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.two,
+    borderWidth: 1,
+    borderRadius: Radius.md,
+    paddingHorizontal: Spacing.three,
+  },
+  searchInput: {
+    flex: 1,
+    fontSize: TextScale.sm,
+    fontWeight: '600',
+    paddingVertical: 6,
+  },
+  sortBtn: {
+    width: 40,
+    height: 40,
+    borderWidth: 1,
+    borderRadius: Radius.md,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   toolbar: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: Spacing.five,
-    paddingBottom: Spacing.two,
+    paddingHorizontal: Spacing.one,
   },
   toolbarAction: { fontSize: TextScale.sm, fontWeight: '800', color: colors.primary },
   toolbarMeta: { fontSize: TextScale.sm, color: colors.textMuted, fontWeight: '600' },
+  sortOptionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: Spacing.three + 2,
+    paddingVertical: Spacing.three,
+    borderRadius: Radius.lg,
+    borderWidth: 1,
+  },
+  sortOptionText: { fontSize: TextScale.sm, fontWeight: '700' },
   loadingText: { fontSize: TextScale.sm, color: colors.textSecondary, fontWeight: '600' },
   emptyScrollContent: {
     flexGrow: 1,
@@ -714,15 +932,23 @@ const createStyles = (colors: AppColors) => StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  rowBody: { flex: 1, minWidth: 0 },
-  fileName: { fontSize: TextScale.sm, fontWeight: '800', color: colors.text },
-  fileMeta: { fontSize: TextScale.xs, color: colors.textSecondary, fontWeight: '600', marginTop: 2 },
-  previewBtn: {
-    width: 40,
-    height: 40,
+  rowBody: { flex: 1, minWidth: 0, paddingLeft: Spacing.two + 2 },
+  thumbWrap: { position: 'relative' },
+  thumb: { width: 46, height: 46, borderRadius: Radius.md },
+  thumbFallback: { alignItems: 'center', justifyContent: 'center' },
+  thumbVideoBadge: {
+    position: 'absolute',
+    right: 3,
+    bottom: 3,
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    backgroundColor: 'rgba(0,0,0,0.65)',
     alignItems: 'center',
     justifyContent: 'center',
   },
+  fileName: { fontSize: TextScale.sm, fontWeight: '800', color: colors.text },
+  fileMeta: { fontSize: TextScale.xs, color: colors.textSecondary, fontWeight: '600', marginTop: 2 },
   bottomBar: {
     position: 'absolute',
     left: 0,
