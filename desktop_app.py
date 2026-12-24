@@ -25,6 +25,17 @@ import tkinter as tk
 
 from tkinterdnd2 import DND_FILES, TkinterDnD
 
+# ── Desktop runtime isolation ──────────────────────────────────────────────────
+# A frozen EXE (or desktop launch without an explicit DATABASE_BACKEND=postgres
+# env var) must always run against local SQLite without Docker Redis/Celery.
+# Otherwise a leftover server_config.json carrying Docker's postgres:// URL
+# causes repositories/base.py to fail over from Postgres and execute Postgres
+# SQL (e.g. `lat`, `has_gps`, `cap_time`) against SQLite (`no such column: lat`).
+if getattr(sys, "frozen", False) or os.environ.get("DATABASE_BACKEND", "").strip().lower() != "postgres":
+    os.environ["DATABASE_BACKEND"] = "sqlite"
+    os.environ["REDIS_URL"] = ""
+    os.environ["CELERY_ENABLED"] = "false"
+
 import memories
 
 
