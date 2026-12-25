@@ -732,6 +732,9 @@ document.addEventListener('click', e => {
     case 'bulk-delete-any-posts':
       confirmBulkDeleteAnyPosts();
       break;
+    case 'bulk-remove-shared':
+      confirmBulkRemoveSharedFolders();
+      break;
     case 'preview-media': {
       const url = btn.dataset.url;
       const cat = btn.dataset.cat || 'photos';
@@ -839,20 +842,31 @@ document.addEventListener('change', e => {
 
   if (action === 'select-post-item') {
     input.checked ? _selectedPostGroups.add(input.dataset.groupId) : _selectedPostGroups.delete(input.dataset.groupId);
-    renderPosts();
+    updatePostSelectionUi();
   } else if (action === 'select-post-page') {
     _postsData.forEach(post => input.checked
       ? _selectedPostGroups.add(post.group_id)
       : _selectedPostGroups.delete(post.group_id));
-    renderPosts();
+    qsa('[data-action="select-post-item"]').forEach(box => { box.checked = input.checked; });
+    updatePostSelectionUi();
   } else if (action === 'select-any-post') {
     input.checked ? _selectedAnyPostGroups.add(input.dataset.groupId) : _selectedAnyPostGroups.delete(input.dataset.groupId);
-    renderAllPosts();
+    updateAllPostSelectionUi();
   } else if (action === 'select-all-posts-page') {
     _allPostsData.forEach(post => input.checked
       ? _selectedAnyPostGroups.add(post.group_id)
       : _selectedAnyPostGroups.delete(post.group_id));
-    renderAllPosts();
+    qsa('[data-action="select-any-post"]').forEach(box => { box.checked = input.checked; });
+    updateAllPostSelectionUi();
+  } else if (action === 'select-shared-item') {
+    input.checked ? _selectedSharedFolders.add(input.dataset.folderId) : _selectedSharedFolders.delete(input.dataset.folderId);
+    updateSharedSelectionUi();
+  } else if (action === 'select-shared-page') {
+    _sharedFolders.forEach(folder => input.checked
+      ? _selectedSharedFolders.add(folder.id)
+      : _selectedSharedFolders.delete(folder.id));
+    qsa('[data-action="select-shared-item"]').forEach(box => { box.checked = input.checked; });
+    updateSharedSelectionUi();
   }
 });
 
@@ -1276,9 +1290,61 @@ let _postsData = [];
 let _postsTotal = 0;
 const _selectedPostGroups = new Set();
 
+// Keep the visible card in place when a list is rebuilt after an edit.
+// Capture at render time so scrolling during the request is respected.
+function renderListKeepingScroll(con, render) {
+  const scroller = el('admin-scroll-content');
+  if (!con || !scroller || !con.getClientRects().length) {
+    render();
+    return;
+  }
+  const viewport = scroller.getBoundingClientRect();
+  const cards = [...con.querySelectorAll('[data-group-id].card, [data-shared-id].card')];
+  const anchor = cards.find(card => {
+    const rect = card.getBoundingClientRect();
+    return rect.bottom > viewport.top && rect.top < viewport.bottom;
+  });
+  const key = anchor && (anchor.dataset.groupId || anchor.dataset.sharedId);
+  const offset = anchor ? anchor.getBoundingClientRect().top - viewport.top : 0;
+  const scrollTop = scroller.scrollTop;
+  render();
+  const replacement = key && [...con.querySelectorAll('[data-group-id].card, [data-shared-id].card')]
+    .find(card => (card.dataset.groupId || card.dataset.sharedId) === key);
+  if (replacement) {
+    scroller.scrollTop += replacement.getBoundingClientRect().top - viewport.top - offset;
+  } else {
+    scroller.scrollTop = scrollTop;
+  }
+}
+
+function beginListLoad(con) {
+  if (con && !con.dataset.loaded) con.innerHTML = loadingSpinner();
+}
+
+function listLoadError(con, error) {
+  if (con?.dataset.loaded) showToast(error.message, 'error');
+  else if (con) con.innerHTML = errorBanner(error.message);
+}
+
+function renderPostPage(con, render, pageKey) {
+  const changedPage = con?.dataset.pageKey !== undefined && con.dataset.pageKey !== pageKey;
+  if (changedPage) {
+    render();
+    const scroller = el('admin-scroll-content');
+    if (scroller && con.getClientRects().length) {
+      scroller.scrollTop += con.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+    }
+  } else {
+    renderListKeepingScroll(con, render);
+  }
+  if (con) con.dataset.pageKey = pageKey;
+}
+
+let _postsLoadSeq = 0;
 async function loadPosts() {
+  const seq = ++_postsLoadSeq;
   const con = el('posts-content');
-  if (con) con.innerHTML = loadingSpinner();
+  beginListLoad(con);
 
   try {
     if (!_devices.length) {
@@ -1289,19 +1355,27 @@ async function loadPosts() {
 
     const q = (el('posts-search')?.value || '').trim();
     const devFilter = el('posts-device-filter')?.value || 'all';
+    const page = _postsPage;
 
     const res = await api.get('/api/admin/posts', {
       q,
       device_filter: devFilter,
-      offset: _postsPage * POSTS_PER_PAGE,
+      offset: page * POSTS_PER_PAGE,
       limit: POSTS_PER_PAGE,
     });
 
+    if (seq !== _postsLoadSeq) return;
+    const lastPage = Math.max(0, Math.ceil((res.total || 0) / POSTS_PER_PAGE) - 1);
+    if (page > lastPage) {
+      _postsPage = lastPage;
+      return loadPosts();
+    }
     _postsData = res.posts || [];
     _postsTotal = res.total || 0;
-    renderPosts();
+    renderPostPage(con, renderPosts, JSON.stringify([page, q, devFilter]));
+    if (con) con.dataset.loaded = 'true';
   } catch (e) {
-    if (con) con.innerHTML = errorBanner(e.message);
+    if (seq === _postsLoadSeq) listLoadError(con, e);
   }
 }
 window.loadPosts = loadPosts;
@@ -1531,23 +1605,35 @@ let _allPostsData = [];
 let _allPostsTotal = 0;
 const _selectedAnyPostGroups = new Set();
 
+let _allPostsLoadSeq = 0;
 async function loadAllPosts() {
+  const seq = ++_allPostsLoadSeq;
   const con = el('all-posts-content');
-  if (con) con.innerHTML = loadingSpinner();
+  beginListLoad(con);
 
   try {
+    const page = _allPostsPage;
+    const q = (el('all-posts-search')?.value || '').trim();
+    const devFilter = el('all-posts-device-filter')?.value || 'all';
     const res = await api.get('/api/admin/all-posts', {
-      q: (el('all-posts-search')?.value || '').trim(),
-      device_filter: el('all-posts-device-filter')?.value || 'all',
-      offset: _allPostsPage * ALL_POSTS_PER_PAGE,
+      q,
+      device_filter: devFilter,
+      offset: page * ALL_POSTS_PER_PAGE,
       limit: ALL_POSTS_PER_PAGE,
     });
+    if (seq !== _allPostsLoadSeq) return;
+    const lastPage = Math.max(0, Math.ceil((res.total || 0) / ALL_POSTS_PER_PAGE) - 1);
+    if (page > lastPage) {
+      _allPostsPage = lastPage;
+      return loadAllPosts();
+    }
     _allPostsData = res.posts || [];
     _allPostsTotal = res.total || 0;
     populateAllPostsDeviceFilter(res.devices || []);
-    renderAllPosts();
+    renderPostPage(con, renderAllPosts, JSON.stringify([page, q, devFilter]));
+    if (con) con.dataset.loaded = 'true';
   } catch (e) {
-    if (con) con.innerHTML = errorBanner(e.message);
+    if (seq === _allPostsLoadSeq) listLoadError(con, e);
   }
 }
 window.loadAllPosts = loadAllPosts;
@@ -1899,16 +1985,24 @@ window.confirmDeletePost = confirmDeletePost;
 // ── 6. SHARED FOLDERS ───────────────────────────────────────────────────────────
 
 let _sharedFolders = [];
+const _selectedSharedFolders = new Set();
+let _sharedLoadSeq = 0;
+let _sharedRemovalPending = false;
 
 async function loadSharedFolders() {
+  const seq = ++_sharedLoadSeq;
   const con = el('shared-content');
-  if (con) con.innerHTML = loadingSpinner();
+  beginListLoad(con);
   try {
     const res = await api.get('/api/admin/shared-folders');
+    if (seq !== _sharedLoadSeq) return;
     _sharedFolders = res.shared_dirs || [];
-    renderSharedFolders();
+    const existing = new Set(_sharedFolders.map(folder => folder.id));
+    for (const id of _selectedSharedFolders) if (!existing.has(id)) _selectedSharedFolders.delete(id);
+    renderListKeepingScroll(con, renderSharedFolders);
+    if (con) con.dataset.loaded = 'true';
   } catch (e) {
-    if (con) con.innerHTML = errorBanner(e.message);
+    if (seq === _sharedLoadSeq) listLoadError(con, e);
   }
 }
 window.loadSharedFolders = loadSharedFolders;
@@ -1916,6 +2010,7 @@ window.loadSharedFolders = loadSharedFolders;
 function renderSharedFolders() {
   const con = el('shared-content');
   if (!con) return;
+  updateSharedSelectionUi();
 
   if (!_sharedFolders.length) {
     con.innerHTML = emptyState('No shared folders configured', 'Add a folder from your server to share its contents with paired devices.');
@@ -1938,6 +2033,7 @@ function renderSharedFolders() {
         <div class="flex items-center gap-3 min-w-0">
           <div class="w-10 h-10 rounded-2xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center text-amber-400 text-lg shrink-0">📁</div>
           <div class="min-w-0">
+            <label class="flex items-center gap-2 mb-2 text-[10px] text-zinc-500"><input type="checkbox" data-action="select-shared-item" data-folder-id="${id}" class="rounded" ${_selectedSharedFolders.has(d.id) ? 'checked' : ''}> Select folder</label>
             <div class="font-bold text-sm text-zinc-100 truncate">${label}</div>
             <div class="text-xs font-mono text-zinc-400 truncate mt-0.5" title="${path}">${path}</div>
           </div>
@@ -1963,6 +2059,62 @@ function renderSharedFolders() {
       </div>
     </div>`;
   }).join('');
+}
+
+function updateSharedSelectionUi() {
+  const count = el('shared-selected-count');
+  const button = qsa('[data-action="bulk-remove-shared"]')[0];
+  const checkbox = qsa('[data-action="select-shared-page"]')[0];
+  const selected = _sharedFolders.filter(folder => _selectedSharedFolders.has(folder.id)).length;
+  if (count) count.textContent = `${_selectedSharedFolders.size} selected`;
+  if (button) button.disabled = !_selectedSharedFolders.size;
+  if (checkbox) {
+    checkbox.checked = _sharedFolders.length > 0 && selected === _sharedFolders.length;
+    checkbox.indeterminate = selected > 0 && selected < _sharedFolders.length;
+    checkbox.disabled = !_sharedFolders.length;
+  }
+}
+
+function confirmBulkRemoveSharedFolders() {
+  if (_sharedRemovalPending) return;
+  const ids = [..._selectedSharedFolders];
+  if (!ids.length) return;
+  openModal('confirm-modal');
+  el('confirm-modal-title').textContent = 'Remove Selected Shared Folders';
+  el('confirm-modal-body').textContent = `Stop sharing ${ids.length} selected folder(s)? Files on disk are unaffected.`;
+  el('confirm-ok-btn').className = 'btn-danger';
+  el('confirm-ok-btn').textContent = 'Remove Selected';
+  el('confirm-ok-btn').onclick = async () => {
+    if (_sharedRemovalPending) return;
+    _sharedRemovalPending = true;
+    // Discard any refresh that started before the removals.
+    ++_sharedLoadSeq;
+    const button = el('confirm-ok-btn');
+    button.disabled = true;
+    let removed = 0;
+    const removedIds = new Set();
+    try {
+      for (const id of ids) {
+        try {
+          await api.post('/api/admin/shared-folders/delete', { id });
+          _selectedSharedFolders.delete(id);
+          removedIds.add(id);
+          removed++;
+        } catch (_) {
+          // Keep failed folders selected so they can be retried.
+        }
+      }
+      _sharedFolders = _sharedFolders.filter(folder => !removedIds.has(folder.id));
+      renderListKeepingScroll(el('shared-content'), renderSharedFolders);
+      closeModal('confirm-modal');
+      await loadSharedFolders();
+      const failed = ids.length - removed;
+      showToast(`${removed} shared folder(s) removed${failed ? `; ${failed} failed` : ''}.`, failed ? 'warn' : 'success');
+    } finally {
+      _sharedRemovalPending = false;
+      button.disabled = false;
+    }
+  };
 }
 
 async function loadSharedDriveApiKey() {
