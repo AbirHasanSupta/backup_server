@@ -3,7 +3,7 @@
   const REEL_SPEED_OPTIONS = [0.5, 0.75, 1, 1.25, 1.5, 2];
   const savedSpeedPref = (key) => { const v = Number(localStorage.getItem(key)); return REEL_SPEED_OPTIONS.includes(v) ? v : 1; };
   const initialWebAccountDevice=localStorage.getItem('pb_web_session_device_id')||'';
-  const state = { key: initialWebAccountDevice?(localStorage.getItem('pb_web_session_token')||''):(localStorage.getItem('pb_web_signed_out')==='1'?'':localStorage.getItem('pb_api_key')||''), webAccountDevice: initialWebAccountDevice, device: localStorage.getItem('pb_selected_device') || '', devices: [], page: 'feed', prefix: '', shared: [], source: '', feedOffset: 0, feedItems: [], feedTotal: 0, feedGeneration: 0, feedDeviceFilter: null, feedSearchQuery: '', feedSortField: localStorage.getItem('pb_feed_sort_field')||'date', feedSortDir: localStorage.getItem('pb_feed_sort_dir')||'desc', feedSortMenuOpen: false, feedObserver: null, reels: [], reelAuthorFilter: null, reelCaptionFilter: null, customReels: null, reelsOffset: 0, reelsHasMore: false, reelsLoading: false, collectionLoadPromise: null, reelSeed: Date.now(), reelSaved: false, reelShelf: 'feed', reelLibraryIndex: -1, reelSection: localStorage.getItem('pb_reel_section')||'for-you', reelAutoScroll: localStorage.getItem('pb_reel_auto_scroll')==='true', reelAdvancePending: false, reelFullscreenPlayback: null, reelMuted: localStorage.getItem('pb_reel_muted') !== 'false', reelPlaybackRate: savedSpeedPref('pb_reel_speed'), videoPlaybackRate: savedSpeedPref('pb_video_speed'), reelObserver: null, collectionObserver: null, reelListeners: new WeakSet(), reelWatch: new WeakMap(), activeVideo: null, mediaUrls: new Map(), uploadBusy: false, memoryMode: 'today', rouletteLoading: false, flashbackItems: [], flashbackIndex: 0, flashbackLoading: false, flashbackError: '', placeNameRun: 0, quizItems: [], quizIndex: 0, quizScore: 0, quizAnswered: false, recentMemoryDays: [], recentDaysLimit: 3, recentExpandedDays: new Set(), freeupCandidates: [], freeupLimit: 80, selecting: false, selectedFiles: [], selectedFolders: new Set(), excludedFolders: new Set(), lastSelectedIndex: -1, librarySearchQuery: '', libraryMissingOnly: false, libraryActionBusy: false, libraryLoadSeq: 0, libraryTreeOpen: false, libraryView: localStorage.getItem('pb_lib_view')||'grid', librarySort: localStorage.getItem('pb_lib_sort')||'date-desc', libraryShareContext: null, repostContext: null, viewerItems: [], viewerIndex: 0, viewerZoom: 1, galleries: new Map(), gallerySeq: 0, libraryBrowseCache: new Map(), libraryExpanded: new Set(), libraryFileLimit: 72, libraryFiles: [], sharedBrowseCache: new Map(), sharedExpanded: new Set(), libraryCategory: 'all', storyItems: [], storyIndex: 0, storyTimer: null, storyProgressRaf: null, storyStartTime: 0, storyPaused: false, storyMuted: true, rewindYear: new Date().getFullYear(), rewindMonth: '', rewindStatus: null, rewindPollTimer: null, wrappedYear: new Date().getFullYear(), feedPostVideos: [], uploadCancelled: false };
+  const state = { key: initialWebAccountDevice?(localStorage.getItem('pb_web_session_token')||''):(localStorage.getItem('pb_web_signed_out')==='1'?'':localStorage.getItem('pb_api_key')||''), webAccountDevice: initialWebAccountDevice, device: localStorage.getItem('pb_selected_device') || '', devices: [], page: 'feed', prefix: '', shared: [], source: '', feedOffset: 0, feedItems: [], feedTotal: 0, feedGeneration: 0, feedDeviceFilter: null, feedSearchQuery: '', feedSortField: localStorage.getItem('pb_feed_sort_field')||'date', feedSortDir: localStorage.getItem('pb_feed_sort_dir')||'desc', feedSortMenuOpen: false, feedObserver: null, reels: [], reelAuthorFilter: null, reelCaptionFilter: null, customReels: null, reelsOffset: 0, reelsHasMore: false, reelsLoading: false, collectionLoadPromise: null, reelSeed: Date.now(), reelSaved: false, reelShelf: 'feed', reelLibraryIndex: -1, reelSection: localStorage.getItem('pb_reel_section')||'for-you', reelAutoScroll: localStorage.getItem('pb_reel_auto_scroll')==='true', reelAdvancePending: false, reelFullscreenPlayback: null, reelMuted: localStorage.getItem('pb_reel_muted') !== 'false', reelPlaybackRate: savedSpeedPref('pb_reel_speed'), videoPlaybackRate: savedSpeedPref('pb_video_speed'), reelObserver: null, collectionObserver: null, reelListeners: new WeakSet(), reelWatch: new WeakMap(), activeVideo: null, mediaUrls: new Map(), uploadBusy: false, memoryMode: 'today', rouletteLoading: false, flashbackItems: [], flashbackIndex: 0, flashbackLoading: false, flashbackError: '', placeNameRun: 0, quizItems: [], quizIndex: 0, quizScore: 0, quizAnswered: false, recentMemoryDays: [], recentDaysLimit: 3, recentExpandedDays: new Set(), freeupCandidates: [], freeupLimit: 80, selecting: false, selectedFiles: [], selectedFolders: new Set(), excludedFolders: new Set(), lastSelectedIndex: -1, librarySearchQuery: '', libraryMissingOnly: false, libraryActionBusy: false, libraryLoadSeq: 0, libraryTreeOpen: false, libraryView: localStorage.getItem('pb_lib_view')||'grid', librarySort: localStorage.getItem('pb_lib_sort')||'date-desc', libraryShareContext: null, repostContext: null, viewerItems: [], viewerIndex: 0, viewerZoom: 1, galleries: new Map(), gallerySeq: 0, libraryBrowseCache: new Map(), libraryExpanded: new Set(), libraryFileLimit: 72, libraryFiles: [], sharedBrowseCache: new Map(), sharedExpanded: new Set(), libraryCategory: 'all', storyItems: [], storyIndex: 0, storyTimer: null, storyProgressRaf: null, storyStartTime: 0, storyPaused: false, storyMuted: true, rewindYear: new Date().getFullYear(), rewindMonth: '', rewindStatus: null, rewindPollTimer: null, wrappedYear: new Date().getFullYear(), feedPostVideos: /** @type {any[]} */ ([]), feedPostFiles: /** @type {any[]} */ ([]), feedPostDownloading: false, uploadCancelled: false };
   const reelControlTimers = new WeakMap();
   let reelHoldSession = null;
   let suppressReelClickUntil = 0;
@@ -369,13 +369,82 @@
     const dialog=$('#feed-post-files-dialog'),host=$('#feed-post-files-grid');
     if(!dialog||!host)return;
     let items=[];try{items=JSON.parse(serialized||'[]')}catch{}
+    if(!Array.isArray(items))items=[];
     $('#feed-post-files-title').textContent=title||'Post files';
     $('#feed-post-files-count').textContent=`${items.length} ${items.length===1?'item':'items'}`;
+    state.feedPostFiles=items;
+    /** @type {HTMLButtonElement} */ ($('[data-feed-post-download]')).disabled=!items.length||!!state.feedPostDownloading;
+    const downloadStatus=/** @type {HTMLElement} */ ($('#feed-post-download-status'));
+    downloadStatus.hidden=!state.feedPostDownloading;
+    if(state.feedPostDownloading)downloadStatus.textContent='A download is already being prepared.';
     state.feedPostVideos=items.filter(item=>isVideo(item)||item.video||item.is_video);
     $('[data-feed-post-open-reels]')?.classList.toggle('hidden',!state.feedPostVideos.length);
     host.innerHTML=items.length?galleryCards(items,{gridClass:'feed-post-file-grid'}):'<div class="empty">No files in this post.</div>';
     if(!dialog.open)dialog.showModal();
   }
+  // Store files without compression so already-compressed photos and videos
+  // can be packaged without another encoding pass.
+  const zipCrcTable=Uint32Array.from({length:256},(_,n)=>{let c=n;for(let k=0;k<8;k++)c=c&1?0xedb88320^(c>>>1):c>>>1;return c>>>0});
+  /** @param {Blob} blob */
+  async function zipCrc32(blob){
+    let crc=0xffffffff;
+    const reader=blob.stream().getReader();
+    try{for(;;){const {value,done}=await reader.read();if(done)break;for(const byte of value)crc=zipCrcTable[(crc^byte)&255]^(crc>>>8)}}finally{reader.releaseLock()}
+    return (crc^0xffffffff)>>>0;
+  }
+  /** @param {{name: string, blob: Blob}[]} files */
+  async function makePostZip(files){
+    const parts=[],directory=[],names=new Set(),encoder=new TextEncoder();
+    let offset=0,dirSize=0;
+    /** @param {number} size @returns {[Uint8Array<ArrayBuffer>, DataView]} */
+    const header=size=>{const bytes=new Uint8Array(size);return [bytes,new DataView(bytes.buffer)]};
+    for(const file of files){
+      let name=(String(file.name||'file').split(/[/\\]/).pop()||'file').replace(/[<>:"|?*]/g,'_');
+      name=Array.from(name,char=>char.charCodeAt(0)<32?'_':char).join('');
+      const original=name, dot=name.lastIndexOf('.');let n=1;
+      while(names.has(name)){name=dot>0?`${original.slice(0,dot)}_${n++}${original.slice(dot)}`:`${original}_${n++}`}
+      names.add(name);
+      const encoded=encoder.encode(name),size=file.blob.size;
+      if(encoded.length>65535||size>=0xffffffff||offset+30+encoded.length+size>=0xffffffff)throw new Error('This post is too large for a browser ZIP download. Download files individually.');
+      const crc=await zipCrc32(file.blob);
+      const [local,lv]=header(30);lv.setUint32(0,0x04034b50,true);lv.setUint16(4,20,true);lv.setUint16(6,0x800,true);lv.setUint16(12,0x21,true);lv.setUint32(14,crc,true);lv.setUint32(18,size,true);lv.setUint32(22,size,true);lv.setUint16(26,encoded.length,true);
+      const [central,cv]=header(46);cv.setUint32(0,0x02014b50,true);cv.setUint16(4,20,true);cv.setUint16(6,20,true);cv.setUint16(8,0x800,true);cv.setUint16(14,0x21,true);cv.setUint32(16,crc,true);cv.setUint32(20,size,true);cv.setUint32(24,size,true);cv.setUint16(28,encoded.length,true);cv.setUint32(42,offset,true);
+      parts.push(local,encoded,file.blob);directory.push(central,encoded);offset+=30+encoded.length+size;dirSize+=46+encoded.length;
+    }
+    if(files.length>65535||offset+dirSize+22>=0xffffffff)throw new Error('This post is too large for a browser ZIP download. Download files individually.');
+    const [end,ev]=header(22);ev.setUint32(0,0x06054b50,true);ev.setUint16(8,files.length,true);ev.setUint16(10,files.length,true);ev.setUint32(12,dirSize,true);ev.setUint32(16,offset,true);
+    return new Blob([...parts,...directory,end],{type:'application/zip'});
+  }
+  async function downloadFeedPostFiles(){
+    const postFiles=state.feedPostFiles,items=[...(postFiles||[])];
+    const button=/** @type {HTMLButtonElement} */ ($('[data-feed-post-download]'));
+    const status=/** @type {HTMLElement} */ ($('#feed-post-download-status'));
+    if(!items.length||state.feedPostDownloading)return;
+    const device=state.device,key=state.key;
+    /** @param {string} message */
+    const updateStatus=message=>{if(state.feedPostFiles===postFiles)status.textContent=message};
+    state.feedPostDownloading=true;button.disabled=true;status.hidden=false;
+    try{
+      const files=[];let totalBytes=0;
+      for(const [index,item] of items.entries()){
+        updateStatus(`Preparing download ${index+1} of ${items.length}…`);
+        const auth={device_id:device},path=item.path||item.relative_path||item.file_path||'';
+        const shared=!!item.shared||(item.source_type&&item.source_type!=='phone');
+        const sourceId=item.source_id||item.source_key||(item.shared?state.source:'');
+        const url=item.share_id?`/api/share/${encodeURIComponent(item.share_id)}/download?${qs(auth)}`:shared?`/api/shared/${encodeURIComponent(sourceId)}/download?${qs({...auth,relative_path:path})}`:`/api/files/download?${qs({...auth,path})}`;
+        const response=await fetch(url,{headers:{Authorization:`Bearer ${key}`}});
+        if(!response.ok)throw Object.assign(new Error(`Could not download ${itemName(item)} (${response.status}).`),{status:response.status});
+        const blob=await response.blob();totalBytes+=blob.size;
+        if(totalBytes>=0xffffffff)throw new Error('This post is too large for a browser ZIP download. Download files individually.');
+        files.push({name:itemName(item),blob});
+      }
+      updateStatus('Creating ZIP…');
+      const blob=await makePostZip(files),url=URL.createObjectURL(blob),link=document.createElement('a');
+      link.href=url;link.download='post_files.zip';document.body.appendChild(link);link.click();link.remove();
+      setTimeout(()=>URL.revokeObjectURL(url),60000);updateStatus('Download ready.');showToast('Post ZIP download ready');
+    }catch(error){updateStatus(error instanceof Error?error.message:'Could not download post files.');if((error instanceof Error&&'status' in error&&error.status===401)||state.feedPostFiles!==postFiles||!$('#feed-post-files-dialog').open)fail(error)}finally{state.feedPostDownloading=false;button.disabled=!(state.feedPostFiles||[]).length;if(state.feedPostFiles!==postFiles)status.hidden=true}
+  }
+  $('[data-feed-post-download]')?.addEventListener('click',()=>{void downloadFeedPostFiles()});
   function renderPosts(posts){return `<div class="feed-layout">${posts.map(post=>{const items=post.items||post.media||[];const first=items[0]||post;const mediaId=first.media_id||post.media_id||'';const who=post.display_name||post.shared_by||post.shared_by_name||post.username||'Shared moment';const caption=post.caption||post.post_title||'';const userRx=post.user_reactions||[],myEmoji=userRx[0]||'';const count=Number(post.comment_count||0),reactionCounts=post.reaction_counts||{},reactionTotal=Object.values(reactionCounts).reduce((sum,value)=>sum+Number(value||0),0);const shown=items.length?items:[first];const descriptors=shown.map(it=>({...galleryItem(it),media_id:it.media_id||'',shared_by:who,display_name:who,shared_by_device_id:post.shared_by_device_id||it.shared_by_device_id||'',caption,user_reactions:it.user_reactions||(shown.length===1?userRx:[]),reaction_counts:it.reaction_counts||(shown.length===1?reactionCounts:{}),comment_count:Number(it.comment_count??(shown.length===1?count:0)),repost_count:Number(it.repost_count||0),is_saved:!!it.is_saved,user_has_reposted:!!it.user_has_reposted}));const encoded=esc(JSON.stringify(descriptors));const album=shown.slice(0,4).map((it,i)=>{const thumb=it.share_id?`/api/share/${it.share_id}/thumbnail?${qs({device_id:state.device,token:state.key})}`:thumbPath(it);return `<button class="post-album-item" data-open-album="${encoded}" data-album-index="${i}"><img loading="lazy" src="${esc(thumb)}" alt="${esc(itemName(it))}" onerror="this.style.opacity='.2'">${isVideo(it)||it.is_video?'<span class="album-play">▶</span>':''}${i===3&&shown.length>4?`<span class="album-more">+${shown.length-4}</span>`:''}</button>`}).join('');return `<article class="feed-post" data-post-id="${esc(mediaId)}"><div class="post-head"><div class="avatar">${esc(who.slice(0,1).toUpperCase())}</div><div><b><button class="post-author-filter" type="button" data-feed-device-filter="${esc(post.shared_by_device_id||'')}" data-feed-device-name="${esc(who)}" ${post.shared_by_device_id?'':'disabled'}>${esc(who)}</button></b><small>${esc(when(post.created_at||post.shared_at||post.timestamp))}${shown.length>1?` · ${shown.length} items`:''}</small></div></div>${caption?`<div class="post-caption">${esc(caption)}</div>`:''}<div class="post-album ${shown.length===1?'single':`count-${Math.min(shown.length,4)}`}">${album}</div><div class="post-stats"><div class="post-rx-summary"><span class="post-rx-pills">${Object.entries(reactionCounts).filter(([_,c])=>Number(c)>0).map(([em,c])=>`<span class="post-reaction-pill ${userRx.includes(em)?'active':''}" data-reaction="${esc(mediaId)}" data-emoji="${esc(em)}" title="${userRx.includes(em)?'Remove reaction':'React with '+em}">${em} ${c}</span>`).join('')}</span>${reactionTotal?`<button type="button" class="post-reactors-link" data-post-reactors="${esc(mediaId)}" aria-label="View ${reactionTotal} ${reactionTotal===1?'reaction':'reactions'}">${reactionTotal} ${reactionTotal===1?'reaction':'reactions'}</button>`:''}</div><button class="link-button" data-comment="${esc(mediaId)}">${count} comments</button></div><div class="post-actions"><div class="reaction-wrapper"><button class="${myEmoji?'active':''}" data-reaction-tray-toggle="${esc(mediaId)}">${myEmoji?`<span class="post-active-emoji">${myEmoji}</span>`:'<svg class="post-action-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.8 10.3c0 5.5-8.8 10.7-8.8 10.7S3.2 15.8 3.2 10.3A4.3 4.3 0 0 1 12 8a4.3 4.3 0 0 1 8.8 2.3z"/></svg>'} <span>React</span></button><div class="reaction-tray hidden" data-reaction-tray="${esc(mediaId)}">${['❤️', '👍', '😂', '😮', '🔥', '🎉'].map(em => `<button class="reaction-tray-emoji ${userRx.includes(em)?'active':''}" data-reaction="${esc(mediaId)}" data-emoji="${em}" title="${em}">${em}</button>`).join('')}</div></div><button data-comment="${esc(mediaId)}"><svg class="post-action-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5H6l-3 2v-6.5A7.5 7.5 0 1 1 20 11.5z"/></svg> <span>Comment</span></button><button ${shown.length>1?`data-open-post-files="${encoded}" data-post-files-title="${esc(caption||'Post files')}"`:`data-open-album="${encoded}"`}><svg class="post-action-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg> <span>View ${shown.length>1?`all ${shown.length} items`:'photo'}</span></button></div><div class="comments-thread" data-thread-host="${esc(mediaId)}"></div></article>`}).join('')}</div>`}
   function renderReactorsList(){const body=$('#reactors-body'),reactions=reactorsDialogData.reactions,counts=reactorsDialogData.counts,filter=reactorsDialogData.filter,total=Object.values(counts).reduce((sum,value)=>sum+Number(value||0),0),emojis=Object.keys(counts).filter(emoji=>Number(counts[emoji])>0),visible=filter==='all'?reactions:reactions.filter(reaction=>reaction.emoji===filter);$('#reactors-subtitle').textContent=`${total} ${total===1?'reaction':'reactions'} on this post`;
     const filters=[['all',`All ${total}`],...emojis.map(emoji=>[emoji,`${emoji} ${counts[emoji]}`])];
