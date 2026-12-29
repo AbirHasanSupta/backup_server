@@ -17,6 +17,7 @@ import {
 import { Image } from 'expo-image';
 import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
 import Animated, {
+  cancelAnimation,
   runOnJS,
   useAnimatedStyle,
   useSharedValue,
@@ -896,18 +897,37 @@ export default function MemoriesScreen() {
   const flashbackDragX = useSharedValue(0);
 
   const dismissStory = useCallback(() => {
+    cancelAnimation(storyDragY);
+    storyDragY.value = 0;
     hapticMedium();
     setActiveDayIdx(null);
     setActiveGroupIdx(null);
-    storyDragY.value = 0;
   }, [storyDragY]);
 
   const dismissFlashbackGesture = useCallback(() => {
-    hapticMedium();
-    closeFlashback();
+    cancelAnimation(flashbackDragY);
+    cancelAnimation(flashbackDragX);
     flashbackDragY.value = 0;
     flashbackDragX.value = 0;
+    hapticMedium();
+    closeFlashback();
   }, [closeFlashback, flashbackDragX, flashbackDragY]);
+
+  useEffect(() => {
+    if (activeDayIdx !== null) {
+      cancelAnimation(storyDragY);
+      storyDragY.value = 0;
+    }
+  }, [activeDayIdx, storyDragY]);
+
+  useEffect(() => {
+    if (flashbackVisible) {
+      cancelAnimation(flashbackDragY);
+      cancelAnimation(flashbackDragX);
+      flashbackDragY.value = 0;
+      flashbackDragX.value = 0;
+    }
+  }, [flashbackVisible, flashbackDragX, flashbackDragY]);
 
   const nextFlashbackGesture = useCallback(() => {
     if (!flashbackLoading) handleNextSurprise();
@@ -934,8 +954,9 @@ export default function MemoriesScreen() {
         })
         .onEnd((e) => {
           if (e.translationY > 90 && Math.abs(e.translationY) > Math.abs(e.translationX)) {
-            flashbackDragY.value = withTiming(500, { duration: 160 });
-            runOnJS(dismissFlashbackGesture)();
+            flashbackDragY.value = withTiming(500, { duration: 160 }, (finished) => {
+              if (finished) runOnJS(dismissFlashbackGesture)();
+            });
           } else if (e.translationX > 60 && Math.abs(e.translationX) > Math.abs(e.translationY)) {
             flashbackDragX.value = withSpring(0, { damping: 18, stiffness: 220 });
             runOnJS(nextFlashbackGesture)();
@@ -961,8 +982,9 @@ export default function MemoriesScreen() {
         })
         .onEnd((e) => {
           if (e.translationY > 90) {
-            storyDragY.value = withTiming(520, { duration: 160 });
-            runOnJS(dismissStory)();
+            storyDragY.value = withTiming(520, { duration: 160 }, (finished) => {
+              if (finished) runOnJS(dismissStory)();
+            });
           } else {
             storyDragY.value = withSpring(0, { damping: 18, stiffness: 240 });
           }
@@ -1350,11 +1372,15 @@ export default function MemoriesScreen() {
                   hapticSelection();
                   prevItem();
                 }}
+                accessibilityRole="button"
+                accessibilityLabel="Previous story item"
               />
               <Pressable
                 style={styles.touchCenter}
                 onPressIn={() => setIsPaused(true)}
                 onPressOut={() => setIsPaused(false)}
+                accessibilityRole="button"
+                accessibilityLabel="Hold to pause story"
               />
               <Pressable
                 style={styles.touchRight}
@@ -1362,6 +1388,8 @@ export default function MemoriesScreen() {
                   hapticSelection();
                   advanceItem();
                 }}
+                accessibilityRole="button"
+                accessibilityLabel="Next story item"
               />
             </View>
 

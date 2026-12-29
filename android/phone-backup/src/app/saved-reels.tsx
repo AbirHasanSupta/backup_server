@@ -15,10 +15,11 @@ import {
   DeviceEventEmitter,
 } from 'react-native';
 import { Image } from 'expo-image';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Colors, Spacing, Radius, TextScale, Shadows } from '@/constants/theme';
+import { ColorSchemes, Colors, Spacing, Radius, TextScale, Shadows } from '@/constants/theme';
 import { AppIcon } from '@/components/AppIcon';
 import { ReelCard } from '@/components/ReelCard';
 import { formatReelTime } from '@/components/ReelVideoPlayer';
@@ -1077,7 +1078,7 @@ export default function SavedReelsScreen() {
           transparent={false}
           onRequestClose={() => setViewerIndex(null)}
         >
-          <View style={s.modalContainer}>
+          <GestureHandlerRootView style={s.modalContainer}>
             <FlatList
               ref={viewerListRef}
               data={currentReels}
@@ -1126,7 +1127,7 @@ export default function SavedReelsScreen() {
                 />
               )}
             />
-          </View>
+          </GestureHandlerRootView>
         </Modal>
       )}
 
@@ -1431,7 +1432,7 @@ const s = StyleSheet.create({
     flex: 1,
     height: (SCREEN_W / 2 - Spacing.three * 1.5) * 1.55,
     borderRadius: Radius.lg,
-    backgroundColor: Colors.dark.backgroundElement,
+    backgroundColor: ColorSchemes.dark.surfaceElevated,
     overflow: 'hidden',
     position: 'relative',
     ...Shadows.card,

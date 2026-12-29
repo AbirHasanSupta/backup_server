@@ -19,7 +19,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect, useNavigation, useRouter, useLocalSearchParams } from 'expo-router';
 import { getCustomReelsSession, clearCustomReelsSession } from '@/utils/customReelsQueue';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Colors, Spacing, Radius, TextScale, Shadows } from '@/constants/theme';
+import { ColorSchemes, Colors, Spacing, Radius, TextScale, Shadows } from '@/constants/theme';
 import { AppIcon } from '@/components/AppIcon';
 import { ReelCard } from '@/components/ReelCard';
 import { CommentsSheet } from '@/components/CommentsSheet';
@@ -1408,7 +1408,7 @@ const s = StyleSheet.create({
   sectionPickerSheet: {
     borderRadius: Radius.xl,
     padding: Spacing.three,
-    backgroundColor: Colors.dark.backgroundElement,
+    backgroundColor: ColorSchemes.dark.surfaceElevated,
     borderWidth: 1,
     borderColor: Colors.mediaBorder,
     ...Shadows.card,

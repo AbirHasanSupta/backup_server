@@ -2576,9 +2576,7 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
       let downloadUrl = file.uri
         ? file.uri
         : cfg
-          ? (isShared
-              ? `http://:/shared//download?relative_path=&device_id=&token=`
-              : `http://:/files/download?relative_path=&device_id=&token=`)
+          ? buildPreviewUrl(cfg, file.path, sourceMode, file.source_id ?? selectedSourceId)
           : '';
 
       if (file.kind === 'share' && file.share_id != null && cfg) {
@@ -2593,7 +2591,7 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
         : (cfg?.deviceId ? 'My Backup' : 'Phone Backup');
 
       return {
-        reel_id: `custom_selection__`,
+        reel_id: `custom_selection_${sourceKey || sourceMode}_${file.path}_${idx}`,
         share_id: typeof file.share_id === 'number' ? file.share_id : (idx + 1),
         media_id: file.media_id ?? null,
         path: file.path,

@@ -13,6 +13,7 @@ import {
   ViewStyle,
 } from 'react-native';
 import Animated, {
+  cancelAnimation,
   Extrapolation,
   interpolate,
   runOnJS,
@@ -73,6 +74,7 @@ export function AppBottomSheet({
 
   useEffect(() => {
     if (visible) {
+      cancelAnimation(translateY);
       translateY.value = 0;
     }
   }, [visible, translateY]);
