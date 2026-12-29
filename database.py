@@ -2535,6 +2535,7 @@ def get_quiz_photo_pool(
 def get_random_media_row(
         source_type_and_keys: list[tuple[str, str]],
         allowed_exts: set[str] | None = None,
+        year: int | None = None,
 ) -> dict | None:
     if not source_type_and_keys:
         return None
@@ -2555,11 +2556,17 @@ def get_random_media_row(
             params.append(f"*{ext.lower()}")
         ext_clause = f"AND ({' OR '.join(ext_parts)})"
 
+    year_clause = ""
+    if year is not None:
+        year_clause = "AND cap_year = ?"
+        params.append(int(year))
+
     sql = f"""
         SELECT source_type, source_key, relative_path, size, capture_time, cap_year
         FROM media_index
         WHERE ({where_source})
         {ext_clause}
+        {year_clause}
         ORDER BY RANDOM()
         LIMIT 1
     """

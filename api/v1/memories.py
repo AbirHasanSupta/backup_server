@@ -147,12 +147,13 @@ async def get_wrapped(
 @router.get("/api/memories/quiz")
 async def get_quiz(
     device_id: str,
-    count: int = 10,
+    count: int = Query(10, ge=1, le=25),
+    media_type: str = Query("all"),
     authorization: str = Header(None),
     token: str = Query(None),
 ):
     verify_api_key_or_device_token(authorization, token, device_id, device_repo.verify_device_token)
-    res = await asyncio.to_thread(memories.get_quiz_round, device_id, count)
+    res = await asyncio.to_thread(memories.get_quiz_round, device_id, count, media_type)
     return res
 
 
@@ -160,11 +161,13 @@ async def get_quiz(
 @router.get("/api/memories/roulette")
 async def get_roulette(
     device_id: str,
+    media_type: str = Query("all"),
+    year: int | None = Query(None),
     authorization: str = Header(None),
     token: str = Query(None),
 ):
     verify_api_key_or_device_token(authorization, token, device_id, device_repo.verify_device_token)
-    res = await asyncio.to_thread(memories.get_roulette_item, device_id)
+    res = await asyncio.to_thread(memories.get_roulette_item, device_id, media_type, year)
     return res
 
 

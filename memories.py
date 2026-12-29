@@ -1191,7 +1191,7 @@ def get_quiz_photos(source_type: str, source_key: str, count: int = 10) -> list[
     return random.sample(photo_pool, count)
 
 
-def get_quiz_round(device_id: str, count: int = QUIZ_DEFAULT_COUNT) -> dict:
+def get_quiz_round(device_id: str, count: int = QUIZ_DEFAULT_COUNT, media_type: str = "all") -> dict:
     shared_dirs = load_config().get("SHARED_DIRS", [])
     sources, _ = _shared_sources_for_device(device_id, shared_dirs)
     distinct_years = get_distinct_cap_years(sources)
@@ -1199,15 +1199,29 @@ def get_quiz_round(device_id: str, count: int = QUIZ_DEFAULT_COUNT) -> dict:
         return {"items": []}
 
     pool = get_quiz_photo_pool(sources)
+    mt = (media_type or "all").strip().lower()
+    if mt == "video":
+        allowed = VIDEO_EXTS
+    elif mt == "all":
+        allowed = QUIZ_DISPLAYABLE_EXTS | VIDEO_EXTS
+    else:
+        allowed = QUIZ_DISPLAYABLE_EXTS
+
     photo_pool = [
         r for r in pool
-        if os.path.splitext(r["relative_path"])[1].lower() in QUIZ_DISPLAYABLE_EXTS
+        if os.path.splitext(r["relative_path"])[1].lower() in allowed
     ]
+    # Keep default stills-only fallback if no videos exist for 'all'
+    if not photo_pool and mt == "all":
+        photo_pool = [
+            r for r in pool
+            if os.path.splitext(r["relative_path"])[1].lower() in QUIZ_DISPLAYABLE_EXTS
+        ]
 
     if not photo_pool:
         return {"items": []}
 
-    round_size = min(max(1, count), len(photo_pool))
+    round_size = min(max(1, min(int(count), 25)), len(photo_pool))
     chosen = random.sample(photo_pool, round_size)
 
     items = []
@@ -1232,12 +1246,14 @@ def get_quiz_round(device_id: str, count: int = QUIZ_DEFAULT_COUNT) -> dict:
         options = wrong_years + [correct_year]
         random.shuffle(options)
 
+        ext = os.path.splitext(row["relative_path"])[1].lower()
         items.append({
             "source_type": row["source_type"],
             "source_id": row["source_key"],
             "relative_path": row["relative_path"],
             "correct_year": correct_year,
             "capture_time": row.get("capture_time"),
+            "is_video": ext in VIDEO_EXTS,
             "options": options,
         })
 
@@ -1246,10 +1262,17 @@ def get_quiz_round(device_id: str, count: int = QUIZ_DEFAULT_COUNT) -> dict:
 
 # ─── Photo Roulette ───────────────────────────────────────────────────────────
 
-def get_roulette_item(device_id: str) -> dict | None:
+def get_roulette_item(device_id: str, media_type: str = "all", year: int | None = None) -> dict | None:
     shared_dirs = load_config().get("SHARED_DIRS", [])
     sources, shared_labels = _shared_sources_for_device(device_id, shared_dirs)
-    row = get_random_media_row(sources, allowed_exts=CLIENT_ROULETTE_EXTS)
+    mt = (media_type or "all").strip().lower()
+    if mt == "photo":
+        allowed = CLIENT_DISPLAYABLE_STILL_EXTS
+    elif mt == "video":
+        allowed = VIDEO_EXTS
+    else:
+        allowed = CLIENT_ROULETTE_EXTS
+    row = get_random_media_row(sources, allowed_exts=allowed, year=year)
     if not row:
         return None
 

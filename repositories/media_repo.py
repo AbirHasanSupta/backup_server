@@ -409,6 +409,7 @@ def get_quiz_photo_pool(
 def get_random_media_row(
     source_type_and_keys: list[tuple[str, str]] | list[str] | str,
     allowed_exts: set[str] | None = None,
+    year: int | None = None,
 ) -> Dict[str, Any] | None:
     if is_postgres():
         where_source, params = _build_source_filter(source_type_and_keys)
@@ -421,17 +422,22 @@ def get_random_media_row(
                 ext_parts.append("LOWER(relative_path) LIKE ?")
                 params.append(f"%{ext.lower()}")
             ext_clause = f"AND ({' OR '.join(ext_parts)})"
+        year_clause = ""
+        if year is not None:
+            year_clause = "AND cap_year = ?"
+            params.append(int(year))
         sql = f"""
         SELECT source_type, source_key, relative_path, size, cap_time, cap_year, lat, lon, has_gps, duration
         FROM media_index
         WHERE {where_source}
         {ext_clause}
+        {year_clause}
         ORDER BY RANDOM()
         LIMIT 1
         """
         row = execute_read_one(sql, params)
         return _normalize_row(row)
-    return db_get_random_media_row(source_type_and_keys, allowed_exts=allowed_exts)
+    return db_get_random_media_row(source_type_and_keys, allowed_exts=allowed_exts, year=year)
 
 
 def get_random_media_item(source_type: str, source_key: str) -> Dict[str, Any] | None:
