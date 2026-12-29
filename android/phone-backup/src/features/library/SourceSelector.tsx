@@ -1,7 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   Linking,
   ScrollView,
   StyleSheet,
@@ -520,10 +519,10 @@ export function SourceSelector({
                       setShowDriveSheet(false);
                       showToast({ type: 'success', message: 'Google Drive folder added' });
                     } catch (err: any) {
-                      Alert.alert(
-                        'Google Drive folder',
-                        sanitizeErrorMessage(err, 'Could not access this folder.')
-                      );
+                      showToast({
+                        type: 'error',
+                        message: sanitizeErrorMessage(err, 'Could not access this Google Drive folder.'),
+                      });
                     } finally {
                       setDriveBusy(false);
                     }
