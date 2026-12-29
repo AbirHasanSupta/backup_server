@@ -67,6 +67,7 @@ import { connectToServer } from '../../../connectToServer';
 import { checkDeviceConnection } from '../../../uploader';
 import { updateUsernameOnServer, getGoogleDriveApiKey, saveGoogleDriveApiKey } from '../../../downloader';
 import { setServerAvailable } from '../../../connectionMode';
+import { syncWidgetServerConfig } from '../../../widget';
 import { AppColors, Spacing, Radius, TextScale, BottomTabInset, Shadows } from '@/constants/theme';
 import { ServerDiscoverySheet } from '@/components/ServerDiscoverySheet';
 import { P2PDiscoverySheet } from '@/components/P2PDiscoverySheet';
@@ -474,6 +475,7 @@ export default function SettingsScreen() {
 
       setServerNameState(discoveredName || cleanIp);
       setCertFingerprintState('');
+      syncWidgetServerConfig().catch(() => {});
       const updatedSaved = await getSavedServers();
       setSavedServers(updatedSaved);
 
@@ -489,6 +491,7 @@ export default function SettingsScreen() {
         .then(async (result) => {
           if (result.status === 'accepted') {
             setServerStatus('connected');
+            syncWidgetServerConfig().catch(() => {});
             if (result.username) {
               setUsernameState(result.username);
             }
@@ -584,6 +587,7 @@ export default function SettingsScreen() {
     setCertFingerprintState('');
     setServerLatencyMs(null);
     setServerVersion(null);
+    syncWidgetServerConfig().catch(() => {});
     setSavedServers(await getSavedServers());
 
     showToast({
@@ -595,6 +599,7 @@ export default function SettingsScreen() {
       .then(async (result) => {
         if (result.status === 'accepted') {
           setServerStatus('connected');
+          syncWidgetServerConfig().catch(() => {});
           if (result.username) {
             setUsernameState(result.username);
           }
@@ -640,6 +645,7 @@ export default function SettingsScreen() {
         .then((fp) => setCertFingerprintState(typeof fp === 'string' ? fp : ''))
         .catch(() => setCertFingerprintState(''));
       setSavedServers(await getSavedServers());
+      syncWidgetServerConfig().catch(() => {});
       checkServer();
       showToast({
         type: 'success',

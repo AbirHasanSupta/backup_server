@@ -1,5 +1,6 @@
 import { Stack, useRouter } from 'expo-router';
 import { useEffect } from 'react';
+import { DeviceEventEmitter } from 'react-native';
 import {
   useFonts,
   Inter_400Regular,
@@ -215,7 +216,12 @@ function RootLayoutContent() {
       }
     } catch {}
 
+    const settingsSub = DeviceEventEmitter.addListener('settings-updated', () => {
+      syncWidgetServerConfig().catch(() => {});
+    });
+
     return () => {
+      settingsSub.remove();
       networkSub?.remove?.();
       disconnectWebSocket();
     };

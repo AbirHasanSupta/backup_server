@@ -36,3 +36,14 @@ export async function triggerWidgetRefresh() {
     return false;
   }
 }
+
+export async function triggerQuizWidgetRefresh() {
+  if (Platform.OS !== 'android' || !PhoneBackupWidget?.refreshQuizWidget) return false;
+  try {
+    await PhoneBackupWidget.refreshQuizWidget();
+    return true;
+  } catch (e) {
+    console.warn('[Widget] triggerQuizWidgetRefresh failed:', e?.message);
+    return false;
+  }
+}

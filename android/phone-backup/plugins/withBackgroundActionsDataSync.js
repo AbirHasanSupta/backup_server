@@ -13,6 +13,7 @@ const DATA_SYNC_PERMISSION = 'android.permission.FOREGROUND_SERVICE_DATA_SYNC';
 const WAKE_LOCK_MODULE_NAME = 'PhoneBackupWakeLock';
 const WIDGET_MODULE_NAME = 'PhoneBackupWidget';
 const WIDGET_PROVIDER_CLASS = 'BackupWidgetProvider';
+const QUIZ_WIDGET_PROVIDER_CLASS = 'QuizWidgetProvider';
 
 function ensureUsesPermission(androidManifest, permissionName) {
   androidManifest.manifest['uses-permission'] =
@@ -63,11 +64,13 @@ function ensureWidgetReceiver(androidManifest, packageName) {
 
   receiver.$['android:name'] = receiverName;
   receiver.$['android:exported'] = 'true';
-  receiver.$['android:label'] = 'Random Rewind';
+  receiver.$['android:label'] = 'Memories & Roulette';
 
   receiver['intent-filter'] = receiver['intent-filter'] || [{}];
   receiver['intent-filter'][0].action = [
     { $: { 'android:name': 'android.appwidget.action.APPWIDGET_UPDATE' } },
+    { $: { 'android:name': `${packageName}.ACTION_WIDGET_REFRESH` } },
+    { $: { 'android:name': `${packageName}.ACTION_WIDGET_TOGGLE_MODE` } },
   ];
 
   receiver['meta-data'] = [
@@ -75,6 +78,42 @@ function ensureWidgetReceiver(androidManifest, packageName) {
       $: {
         'android:name': 'android.appwidget.provider',
         'android:resource': '@xml/backup_widget_info',
+      },
+    },
+  ];
+}
+
+function ensureQuizWidgetReceiver(androidManifest, packageName) {
+  const mainApplication = AndroidConfig.Manifest.getMainApplicationOrThrow(androidManifest);
+  mainApplication.receiver = mainApplication.receiver || [];
+
+  const receiverName = `${packageName}.${QUIZ_WIDGET_PROVIDER_CLASS}`;
+
+  let receiver = mainApplication.receiver.find((candidate) => {
+    return candidate?.$?.['android:name'] === receiverName;
+  });
+
+  if (!receiver) {
+    receiver = { $: {} };
+    mainApplication.receiver.push(receiver);
+  }
+
+  receiver.$['android:name'] = receiverName;
+  receiver.$['android:exported'] = 'true';
+  receiver.$['android:label'] = 'Guess the Year';
+
+  receiver['intent-filter'] = receiver['intent-filter'] || [{}];
+  receiver['intent-filter'][0].action = [
+    { $: { 'android:name': 'android.appwidget.action.APPWIDGET_UPDATE' } },
+    { $: { 'android:name': `${packageName}.ACTION_QUIZ_ANSWER` } },
+    { $: { 'android:name': `${packageName}.ACTION_QUIZ_NEXT` } },
+  ];
+
+  receiver['meta-data'] = [
+    {
+      $: {
+        'android:name': 'android.appwidget.provider',
+        'android:resource': '@xml/quiz_widget_info',
       },
     },
   ];
@@ -214,36 +253,96 @@ public class BackupWidgetModule extends ReactContextBaseJavaModule {
   public void updateServerConfig(String ip, double port, String token, String deviceId, Promise promise) {
     try {
       Context context = getReactApplicationContext().getApplicationContext();
+      String cleanIp = normalizeHost(ip);
+      int cleanPort = (int) port;
+      if (cleanPort < 1 || cleanPort > 65535) {
+        cleanPort = 8000;
+      }
+      String cleanToken = token == null ? "" : token.trim();
+      String cleanDeviceId = deviceId == null ? "" : deviceId.trim();
+
       SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+      String prevIp = prefs.getString(KEY_SERVER_IP, "");
+      int prevPort = prefs.getInt(KEY_SERVER_PORT, 8000);
+      String prevToken = prefs.getString(KEY_TOKEN, "");
+      String prevDeviceId = prefs.getString(KEY_DEVICE_ID, "");
+
+      boolean endpointChanged = !cleanIp.equals(prevIp)
+        || cleanPort != prevPort
+        || !cleanDeviceId.equals(prevDeviceId);
+      boolean configChanged = endpointChanged || !cleanToken.equals(prevToken);
+
       prefs.edit()
-        .putString(KEY_SERVER_IP, ip)
-        .putInt(KEY_SERVER_PORT, (int) port)
-        .putString(KEY_TOKEN, token == null ? "" : token)
-        .putString(KEY_DEVICE_ID, deviceId)
+        .putString(KEY_SERVER_IP, cleanIp)
+        .putInt(KEY_SERVER_PORT, cleanPort)
+        .putString(KEY_TOKEN, cleanToken)
+        .putString(KEY_DEVICE_ID, cleanDeviceId)
         .apply();
-      requestWidgetUpdate(context);
+
+      if (endpointChanged) {
+        BackupWidgetProvider.resetForServerChange(context);
+        QuizWidgetProvider.resetForServerChange(context);
+      }
+
+      requestWidgetUpdate(context, configChanged);
       promise.resolve(true);
     } catch (Exception exception) {
       promise.reject("E_WIDGET_CONFIG_FAILED", exception);
     }
   }
 
+  private static String normalizeHost(String raw) {
+    if (raw == null) return "";
+    String host = raw.trim();
+    if (host.startsWith("http://")) {
+      host = host.substring(7);
+    } else if (host.startsWith("https://")) {
+      host = host.substring(8);
+    }
+    int slashIdx = host.indexOf('/');
+    if (slashIdx >= 0) {
+      host = host.substring(0, slashIdx);
+    }
+    return host.trim();
+  }
+
   @ReactMethod
   public void refreshWidget(Promise promise) {
     try {
-      requestWidgetUpdate(getReactApplicationContext().getApplicationContext());
+      requestWidgetUpdate(getReactApplicationContext().getApplicationContext(), false);
       promise.resolve(true);
     } catch (Exception exception) {
       promise.reject("E_WIDGET_REFRESH_FAILED", exception);
     }
   }
 
-  private void requestWidgetUpdate(Context context) {
+  @ReactMethod
+  public void refreshQuizWidget(Promise promise) {
+    try {
+      Context context = getReactApplicationContext().getApplicationContext();
+      AppWidgetManager manager = AppWidgetManager.getInstance(context);
+      ComponentName quizProvider = new ComponentName(context, QuizWidgetProvider.class);
+      int[] quizIds = manager.getAppWidgetIds(quizProvider);
+      if (quizIds != null && quizIds.length > 0) {
+        QuizWidgetProvider.updateWidgets(context, manager, quizIds, true);
+      }
+      promise.resolve(true);
+    } catch (Exception exception) {
+      promise.reject("E_QUIZ_WIDGET_REFRESH_FAILED", exception);
+    }
+  }
+
+  private void requestWidgetUpdate(Context context, boolean forceNew) {
     AppWidgetManager manager = AppWidgetManager.getInstance(context);
     ComponentName provider = new ComponentName(context, BackupWidgetProvider.class);
     int[] appWidgetIds = manager.getAppWidgetIds(provider);
     if (appWidgetIds != null && appWidgetIds.length > 0) {
-      BackupWidgetProvider.updateWidgets(context, manager, appWidgetIds);
+      BackupWidgetProvider.updateWidgets(context, manager, appWidgetIds, forceNew);
+    }
+    ComponentName quizProvider = new ComponentName(context, QuizWidgetProvider.class);
+    int[] quizIds = manager.getAppWidgetIds(quizProvider);
+    if (quizIds != null && quizIds.length > 0) {
+      QuizWidgetProvider.updateWidgets(context, manager, quizIds, forceNew);
     }
   }
 }
@@ -258,11 +357,13 @@ public class BackupWidgetModule extends ReactContextBaseJavaModule {
 import android.app.PendingIntent;
 import android.appwidget.AppWidgetManager;
 import android.appwidget.AppWidgetProvider;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.net.Uri;
 import android.os.Build;
 import android.widget.RemoteViews;
 
@@ -270,67 +371,237 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.net.URLEncoder;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Calendar;
+import java.util.Date;
 import java.util.List;
+import java.util.Locale;
 import java.util.Random;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public class BackupWidgetProvider extends AppWidgetProvider {
+  public static final String ACTION_REFRESH = "${packageName}.ACTION_WIDGET_REFRESH";
+  public static final String ACTION_TOGGLE_MODE = "${packageName}.ACTION_WIDGET_TOGGLE_MODE";
+
+  private static final String KEY_MODE = "memories_widget_mode";
+  private static final String KEY_LAST_PATH = "memories_widget_last_path";
+  private static final String KEY_LAST_LABEL = "memories_widget_last_label";
+  private static final String KEY_LAST_SUBTITLE = "memories_widget_last_subtitle";
+  private static final String KEY_LAST_DEEPLINK = "memories_widget_last_deeplink";
+  private static final String KEY_LAST_SOURCE = "memories_widget_last_source";
+  private static final String MODE_AUTO = "auto";
+  private static final String MODE_RANDOM = "random";
+  private static final String CACHE_FILE = "memories_widget_thumb.jpg";
+
   private static final ExecutorService EXECUTOR = Executors.newSingleThreadExecutor();
   private static final int CONNECT_TIMEOUT_MS = 8000;
   private static final int READ_TIMEOUT_MS = 8000;
   private static final int MAX_THUMBNAIL_PX = 480;
+  private static final int MAX_IMAGE_BYTES = 8 * 1024 * 1024;
+  private static final int REQ_OPEN = 1001;
+  private static final int REQ_REFRESH = 1002;
+  private static final int REQ_TOGGLE_MODE = 1003;
 
   @Override
   public void onUpdate(Context context, AppWidgetManager appWidgetManager, int[] appWidgetIds) {
-    updateWidgets(context, appWidgetManager, appWidgetIds);
+    final PendingResult pendingResult = goAsync();
+    updateWidgetsInternal(context.getApplicationContext(), appWidgetManager, appWidgetIds, false, pendingResult);
+  }
+
+  @Override
+  public void onReceive(Context context, Intent intent) {
+    super.onReceive(context, intent);
+    if (intent == null || intent.getAction() == null) return;
+    String action = intent.getAction();
+    if (!ACTION_REFRESH.equals(action) && !ACTION_TOGGLE_MODE.equals(action)) {
+      return;
+    }
+
+    Context appContext = context.getApplicationContext();
+    AppWidgetManager manager = AppWidgetManager.getInstance(appContext);
+    int[] ids = manager.getAppWidgetIds(new ComponentName(appContext, BackupWidgetProvider.class));
+    if (ids == null || ids.length == 0) return;
+
+    if (ACTION_TOGGLE_MODE.equals(action)) {
+      SharedPreferences prefs = appContext.getSharedPreferences(BackupWidgetModule.PREFS_NAME, Context.MODE_PRIVATE);
+      String current = prefs.getString(KEY_MODE, MODE_AUTO);
+      String next = MODE_RANDOM.equals(current) ? MODE_AUTO : MODE_RANDOM;
+      prefs.edit().putString(KEY_MODE, next).apply();
+    }
+
+    // Immediate visual feedback using cached bitmap while network fetches next item
+    WidgetContent cached = loadCachedContent(appContext);
+    String mode = getMode(appContext);
+    for (int id : ids) {
+      RemoteViews loadingViews = buildRemoteViews(appContext, cached, mode, true);
+      manager.updateAppWidget(id, loadingViews);
+    }
+
+    final PendingResult pendingResult = goAsync();
+    updateWidgetsInternal(appContext, manager, ids, true, pendingResult);
   }
 
   public static void updateWidgets(Context context, final AppWidgetManager appWidgetManager, final int[] appWidgetIds) {
-    final Context appContext = context.getApplicationContext();
+    updateWidgets(context, appWidgetManager, appWidgetIds, false);
+  }
+
+  public static void updateWidgets(Context context, final AppWidgetManager appWidgetManager, final int[] appWidgetIds, final boolean forceNew) {
+    updateWidgetsInternal(context.getApplicationContext(), appWidgetManager, appWidgetIds, forceNew, null);
+  }
+
+  static void resetForServerChange(Context context) {
+    try {
+      SharedPreferences prefs = context.getSharedPreferences(BackupWidgetModule.PREFS_NAME, Context.MODE_PRIVATE);
+      prefs.edit()
+        .remove(KEY_LAST_PATH)
+        .remove(KEY_LAST_LABEL)
+        .remove(KEY_LAST_SUBTITLE)
+        .remove(KEY_LAST_DEEPLINK)
+        .remove(KEY_LAST_SOURCE)
+        .apply();
+      File cacheFile = new File(context.getCacheDir(), CACHE_FILE);
+      if (cacheFile.exists()) {
+        //noinspection ResultOfMethodCallIgnored
+        cacheFile.delete();
+      }
+    } catch (Exception ignored) {}
+  }
+
+  static String buildBaseUrl(String ip, int port) {
+    if (ip == null) return "";
+    String host = ip.trim();
+    if (host.startsWith("http://") || host.startsWith("https://")) {
+      int schemeEnd = host.indexOf("://") + 3;
+      host = host.substring(schemeEnd);
+    }
+    int slashIdx = host.indexOf('/');
+    if (slashIdx >= 0) {
+      host = host.substring(0, slashIdx);
+    }
+    int safePort = (port >= 1 && port <= 65535) ? port : 8000;
+    if (host.contains(":") && !host.startsWith("[")) {
+      host = "[" + host + "]";
+    }
+    return "http://" + host + ":" + safePort;
+  }
+
+  static String encodeQueryParam(String value) {
+    try {
+      return URLEncoder.encode(value == null ? "" : value, "UTF-8").replace("+", "%20");
+    } catch (Exception ignored) {
+      return "";
+    }
+  }
+
+  private static void updateWidgetsInternal(
+    final Context appContext,
+    final AppWidgetManager appWidgetManager,
+    final int[] appWidgetIds,
+    final boolean forceNew,
+    final PendingResult pendingResult
+  ) {
     EXECUTOR.execute(new Runnable() {
       @Override
       public void run() {
-        WidgetContent content = fetchWidgetContent(appContext);
-        if (content != null) {
-          BackupRewindNotifier.maybeNotify(appContext, content.bitmap, content.label);
-        } else {
-          BackupRewindNotifier.clearForNewDay(appContext);
-        }
-        for (int appWidgetId : appWidgetIds) {
-          RemoteViews views = buildRemoteViews(appContext, content);
-          appWidgetManager.updateAppWidget(appWidgetId, views);
+        try {
+          String mode = getMode(appContext);
+          WidgetContent content = fetchWidgetContent(appContext, mode, forceNew);
+          boolean offlineFallback = false;
+          if (content != null) {
+            saveCachedContent(appContext, content);
+            if (!forceNew && "today".equals(content.source)) {
+              BackupRewindNotifier.maybeNotify(appContext, content.bitmap, content.label);
+            }
+          } else {
+            if (!forceNew && MODE_AUTO.equals(mode)) {
+              BackupRewindNotifier.clearForNewDay(appContext);
+            }
+            content = loadCachedContent(appContext);
+            offlineFallback = forceNew;
+          }
+
+          for (int appWidgetId : appWidgetIds) {
+            RemoteViews views = buildRemoteViews(appContext, content, mode, false, offlineFallback);
+            appWidgetManager.updateAppWidget(appWidgetId, views);
+          }
+        } finally {
+          if (pendingResult != null) {
+            try { pendingResult.finish(); } catch (Exception ignored) {}
+          }
         }
       }
     });
   }
 
-  private static RemoteViews buildRemoteViews(Context context, WidgetContent content) {
+  private static String getMode(Context context) {
+    SharedPreferences prefs = context.getSharedPreferences(BackupWidgetModule.PREFS_NAME, Context.MODE_PRIVATE);
+    String mode = prefs.getString(KEY_MODE, MODE_AUTO);
+    return MODE_RANDOM.equals(mode) ? MODE_RANDOM : MODE_AUTO;
+  }
+
+  private static RemoteViews buildRemoteViews(Context context, WidgetContent content, String mode, boolean isRefreshing) {
+    return buildRemoteViews(context, content, mode, isRefreshing, false);
+  }
+
+  private static RemoteViews buildRemoteViews(Context context, WidgetContent content, String mode, boolean isRefreshing, boolean offlineFallback) {
     RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.widget_backup_rewind);
 
+    String modeLabel = MODE_RANDOM.equals(mode) ? "Random" : "Today";
+    views.setTextViewText(R.id.widget_mode_pill, modeLabel);
+
+    String deepLink = "phonebackup://memories";
     if (content != null && content.bitmap != null) {
       views.setImageViewBitmap(R.id.widget_thumbnail, content.bitmap);
       views.setTextViewText(R.id.widget_label, content.label);
+      String sub = isRefreshing
+        ? "Loading next..."
+        : (offlineFallback ? "Offline · tap refresh" : content.subtitle);
+      views.setTextViewText(R.id.widget_subtitle, sub);
+      if (content.deepLink != null && content.deepLink.length() > 0) {
+        deepLink = content.deepLink;
+      }
     } else {
       views.setImageViewResource(R.id.widget_thumbnail, R.mipmap.ic_launcher);
-      views.setTextViewText(R.id.widget_label, "No memories today");
+      views.setTextViewText(R.id.widget_label, isRefreshing ? "Refreshing..." : "Memories & Roulette");
+      views.setTextViewText(
+        R.id.widget_subtitle,
+        isRefreshing ? "Fetching photo..." : (offlineFallback ? "Offline · tap refresh" : "Tap refresh to load")
+      );
+      deepLink = MODE_RANDOM.equals(mode) ? "phonebackup://roulette" : "phonebackup://memories";
     }
 
-    Intent launchIntent = context.getPackageManager().getLaunchIntentForPackage(context.getPackageName());
-    if (launchIntent != null) {
-      launchIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-      int flags = PendingIntent.FLAG_UPDATE_CURRENT;
-      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-        flags |= PendingIntent.FLAG_IMMUTABLE;
-      }
-      PendingIntent pendingIntent = PendingIntent.getActivity(context, 0, launchIntent, flags);
-      views.setOnClickPendingIntent(R.id.widget_thumbnail, pendingIntent);
+    int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+      flags |= PendingIntent.FLAG_IMMUTABLE;
     }
+
+    // Tap photo -> deep-link straight to Memories / Flashback / Roulette
+    Intent openIntent = new Intent(Intent.ACTION_VIEW, Uri.parse(deepLink));
+    openIntent.setPackage(context.getPackageName());
+    openIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+    PendingIntent openPending = PendingIntent.getActivity(context, REQ_OPEN, openIntent, flags);
+    views.setOnClickPendingIntent(R.id.widget_thumbnail, openPending);
+    views.setOnClickPendingIntent(R.id.widget_label_wrap, openPending);
+
+    // Tap refresh icon -> fetch a different photo without opening the app
+    Intent refreshIntent = new Intent(context, BackupWidgetProvider.class);
+    refreshIntent.setAction(ACTION_REFRESH);
+    PendingIntent refreshPending = PendingIntent.getBroadcast(context, REQ_REFRESH, refreshIntent, flags);
+    views.setOnClickPendingIntent(R.id.widget_refresh_btn, refreshPending);
+
+    // Tap mode pill -> toggle Today (smart fallback) <-> Random (Roulette)
+    Intent modeIntent = new Intent(context, BackupWidgetProvider.class);
+    modeIntent.setAction(ACTION_TOGGLE_MODE);
+    PendingIntent modePending = PendingIntent.getBroadcast(context, REQ_TOGGLE_MODE, modeIntent, flags);
+    views.setOnClickPendingIntent(R.id.widget_mode_pill, modePending);
 
     return views;
   }
@@ -338,49 +609,77 @@ public class BackupWidgetProvider extends AppWidgetProvider {
   private static class WidgetContent {
     Bitmap bitmap;
     String label;
+    String subtitle;
+    String deepLink;
+    String relativePath;
+    String source;
   }
 
-  private static WidgetContent fetchWidgetContent(Context context) {
+  private static WidgetContent fetchWidgetContent(Context context, String mode, boolean forceNew) {
     try {
       SharedPreferences prefs = context.getSharedPreferences(BackupWidgetModule.PREFS_NAME, Context.MODE_PRIVATE);
       String ip = prefs.getString(BackupWidgetModule.KEY_SERVER_IP, null);
       int port = prefs.getInt(BackupWidgetModule.KEY_SERVER_PORT, 8000);
       String token = prefs.getString(BackupWidgetModule.KEY_TOKEN, "");
       String deviceId = prefs.getString(BackupWidgetModule.KEY_DEVICE_ID, null);
+      String lastPath = prefs.getString(KEY_LAST_PATH, "");
 
       if (ip == null || ip.length() == 0 || deviceId == null || deviceId.length() == 0) {
         return null;
       }
 
-      String baseUrl = "http://" + ip + ":" + port;
-      // Pass the device's local calendar day so Docker UTC servers still return
-      // On-This-Day for the phone's timezone.
-      java.util.Calendar cal = java.util.Calendar.getInstance();
+      String baseUrl = buildBaseUrl(ip, port);
+      String encodedDeviceId = encodeQueryParam(deviceId);
+      String encodedToken = encodeQueryParam(token);
+
+      if (MODE_AUTO.equals(mode)) {
+        WidgetContent today = fetchTodayContent(baseUrl, encodedDeviceId, encodedToken, lastPath, forceNew);
+        if (today != null) return today;
+
+        WidgetContent flashback = fetchFlashbackContent(baseUrl, encodedDeviceId, encodedToken, lastPath);
+        if (flashback != null) return flashback;
+
+        return fetchRouletteContent(baseUrl, encodedDeviceId, encodedToken, lastPath);
+      } else {
+        WidgetContent roulette = fetchRouletteContent(baseUrl, encodedDeviceId, encodedToken, lastPath);
+        if (roulette != null) return roulette;
+
+        return fetchFlashbackContent(baseUrl, encodedDeviceId, encodedToken, lastPath);
+      }
+    } catch (Exception exception) {
+      return null;
+    }
+  }
+
+  private static WidgetContent fetchTodayContent(
+    String baseUrl,
+    String encodedDeviceId,
+    String encodedToken,
+    String lastPath,
+    boolean forceNew
+  ) {
+    try {
+      Calendar cal = Calendar.getInstance();
       String localDate = String.format(
-        java.util.Locale.US,
+        Locale.US,
         "%04d-%02d-%02d",
-        cal.get(java.util.Calendar.YEAR),
-        cal.get(java.util.Calendar.MONTH) + 1,
-        cal.get(java.util.Calendar.DAY_OF_MONTH)
+        cal.get(Calendar.YEAR),
+        cal.get(Calendar.MONTH) + 1,
+        cal.get(Calendar.DAY_OF_MONTH)
       );
-      int tzOffsetMinutes = cal.get(java.util.Calendar.ZONE_OFFSET) + cal.get(java.util.Calendar.DST_OFFSET);
-      // JS getTimezoneOffset is minutes *behind* UTC; Java ZONE_OFFSET is ms east of UTC.
+      int tzOffsetMinutes = cal.get(Calendar.ZONE_OFFSET) + cal.get(Calendar.DST_OFFSET);
       int jsTzOffsetMinutes = -(tzOffsetMinutes / 60000);
-      String todayUrl = baseUrl + "/memories/today?device_id=" + URLEncoder.encode(deviceId, "UTF-8")
-        + "&token=" + URLEncoder.encode(token == null ? "" : token, "UTF-8")
+      String todayUrl = baseUrl + "/memories/today?device_id=" + encodedDeviceId
+        + "&token=" + encodedToken
         + "&local_date=" + URLEncoder.encode(localDate, "UTF-8")
         + "&tz_offset_minutes=" + jsTzOffsetMinutes;
 
       String json = httpGetString(todayUrl);
-      if (json == null) {
-        return null;
-      }
+      if (json == null) return null;
 
       JSONObject root = new JSONObject(json);
       JSONArray groups = root.optJSONArray("groups");
-      if (groups == null || groups.length() == 0) {
-        return null;
-      }
+      if (groups == null || groups.length() == 0) return null;
 
       List<JSONObject> candidates = new ArrayList<>();
       List<Integer> yearsAgoByCandidate = new ArrayList<>();
@@ -395,53 +694,226 @@ public class BackupWidgetProvider extends AppWidgetProvider {
         }
       }
 
-      if (candidates.isEmpty()) {
-        return null;
+      if (candidates.isEmpty()) return null;
+
+      // On manual refresh when only 1 On-This-Day item exists, return null so
+      // caller falls through to Flashback / Roulette and visibly changes photo.
+      if (forceNew && candidates.size() == 1) {
+        String onlyPath = candidates.get(0).optString("relative_path", "");
+        if (onlyPath.equals(lastPath)) {
+          return null;
+        }
       }
 
-      int pick = new Random().nextInt(candidates.size());
+      Random random = new Random();
+      int pick = random.nextInt(candidates.size());
+      if (candidates.size() > 1 && lastPath != null && lastPath.length() > 0) {
+        for (int tries = 0; tries < 5; tries++) {
+          String p = candidates.get(pick).optString("relative_path", "");
+          if (!p.equals(lastPath)) break;
+          pick = random.nextInt(candidates.size());
+        }
+      }
+
       JSONObject item = candidates.get(pick);
       int yearsAgo = yearsAgoByCandidate.get(pick);
-
-      String relativePath = item.isNull("relative_path") ? null : item.optString("relative_path", null);
-      boolean isVideo = item.optBoolean("is_video", false);
-      String sourceType = item.optString("source_type", "phone");
-      String sourceId = item.optString("source_id", "");
-
-      if (relativePath == null || relativePath.length() == 0) {
-        return null;
-      }
-
-      String encodedPath = URLEncoder.encode(relativePath, "UTF-8");
-      String encodedDeviceId = URLEncoder.encode(deviceId, "UTF-8");
-      String encodedToken = URLEncoder.encode(token == null ? "" : token, "UTF-8");
-
-      String imageUrl;
-      if ("shared".equals(sourceType)) {
-        String encodedSourceId = URLEncoder.encode(sourceId, "UTF-8");
-        imageUrl = baseUrl + "/shared/" + encodedSourceId + (isVideo ? "/thumbnail" : "/download")
-          + "?relative_path=" + encodedPath + "&device_id=" + encodedDeviceId + "&token=" + encodedToken;
-      } else {
-        imageUrl = baseUrl + "/files/" + (isVideo ? "thumbnail" : "download")
-          + "?relative_path=" + encodedPath + "&device_id=" + encodedDeviceId + "&token=" + encodedToken;
-      }
-
-      Bitmap bitmap = httpGetBitmap(imageUrl);
-      if (bitmap == null) {
-        return null;
-      }
-
-      WidgetContent content = new WidgetContent();
-      content.bitmap = bitmap;
-      content.label = yearsAgo <= 0 ? "Today's memory" : (yearsAgo + (yearsAgo == 1 ? " year ago" : " years ago"));
-      return content;
-    } catch (Exception exception) {
+      String label = yearsAgo <= 0 ? "Today's memory" : (yearsAgo + (yearsAgo == 1 ? " year ago" : " years ago"));
+      return buildContentFromItem(baseUrl, encodedDeviceId, encodedToken, item, label, "today", "phonebackup://memories");
+    } catch (Exception ignored) {
       return null;
     }
   }
 
-  private static String httpGetString(String urlString) {
+  private static WidgetContent fetchFlashbackContent(
+    String baseUrl,
+    String encodedDeviceId,
+    String encodedToken,
+    String lastPath
+  ) {
+    try {
+      Calendar cal = Calendar.getInstance();
+      String localDate = String.format(
+        Locale.US,
+        "%04d-%02d-%02d",
+        cal.get(Calendar.YEAR),
+        cal.get(Calendar.MONTH) + 1,
+        cal.get(Calendar.DAY_OF_MONTH)
+      );
+      int tzOffsetMinutes = cal.get(Calendar.ZONE_OFFSET) + cal.get(Calendar.DST_OFFSET);
+      int jsTzOffsetMinutes = -(tzOffsetMinutes / 60000);
+      String url = baseUrl + "/memories/flashback?device_id=" + encodedDeviceId
+        + "&token=" + encodedToken
+        + "&local_date=" + URLEncoder.encode(localDate, "UTF-8")
+        + "&tz_offset_minutes=" + jsTzOffsetMinutes;
+
+      JSONObject item = null;
+      for (int attempt = 0; attempt < 3; attempt++) {
+        String json = httpGetString(url);
+        if (json == null || "null".equals(json.trim())) break;
+        JSONObject candidate = new JSONObject(json);
+        String rel = candidate.optString("relative_path", "");
+        if (rel.length() == 0) break;
+        item = candidate;
+        if (!rel.equals(lastPath)) break;
+      }
+      if (item == null) return null;
+
+      int yearsAgo = item.optInt("years_ago", 0);
+      String label = yearsAgo > 0
+        ? ("Flashback · " + yearsAgo + (yearsAgo == 1 ? " yr ago" : " yrs ago"))
+        : "Flashback";
+      return buildContentFromItem(baseUrl, encodedDeviceId, encodedToken, item, label, "flashback", "phonebackup://memories?flashback=1");
+    } catch (Exception ignored) {
+      return null;
+    }
+  }
+
+  private static WidgetContent fetchRouletteContent(
+    String baseUrl,
+    String encodedDeviceId,
+    String encodedToken,
+    String lastPath
+  ) {
+    try {
+      String url = baseUrl + "/memories/roulette?device_id=" + encodedDeviceId
+        + "&token=" + encodedToken
+        + "&media_type=all";
+
+      JSONObject item = null;
+      for (int attempt = 0; attempt < 3; attempt++) {
+        String json = httpGetString(url);
+        if (json == null || "null".equals(json.trim())) break;
+        JSONObject candidate = new JSONObject(json);
+        String rel = candidate.optString("relative_path", "");
+        if (rel.length() == 0) break;
+        item = candidate;
+        if (!rel.equals(lastPath)) break;
+      }
+      if (item == null) return null;
+
+      int year = item.optInt("year", 0);
+      String label = year > 0 ? ("Roulette · " + year) : "Roulette";
+      return buildContentFromItem(baseUrl, encodedDeviceId, encodedToken, item, label, "roulette", "phonebackup://roulette");
+    } catch (Exception ignored) {
+      return null;
+    }
+  }
+
+  private static WidgetContent buildContentFromItem(
+    String baseUrl,
+    String encodedDeviceId,
+    String encodedToken,
+    JSONObject item,
+    String label,
+    String source,
+    String deepLink
+  ) {
+    try {
+      String relativePath = item.isNull("relative_path") ? null : item.optString("relative_path", null);
+      if (relativePath == null || relativePath.length() == 0) return null;
+
+      boolean isVideo = item.optBoolean("is_video", false);
+      String sourceType = item.optString("source_type", "phone");
+      String sourceId = item.optString("source_id", "");
+
+      String encodedPath = encodeQueryParam(relativePath);
+      String thumbUrl;
+      String downloadUrl;
+      if ("shared".equals(sourceType)) {
+        String encodedSourceId = encodeQueryParam(sourceId);
+        thumbUrl = baseUrl + "/shared/" + encodedSourceId + "/thumbnail"
+          + "?relative_path=" + encodedPath + "&device_id=" + encodedDeviceId + "&token=" + encodedToken;
+        downloadUrl = baseUrl + "/shared/" + encodedSourceId + "/download"
+          + "?relative_path=" + encodedPath + "&device_id=" + encodedDeviceId + "&token=" + encodedToken;
+      } else {
+        thumbUrl = baseUrl + "/files/thumbnail"
+          + "?relative_path=" + encodedPath + "&device_id=" + encodedDeviceId + "&token=" + encodedToken;
+        downloadUrl = baseUrl + "/files/download"
+          + "?relative_path=" + encodedPath + "&device_id=" + encodedDeviceId + "&token=" + encodedToken;
+      }
+
+      Bitmap bitmap = httpGetBitmap(thumbUrl);
+      if (bitmap == null && !isVideo) {
+        bitmap = httpGetBitmap(downloadUrl);
+      }
+      if (bitmap == null) return null;
+
+      String subtitle = formatCaptureDate(item.optLong("capture_time", 0L), isVideo);
+
+      WidgetContent content = new WidgetContent();
+      content.bitmap = bitmap;
+      content.label = label;
+      content.subtitle = subtitle;
+      content.deepLink = deepLink;
+      content.relativePath = relativePath;
+      content.source = source;
+      return content;
+    } catch (Exception ignored) {
+      return null;
+    }
+  }
+
+  private static String formatCaptureDate(long epochSeconds, boolean isVideo) {
+    String prefix = isVideo ? "▶ Video" : "Photo";
+    if (epochSeconds <= 0) return prefix;
+    try {
+      long ms = epochSeconds > 100000000000L ? epochSeconds : epochSeconds * 1000L;
+      String dateStr = new SimpleDateFormat("MMM d, yyyy", Locale.US).format(new Date(ms));
+      return (isVideo ? "▶ " : "") + dateStr;
+    } catch (Exception ignored) {
+      return prefix;
+    }
+  }
+
+  private static void saveCachedContent(Context context, WidgetContent content) {
+    try {
+      SharedPreferences prefs = context.getSharedPreferences(BackupWidgetModule.PREFS_NAME, Context.MODE_PRIVATE);
+      prefs.edit()
+        .putString(KEY_LAST_PATH, content.relativePath == null ? "" : content.relativePath)
+        .putString(KEY_LAST_LABEL, content.label == null ? "" : content.label)
+        .putString(KEY_LAST_SUBTITLE, content.subtitle == null ? "" : content.subtitle)
+        .putString(KEY_LAST_DEEPLINK, content.deepLink == null ? "phonebackup://memories" : content.deepLink)
+        .putString(KEY_LAST_SOURCE, content.source == null ? "today" : content.source)
+        .apply();
+      if (content.bitmap != null) {
+        File cacheFile = new File(context.getCacheDir(), CACHE_FILE);
+        FileOutputStream fos = null;
+        try {
+          fos = new FileOutputStream(cacheFile);
+          content.bitmap.compress(Bitmap.CompressFormat.JPEG, 82, fos);
+        } finally {
+          if (fos != null) try { fos.close(); } catch (Exception ignored) {}
+        }
+      }
+    } catch (Exception ignored) {}
+  }
+
+  private static WidgetContent loadCachedContent(Context context) {
+    try {
+      File cacheFile = new File(context.getCacheDir(), CACHE_FILE);
+      if (!cacheFile.exists()) return null;
+      BitmapFactory.Options opts = new BitmapFactory.Options();
+      opts.inPreferredConfig = Bitmap.Config.RGB_565;
+      Bitmap bitmap = BitmapFactory.decodeFile(cacheFile.getAbsolutePath(), opts);
+      if (bitmap == null) return null;
+
+      SharedPreferences prefs = context.getSharedPreferences(BackupWidgetModule.PREFS_NAME, Context.MODE_PRIVATE);
+      WidgetContent content = new WidgetContent();
+      content.bitmap = bitmap;
+      content.label = prefs.getString(KEY_LAST_LABEL, "Memories");
+      content.subtitle = prefs.getString(KEY_LAST_SUBTITLE, "Tap to open");
+      content.deepLink = prefs.getString(KEY_LAST_DEEPLINK, "phonebackup://memories");
+      content.relativePath = prefs.getString(KEY_LAST_PATH, "");
+      content.source = prefs.getString(KEY_LAST_SOURCE, "today");
+      return content;
+    } catch (Exception ignored) {
+      return null;
+    }
+  }
+
+  static String httpGetString(String urlString) {
     HttpURLConnection connection = null;
+    InputStream inputStream = null;
     try {
       URL url = new URL(urlString);
       connection = (HttpURLConnection) url.openConnection();
@@ -452,7 +924,7 @@ public class BackupWidgetProvider extends AppWidgetProvider {
       if (status != 200) {
         return null;
       }
-      InputStream inputStream = connection.getInputStream();
+      inputStream = connection.getInputStream();
       ByteArrayOutputStream buffer = new ByteArrayOutputStream();
       byte[] chunk = new byte[4096];
       int bytesRead;
@@ -463,14 +935,18 @@ public class BackupWidgetProvider extends AppWidgetProvider {
     } catch (Exception exception) {
       return null;
     } finally {
+      if (inputStream != null) {
+        try { inputStream.close(); } catch (Exception ignored) {}
+      }
       if (connection != null) {
         connection.disconnect();
       }
     }
   }
 
-  private static Bitmap httpGetBitmap(String urlString) {
+  static Bitmap httpGetBitmap(String urlString) {
     HttpURLConnection connection = null;
+    InputStream inputStream = null;
     try {
       URL url = new URL(urlString);
       connection = (HttpURLConnection) url.openConnection();
@@ -481,11 +957,16 @@ public class BackupWidgetProvider extends AppWidgetProvider {
       if (status != 200) {
         return null;
       }
-      InputStream inputStream = connection.getInputStream();
+      inputStream = connection.getInputStream();
       ByteArrayOutputStream buffer = new ByteArrayOutputStream();
       byte[] chunk = new byte[8192];
+      int totalRead = 0;
       int bytesRead;
       while ((bytesRead = inputStream.read(chunk)) != -1) {
+        totalRead += bytesRead;
+        if (totalRead > MAX_IMAGE_BYTES) {
+          return null;
+        }
         buffer.write(chunk, 0, bytesRead);
       }
       byte[] bytes = buffer.toByteArray();
@@ -497,14 +978,34 @@ public class BackupWidgetProvider extends AppWidgetProvider {
       int sampleSize = calculateInSampleSize(boundsOptions, MAX_THUMBNAIL_PX, MAX_THUMBNAIL_PX);
       BitmapFactory.Options decodeOptions = new BitmapFactory.Options();
       decodeOptions.inSampleSize = sampleSize;
-      return BitmapFactory.decodeByteArray(bytes, 0, bytes.length, decodeOptions);
+      decodeOptions.inPreferredConfig = Bitmap.Config.RGB_565;
+      Bitmap decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.length, decodeOptions);
+      if (decoded == null) return null;
+      return scaleDownIfNeeded(decoded, MAX_THUMBNAIL_PX);
     } catch (Exception exception) {
       return null;
     } finally {
+      if (inputStream != null) {
+        try { inputStream.close(); } catch (Exception ignored) {}
+      }
       if (connection != null) {
         connection.disconnect();
       }
     }
+  }
+
+  private static Bitmap scaleDownIfNeeded(Bitmap src, int maxEdge) {
+    int w = src.getWidth();
+    int h = src.getHeight();
+    if (w <= maxEdge && h <= maxEdge) return src;
+    float scale = Math.min((float) maxEdge / w, (float) maxEdge / h);
+    int nw = Math.max(1, Math.round(w * scale));
+    int nh = Math.max(1, Math.round(h * scale));
+    Bitmap scaled = Bitmap.createScaledBitmap(src, nw, nh, true);
+    if (scaled != src) {
+      src.recycle();
+    }
+    return scaled;
   }
 
   private static int calculateInSampleSize(BitmapFactory.Options options, int reqWidth, int reqHeight) {
@@ -519,6 +1020,442 @@ public class BackupWidgetProvider extends AppWidgetProvider {
       }
     }
     return inSampleSize;
+  }
+}
+`
+  );
+
+  writeJavaFile(
+    javaDir,
+    'QuizWidgetProvider.java',
+    `package ${packageName};
+
+import android.app.PendingIntent;
+import android.appwidget.AppWidgetManager;
+import android.appwidget.AppWidgetProvider;
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Color;
+import android.net.Uri;
+import android.os.Build;
+import android.view.View;
+import android.widget.RemoteViews;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.net.URLEncoder;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+public class QuizWidgetProvider extends AppWidgetProvider {
+  public static final String ACTION_QUIZ_ANSWER = "${packageName}.ACTION_QUIZ_ANSWER";
+  public static final String ACTION_QUIZ_NEXT = "${packageName}.ACTION_QUIZ_NEXT";
+  public static final String EXTRA_ANSWER_YEAR = "answer_year";
+  public static final String EXTRA_QUESTION_PATH = "question_path";
+
+  private static final String KEY_STATE = "quiz_widget_state";
+  private static final String KEY_LAST_PATH = "quiz_widget_last_path";
+  private static final String KEY_CORRECT_YEAR = "quiz_widget_correct_year";
+  private static final String KEY_SELECTED_YEAR = "quiz_widget_selected_year";
+  private static final String KEY_OPT_PREFIX = "quiz_widget_opt_";
+  private static final String KEY_STREAK = "quiz_widget_streak";
+  private static final String KEY_BEST_STREAK = "quiz_widget_best_streak";
+  private static final String CACHE_FILE = "quiz_widget_thumb.jpg";
+
+  private static final int[] OPTION_VIEW_IDS = new int[] {
+    R.id.quiz_opt_0,
+    R.id.quiz_opt_1,
+    R.id.quiz_opt_2,
+    R.id.quiz_opt_3
+  };
+
+  private static final int COLOR_MUTED = Color.parseColor("#94A3B8");
+  private static final int COLOR_CORRECT = Color.parseColor("#34D399");
+  private static final int COLOR_WRONG = Color.parseColor("#F87171");
+  private static final int COLOR_TEXT = Color.parseColor("#FFFFFF");
+  private static final int COLOR_TEXT_DIM = Color.parseColor("#64748B");
+
+  private static final int REQ_OPEN_QUIZ = 2000;
+  private static final int REQ_NEXT = 2001;
+  private static final int REQ_OPTION_BASE = 2010;
+
+  private static final ExecutorService EXECUTOR = Executors.newSingleThreadExecutor();
+
+  @Override
+  public void onUpdate(Context context, AppWidgetManager appWidgetManager, int[] appWidgetIds) {
+    final PendingResult pendingResult = goAsync();
+    updateWidgetsInternal(context.getApplicationContext(), appWidgetManager, appWidgetIds, false, pendingResult);
+  }
+
+  static void resetForServerChange(Context context) {
+    try {
+      SharedPreferences prefs = context.getSharedPreferences(BackupWidgetModule.PREFS_NAME, Context.MODE_PRIVATE);
+      SharedPreferences.Editor editor = prefs.edit();
+      editor.remove(KEY_STATE)
+        .remove(KEY_LAST_PATH)
+        .remove(KEY_CORRECT_YEAR)
+        .remove(KEY_SELECTED_YEAR);
+      for (int i = 0; i < 4; i++) {
+        editor.remove(KEY_OPT_PREFIX + i);
+      }
+      editor.apply();
+      File cacheFile = new File(context.getCacheDir(), CACHE_FILE);
+      if (cacheFile.exists()) {
+        //noinspection ResultOfMethodCallIgnored
+        cacheFile.delete();
+      }
+    } catch (Exception ignored) {}
+  }
+
+  @Override
+  public void onReceive(Context context, Intent intent) {
+    super.onReceive(context, intent);
+    if (intent == null || intent.getAction() == null) return;
+    String action = intent.getAction();
+    final Context appContext = context.getApplicationContext();
+    final AppWidgetManager manager = AppWidgetManager.getInstance(appContext);
+    final int[] ids = manager.getAppWidgetIds(new ComponentName(appContext, QuizWidgetProvider.class));
+    if (ids == null || ids.length == 0) return;
+
+    if (ACTION_QUIZ_ANSWER.equals(action)) {
+      final int chosenYear = intent.getIntExtra(EXTRA_ANSWER_YEAR, -1);
+      final String questionPath = intent.getStringExtra(EXTRA_QUESTION_PATH);
+      final PendingResult pendingResult = goAsync();
+      EXECUTOR.execute(new Runnable() {
+        @Override
+        public void run() {
+          try {
+            handleAnswer(appContext, manager, ids, chosenYear, questionPath);
+          } finally {
+            try { pendingResult.finish(); } catch (Exception ignored) {}
+          }
+        }
+      });
+    } else if (ACTION_QUIZ_NEXT.equals(action)) {
+      // Show subtle loading hint immediately without blanking out current photo
+      QuizState current = loadState(appContext);
+      for (int id : ids) {
+        RemoteViews views = buildRemoteViews(appContext, current, true, false);
+        manager.updateAppWidget(id, views);
+      }
+      final PendingResult pendingResult = goAsync();
+      updateWidgetsInternal(appContext, manager, ids, true, pendingResult);
+    }
+  }
+
+  public static void updateWidgets(Context context, final AppWidgetManager appWidgetManager, final int[] appWidgetIds, final boolean forceNew) {
+    updateWidgetsInternal(context.getApplicationContext(), appWidgetManager, appWidgetIds, forceNew, null);
+  }
+
+  private static void handleAnswer(Context context, AppWidgetManager manager, int[] ids, int chosenYear, String questionPath) {
+    SharedPreferences prefs = context.getSharedPreferences(BackupWidgetModule.PREFS_NAME, Context.MODE_PRIVATE);
+    String state = prefs.getString(KEY_STATE, "empty");
+    if (!"question".equals(state) || chosenYear <= 0) {
+      return;
+    }
+
+    // Ignore stale button taps from a question that was just replaced
+    String activePath = prefs.getString(KEY_LAST_PATH, "");
+    if (questionPath != null && questionPath.length() > 0 && !questionPath.equals(activePath)) {
+      return;
+    }
+
+    int correctYear = prefs.getInt(KEY_CORRECT_YEAR, -1);
+    int streak = prefs.getInt(KEY_STREAK, 0);
+    int best = prefs.getInt(KEY_BEST_STREAK, 0);
+
+    if (chosenYear == correctYear) {
+      streak += 1;
+      if (streak > best) best = streak;
+    } else {
+      streak = 0;
+    }
+
+    prefs.edit()
+      .putString(KEY_STATE, "answered")
+      .putInt(KEY_SELECTED_YEAR, chosenYear)
+      .putInt(KEY_STREAK, streak)
+      .putInt(KEY_BEST_STREAK, best)
+      .apply();
+
+    QuizState updated = loadState(context);
+    for (int id : ids) {
+      RemoteViews views = buildRemoteViews(context, updated, false, false);
+      manager.updateAppWidget(id, views);
+    }
+  }
+
+  private static void updateWidgetsInternal(
+    final Context appContext,
+    final AppWidgetManager appWidgetManager,
+    final int[] appWidgetIds,
+    final boolean forceNew,
+    final PendingResult pendingResult
+  ) {
+    EXECUTOR.execute(new Runnable() {
+      @Override
+      public void run() {
+        try {
+          QuizState existing = loadState(appContext);
+          // Preserve an unanswered question across passive onUpdate / sync refreshes
+          if (!forceNew && "question".equals(existing.state) && existing.bitmap != null && existing.options[0] > 0) {
+            for (int id : appWidgetIds) {
+              RemoteViews views = buildRemoteViews(appContext, existing, false, false);
+              appWidgetManager.updateAppWidget(id, views);
+            }
+            return;
+          }
+
+          boolean fetched = fetchNextQuestion(appContext);
+          QuizState state = loadState(appContext);
+          boolean offlineFallback = forceNew && !fetched;
+          if (!fetched && (state.bitmap == null || state.options[0] <= 0)) {
+            state.state = "empty";
+          }
+          for (int id : appWidgetIds) {
+            RemoteViews views = buildRemoteViews(appContext, state, false, offlineFallback);
+            appWidgetManager.updateAppWidget(id, views);
+          }
+        } finally {
+          if (pendingResult != null) {
+            try { pendingResult.finish(); } catch (Exception ignored) {}
+          }
+        }
+      }
+    });
+  }
+
+  private static class QuizState {
+    String state = "empty";
+    String lastPath = "";
+    int correctYear = -1;
+    int selectedYear = -1;
+    int[] options = new int[4];
+    int streak = 0;
+    int bestStreak = 0;
+    Bitmap bitmap;
+  }
+
+  private static QuizState loadState(Context context) {
+    SharedPreferences prefs = context.getSharedPreferences(BackupWidgetModule.PREFS_NAME, Context.MODE_PRIVATE);
+    QuizState s = new QuizState();
+    s.state = prefs.getString(KEY_STATE, "empty");
+    s.lastPath = prefs.getString(KEY_LAST_PATH, "");
+    s.correctYear = prefs.getInt(KEY_CORRECT_YEAR, -1);
+    s.selectedYear = prefs.getInt(KEY_SELECTED_YEAR, -1);
+    for (int i = 0; i < 4; i++) {
+      s.options[i] = prefs.getInt(KEY_OPT_PREFIX + i, 0);
+    }
+    s.streak = prefs.getInt(KEY_STREAK, 0);
+    s.bestStreak = prefs.getInt(KEY_BEST_STREAK, 0);
+
+    try {
+      File cacheFile = new File(context.getCacheDir(), CACHE_FILE);
+      if (cacheFile.exists()) {
+        BitmapFactory.Options opts = new BitmapFactory.Options();
+        opts.inPreferredConfig = Bitmap.Config.RGB_565;
+        s.bitmap = BitmapFactory.decodeFile(cacheFile.getAbsolutePath(), opts);
+      }
+    } catch (Exception ignored) {}
+    return s;
+  }
+
+  private static boolean fetchNextQuestion(Context context) {
+    try {
+      SharedPreferences prefs = context.getSharedPreferences(BackupWidgetModule.PREFS_NAME, Context.MODE_PRIVATE);
+      String ip = prefs.getString(BackupWidgetModule.KEY_SERVER_IP, null);
+      int port = prefs.getInt(BackupWidgetModule.KEY_SERVER_PORT, 8000);
+      String token = prefs.getString(BackupWidgetModule.KEY_TOKEN, "");
+      String deviceId = prefs.getString(BackupWidgetModule.KEY_DEVICE_ID, null);
+      String lastPath = prefs.getString(KEY_LAST_PATH, "");
+
+      if (ip == null || ip.length() == 0 || deviceId == null || deviceId.length() == 0) {
+        return false;
+      }
+
+      String baseUrl = BackupWidgetProvider.buildBaseUrl(ip, port);
+      String encodedDeviceId = BackupWidgetProvider.encodeQueryParam(deviceId);
+      String encodedToken = BackupWidgetProvider.encodeQueryParam(token);
+      String quizUrl = baseUrl + "/memories/quiz?device_id=" + encodedDeviceId
+        + "&token=" + encodedToken
+        + "&count=1&media_type=photo";
+
+      JSONObject item = null;
+      for (int attempt = 0; attempt < 3; attempt++) {
+        String json = BackupWidgetProvider.httpGetString(quizUrl);
+        if (json == null) break;
+        JSONObject root = new JSONObject(json);
+        JSONArray items = root.optJSONArray("items");
+        if (items == null || items.length() == 0) break;
+        JSONObject candidate = items.getJSONObject(0);
+        String rel = candidate.optString("relative_path", "");
+        if (rel.length() == 0) break;
+        item = candidate;
+        if (!rel.equals(lastPath)) break;
+      }
+      if (item == null) return false;
+
+      String relativePath = item.optString("relative_path", "");
+      String sourceType = item.optString("source_type", "phone");
+      String sourceId = item.optString("source_id", "");
+      int correctYear = item.optInt("correct_year", -1);
+      JSONArray optionsArr = item.optJSONArray("options");
+      if (correctYear <= 0 || optionsArr == null || optionsArr.length() < 4) {
+        return false;
+      }
+
+      String encodedPath = BackupWidgetProvider.encodeQueryParam(relativePath);
+      String thumbUrl;
+      String downloadUrl;
+      if ("shared".equals(sourceType)) {
+        String encodedSourceId = BackupWidgetProvider.encodeQueryParam(sourceId);
+        thumbUrl = baseUrl + "/shared/" + encodedSourceId + "/thumbnail"
+          + "?relative_path=" + encodedPath + "&device_id=" + encodedDeviceId + "&token=" + encodedToken;
+        downloadUrl = baseUrl + "/shared/" + encodedSourceId + "/download"
+          + "?relative_path=" + encodedPath + "&device_id=" + encodedDeviceId + "&token=" + encodedToken;
+      } else {
+        thumbUrl = baseUrl + "/files/thumbnail"
+          + "?relative_path=" + encodedPath + "&device_id=" + encodedDeviceId + "&token=" + encodedToken;
+        downloadUrl = baseUrl + "/files/download"
+          + "?relative_path=" + encodedPath + "&device_id=" + encodedDeviceId + "&token=" + encodedToken;
+      }
+
+      Bitmap bitmap = BackupWidgetProvider.httpGetBitmap(thumbUrl);
+      if (bitmap == null) {
+        bitmap = BackupWidgetProvider.httpGetBitmap(downloadUrl);
+      }
+      if (bitmap == null) return false;
+
+      File cacheFile = new File(context.getCacheDir(), CACHE_FILE);
+      FileOutputStream fos = null;
+      try {
+        fos = new FileOutputStream(cacheFile);
+        bitmap.compress(Bitmap.CompressFormat.JPEG, 82, fos);
+      } finally {
+        if (fos != null) try { fos.close(); } catch (Exception ignored) {}
+      }
+
+      SharedPreferences.Editor editor = prefs.edit();
+      editor.putString(KEY_STATE, "question");
+      editor.putString(KEY_LAST_PATH, relativePath);
+      editor.putInt(KEY_CORRECT_YEAR, correctYear);
+      editor.putInt(KEY_SELECTED_YEAR, -1);
+      for (int i = 0; i < 4; i++) {
+        editor.putInt(KEY_OPT_PREFIX + i, optionsArr.optInt(i, 0));
+      }
+      editor.apply();
+      return true;
+    } catch (Exception ignored) {
+      return false;
+    }
+  }
+
+  private static RemoteViews buildRemoteViews(Context context, QuizState s, boolean isLoading, boolean offlineFallback) {
+    RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.widget_quiz);
+
+    int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+      flags |= PendingIntent.FLAG_IMMUTABLE;
+    }
+
+    // Tap photo -> open full Quiz screen
+    Intent openIntent = new Intent(Intent.ACTION_VIEW, Uri.parse("phonebackup://quiz"));
+    openIntent.setPackage(context.getPackageName());
+    openIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+    PendingIntent openPending = PendingIntent.getActivity(context, REQ_OPEN_QUIZ, openIntent, flags);
+    views.setOnClickPendingIntent(R.id.quiz_photo, openPending);
+
+    // Tap Next -> load next photo
+    Intent nextIntent = new Intent(context, QuizWidgetProvider.class);
+    nextIntent.setAction(ACTION_QUIZ_NEXT);
+    PendingIntent nextPending = PendingIntent.getBroadcast(context, REQ_NEXT, nextIntent, flags);
+    views.setOnClickPendingIntent(R.id.quiz_next_btn, nextPending);
+
+    if (s.streak > 0) {
+      views.setViewVisibility(R.id.quiz_streak_badge, View.VISIBLE);
+      views.setTextViewText(R.id.quiz_streak_badge, "Streak " + s.streak);
+    } else {
+      views.setViewVisibility(R.id.quiz_streak_badge, View.GONE);
+    }
+
+    if (s.bitmap != null) {
+      views.setImageViewBitmap(R.id.quiz_photo, s.bitmap);
+    } else {
+      views.setImageViewResource(R.id.quiz_photo, R.mipmap.ic_launcher);
+    }
+
+    boolean answered = "answered".equals(s.state);
+    boolean hasQuestion = ("question".equals(s.state) || answered) && s.options[0] > 0;
+
+    if (isLoading) {
+      views.setTextViewText(R.id.quiz_status, "Loading next photo...");
+      views.setTextColor(R.id.quiz_status, COLOR_MUTED);
+    } else if (offlineFallback) {
+      views.setTextViewText(R.id.quiz_status, "Offline · tap Next");
+      views.setTextColor(R.id.quiz_status, COLOR_WRONG);
+    } else if (!hasQuestion) {
+      views.setTextViewText(R.id.quiz_status, "Tap Next to start");
+      views.setTextColor(R.id.quiz_status, COLOR_MUTED);
+    } else if (answered) {
+      boolean isCorrect = s.selectedYear == s.correctYear;
+      if (isCorrect) {
+        views.setTextViewText(R.id.quiz_status, s.streak > 1 ? ("Correct! " + s.streak + " in a row") : "Correct!");
+        views.setTextColor(R.id.quiz_status, COLOR_CORRECT);
+      } else {
+        views.setTextViewText(R.id.quiz_status, "It was " + s.correctYear);
+        views.setTextColor(R.id.quiz_status, COLOR_WRONG);
+      }
+    } else {
+      String hint = s.bestStreak > 0 ? ("Best: " + s.bestStreak + " · Pick a year") : "Pick the year taken";
+      views.setTextViewText(R.id.quiz_status, hint);
+      views.setTextColor(R.id.quiz_status, COLOR_MUTED);
+    }
+
+    for (int i = 0; i < 4; i++) {
+      int viewId = OPTION_VIEW_IDS[i];
+      int year = s.options[i];
+      if (!hasQuestion || year <= 0) {
+        views.setTextViewText(viewId, "—");
+        views.setTextColor(viewId, COLOR_TEXT_DIM);
+        views.setInt(viewId, "setBackgroundResource", R.drawable.widget_quiz_option_dim);
+        views.setOnClickPendingIntent(viewId, nextPending);
+        continue;
+      }
+
+      views.setTextViewText(viewId, String.valueOf(year));
+      if (answered) {
+        if (year == s.correctYear) {
+          views.setInt(viewId, "setBackgroundResource", R.drawable.widget_quiz_option_correct);
+          views.setTextColor(viewId, COLOR_CORRECT);
+        } else if (year == s.selectedYear) {
+          views.setInt(viewId, "setBackgroundResource", R.drawable.widget_quiz_option_wrong);
+          views.setTextColor(viewId, COLOR_WRONG);
+        } else {
+          views.setInt(viewId, "setBackgroundResource", R.drawable.widget_quiz_option_dim);
+          views.setTextColor(viewId, COLOR_TEXT_DIM);
+        }
+        // Tapping any option after answering conveniently advances to the next photo
+        views.setOnClickPendingIntent(viewId, nextPending);
+      } else {
+        views.setInt(viewId, "setBackgroundResource", R.drawable.widget_quiz_option_bg);
+        views.setTextColor(viewId, COLOR_TEXT);
+        Intent answerIntent = new Intent(context, QuizWidgetProvider.class);
+        answerIntent.setAction(ACTION_QUIZ_ANSWER);
+        answerIntent.putExtra(EXTRA_ANSWER_YEAR, year);
+        answerIntent.putExtra(EXTRA_QUESTION_PATH, s.lastPath);
+        PendingIntent answerPending = PendingIntent.getBroadcast(context, REQ_OPTION_BASE + i, answerIntent, flags);
+        views.setOnClickPendingIntent(viewId, answerPending);
+      }
+    }
+
+    return views;
   }
 }
 `
@@ -1582,15 +2519,163 @@ function writeWidgetResources(projectRoot) {
   const resDir = path.join(projectRoot, 'app', 'src', 'main', 'res');
   const xmlDir = path.join(resDir, 'xml');
   const layoutDir = path.join(resDir, 'layout');
+  const drawableDir = path.join(resDir, 'drawable');
   fs.mkdirSync(xmlDir, { recursive: true });
   fs.mkdirSync(layoutDir, { recursive: true });
+  fs.mkdirSync(drawableDir, { recursive: true });
 
+  // Shared widget drawables
+  fs.writeFileSync(
+    path.join(drawableDir, 'widget_bg_rounded.xml'),
+    `<?xml version="1.0" encoding="utf-8"?>
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="#121622" />
+    <corners android:radius="20dp" />
+</shape>
+`,
+    'utf8'
+  );
+
+  fs.writeFileSync(
+    path.join(drawableDir, 'widget_pill_bg.xml'),
+    `<?xml version="1.0" encoding="utf-8"?>
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="#B30D111C" />
+    <stroke android:width="1dp" android:color="#33FFFFFF" />
+    <corners android:radius="999dp" />
+</shape>
+`,
+    'utf8'
+  );
+
+  fs.writeFileSync(
+    path.join(drawableDir, 'widget_btn_circle.xml'),
+    `<?xml version="1.0" encoding="utf-8"?>
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="oval">
+    <solid android:color="#B30D111C" />
+    <stroke android:width="1dp" android:color="#33FFFFFF" />
+</shape>
+`,
+    'utf8'
+  );
+
+  fs.writeFileSync(
+    path.join(drawableDir, 'widget_scrim_bottom.xml'),
+    `<?xml version="1.0" encoding="utf-8"?>
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <gradient
+        android:angle="90"
+        android:startColor="#E60B0F1A"
+        android:centerColor="#800B0F1A"
+        android:endColor="#000B0F1A" />
+</shape>
+`,
+    'utf8'
+  );
+
+  fs.writeFileSync(
+    path.join(drawableDir, 'ic_widget_refresh.xml'),
+    `<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="20dp"
+    android:height="20dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M17.65,6.35C16.2,4.9 14.21,4 12,4c-4.42,0 -7.99,3.58 -7.99,8s3.57,8 7.99,8c3.73,0 6.84,-2.55 7.73,-6h-2.08c-0.82,2.33 -3.04,4 -5.65,4 -3.31,0 -6,-2.69 -6,-6s2.69,-6 6,-6c1.66,0 3.14,0.69 4.22,1.78L13,11h7V4l-2.35,2.35z" />
+</vector>
+`,
+    'utf8'
+  );
+
+  fs.writeFileSync(
+    path.join(drawableDir, 'widget_quiz_photo_bg.xml'),
+    `<?xml version="1.0" encoding="utf-8"?>
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="#0E121C" />
+    <corners android:radius="14dp" />
+</shape>
+`,
+    'utf8'
+  );
+
+  fs.writeFileSync(
+    path.join(drawableDir, 'widget_quiz_option_bg.xml'),
+    `<?xml version="1.0" encoding="utf-8"?>
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="#222A3D" />
+    <stroke android:width="1dp" android:color="#38445E" />
+    <corners android:radius="10dp" />
+</shape>
+`,
+    'utf8'
+  );
+
+  fs.writeFileSync(
+    path.join(drawableDir, 'widget_quiz_option_correct.xml'),
+    `<?xml version="1.0" encoding="utf-8"?>
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="#1E5E43" />
+    <stroke android:width="1.5dp" android:color="#34D399" />
+    <corners android:radius="10dp" />
+</shape>
+`,
+    'utf8'
+  );
+
+  fs.writeFileSync(
+    path.join(drawableDir, 'widget_quiz_option_wrong.xml'),
+    `<?xml version="1.0" encoding="utf-8"?>
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="#5E232A" />
+    <stroke android:width="1.5dp" android:color="#F87171" />
+    <corners android:radius="10dp" />
+</shape>
+`,
+    'utf8'
+  );
+
+  fs.writeFileSync(
+    path.join(drawableDir, 'widget_quiz_option_dim.xml'),
+    `<?xml version="1.0" encoding="utf-8"?>
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="#181E2D" />
+    <stroke android:width="1dp" android:color="#262F42" />
+    <corners android:radius="10dp" />
+</shape>
+`,
+    'utf8'
+  );
+
+  fs.writeFileSync(
+    path.join(drawableDir, 'widget_quiz_next_bg.xml'),
+    `<?xml version="1.0" encoding="utf-8"?>
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="#2563EB" />
+    <corners android:radius="999dp" />
+</shape>
+`,
+    'utf8'
+  );
+
+  // Widget 1: Memories & Roulette (2x2 resizable)
   fs.writeFileSync(
     path.join(xmlDir, 'backup_widget_info.xml'),
     `<?xml version="1.0" encoding="utf-8"?>
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
-    android:minWidth="180dp"
-    android:minHeight="180dp"
+    android:minWidth="140dp"
+    android:minHeight="140dp"
     android:targetCellWidth="2"
     android:targetCellHeight="2"
     android:updatePeriodMillis="21600000"
@@ -1609,32 +2694,285 @@ function writeWidgetResources(projectRoot) {
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#1A1A1A">
+    android:background="@drawable/widget_bg_rounded"
+    android:clipToOutline="true">
 
     <ImageView
         android:id="@+id/widget_thumbnail"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:scaleType="centerCrop"
-        android:contentDescription="Random Rewind memory thumbnail" />
+        android:contentDescription="Memories and Roulette thumbnail" />
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:layout_gravity="top"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:padding="8dp">
+
+        <TextView
+            android:id="@+id/widget_mode_pill"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:background="@drawable/widget_pill_bg"
+            android:paddingLeft="10dp"
+            android:paddingRight="10dp"
+            android:paddingTop="4dp"
+            android:paddingBottom="4dp"
+            android:textColor="#FFFFFF"
+            android:textSize="11sp"
+            android:textStyle="bold"
+            android:text="Today" />
+
+        <FrameLayout
+            android:layout_width="0dp"
+            android:layout_height="1dp"
+            android:layout_weight="1" />
+
+        <ImageView
+            android:id="@+id/widget_refresh_btn"
+            android:layout_width="34dp"
+            android:layout_height="34dp"
+            android:background="@drawable/widget_btn_circle"
+            android:padding="7dp"
+            android:src="@drawable/ic_widget_refresh"
+            android:scaleType="centerInside"
+            android:contentDescription="Refresh photo" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/widget_label_wrap"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
         android:layout_gravity="bottom"
         android:orientation="vertical"
-        android:background="#99000000"
-        android:padding="8dp">
+        android:background="@drawable/widget_scrim_bottom"
+        android:paddingLeft="12dp"
+        android:paddingRight="12dp"
+        android:paddingTop="24dp"
+        android:paddingBottom="10dp">
 
         <TextView
             android:id="@+id/widget_label"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:textColor="#FFFFFF"
-            android:textSize="12sp"
+            android:textSize="13sp"
+            android:textStyle="bold"
+            android:maxLines="1"
+            android:ellipsize="end"
             android:text="On this day" />
+
+        <TextView
+            android:id="@+id/widget_subtitle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textColor="#CBD5E1"
+            android:textSize="10sp"
+            android:maxLines="1"
+            android:ellipsize="end"
+            android:text="Tap to open" />
     </LinearLayout>
 </FrameLayout>
+`,
+    'utf8'
+  );
+
+  // Widget 2: Guess the Year Quiz (4x2 resizable)
+  fs.writeFileSync(
+    path.join(xmlDir, 'quiz_widget_info.xml'),
+    `<?xml version="1.0" encoding="utf-8"?>
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:minWidth="250dp"
+    android:minHeight="130dp"
+    android:targetCellWidth="4"
+    android:targetCellHeight="2"
+    android:updatePeriodMillis="21600000"
+    android:previewImage="@mipmap/ic_launcher"
+    android:initialLayout="@layout/widget_quiz"
+    android:resizeMode="horizontal|vertical"
+    android:widgetCategory="home_screen">
+</appwidget-provider>
+`,
+    'utf8'
+  );
+
+  fs.writeFileSync(
+    path.join(layoutDir, 'widget_quiz.xml'),
+    `<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="horizontal"
+    android:background="@drawable/widget_bg_rounded"
+    android:clipToOutline="true"
+    android:padding="10dp">
+
+    <FrameLayout
+        android:layout_width="0dp"
+        android:layout_height="match_parent"
+        android:layout_weight="0.44"
+        android:background="@drawable/widget_quiz_photo_bg"
+        android:clipToOutline="true">
+
+        <ImageView
+            android:id="@+id/quiz_photo"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:scaleType="centerCrop"
+            android:contentDescription="Guess the year photo" />
+
+        <TextView
+            android:id="@+id/quiz_streak_badge"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="top|start"
+            android:layout_margin="6dp"
+            android:background="@drawable/widget_pill_bg"
+            android:paddingLeft="8dp"
+            android:paddingRight="8dp"
+            android:paddingTop="3dp"
+            android:paddingBottom="3dp"
+            android:textColor="#FBBF24"
+            android:textSize="10sp"
+            android:textStyle="bold"
+            android:visibility="gone"
+            android:text="Streak 1" />
+    </FrameLayout>
+
+    <LinearLayout
+        android:layout_width="0dp"
+        android:layout_height="match_parent"
+        android:layout_weight="0.56"
+        android:orientation="vertical"
+        android:paddingLeft="10dp">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical">
+
+            <TextView
+                android:id="@+id/quiz_title"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:textColor="#FFFFFF"
+                android:textSize="13sp"
+                android:textStyle="bold"
+                android:maxLines="1"
+                android:ellipsize="end"
+                android:text="Guess the Year" />
+
+            <TextView
+                android:id="@+id/quiz_next_btn"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:background="@drawable/widget_quiz_next_bg"
+                android:paddingLeft="10dp"
+                android:paddingRight="10dp"
+                android:paddingTop="4dp"
+                android:paddingBottom="4dp"
+                android:textColor="#FFFFFF"
+                android:textSize="11sp"
+                android:textStyle="bold"
+                android:text="Next ↻" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/quiz_status"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:textColor="#94A3B8"
+            android:textSize="11sp"
+            android:maxLines="1"
+            android:ellipsize="end"
+            android:text="Pick the year taken" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:layout_marginTop="6dp"
+            android:orientation="vertical">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="1"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/quiz_opt_0"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_weight="1"
+                    android:layout_marginRight="3dp"
+                    android:gravity="center"
+                    android:background="@drawable/widget_quiz_option_bg"
+                    android:textColor="#FFFFFF"
+                    android:textSize="12sp"
+                    android:textStyle="bold"
+                    android:maxLines="1"
+                    android:text="—" />
+
+                <TextView
+                    android:id="@+id/quiz_opt_1"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_weight="1"
+                    android:layout_marginLeft="3dp"
+                    android:gravity="center"
+                    android:background="@drawable/widget_quiz_option_bg"
+                    android:textColor="#FFFFFF"
+                    android:textSize="12sp"
+                    android:textStyle="bold"
+                    android:maxLines="1"
+                    android:text="—" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="1"
+                android:layout_marginTop="6dp"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/quiz_opt_2"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_weight="1"
+                    android:layout_marginRight="3dp"
+                    android:gravity="center"
+                    android:background="@drawable/widget_quiz_option_bg"
+                    android:textColor="#FFFFFF"
+                    android:textSize="12sp"
+                    android:textStyle="bold"
+                    android:maxLines="1"
+                    android:text="—" />
+
+                <TextView
+                    android:id="@+id/quiz_opt_3"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_weight="1"
+                    android:layout_marginLeft="3dp"
+                    android:gravity="center"
+                    android:background="@drawable/widget_quiz_option_bg"
+                    android:textColor="#FFFFFF"
+                    android:textSize="12sp"
+                    android:textStyle="bold"
+                    android:maxLines="1"
+                    android:text="—" />
+            </LinearLayout>
+        </LinearLayout>
+    </LinearLayout>
+</LinearLayout>
 `,
     'utf8'
   );
@@ -1811,6 +3149,7 @@ module.exports = function withBackgroundActionsDataSync(config) {
     ensureUsesPermission(androidManifest, 'android.permission.CHANGE_WIFI_MULTICAST_STATE');
     ensureBackgroundActionsService(androidManifest);
     ensureWidgetReceiver(androidManifest, packageName);
+    ensureQuizWidgetReceiver(androidManifest, packageName);
 
     return configWithManifest;
   });
