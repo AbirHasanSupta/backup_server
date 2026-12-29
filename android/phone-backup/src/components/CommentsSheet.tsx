@@ -13,7 +13,7 @@ import {
 } from 'react-native';
 import { AppIcon } from '@/components/AppIcon';
 import { AppBottomSheet, ConfirmDialog, useToast } from '@/components/ui';
-import { Radius, Spacing, TextScale } from '@/constants/theme';
+import { Colors, Radius, Spacing, TextScale } from '@/constants/theme';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { useModalKeyboardHeight } from '@/hooks/useKeyboardHeight';
 import { formatRelativeOrLocal } from '@/utils/dateFormat';
@@ -265,12 +265,12 @@ export function CommentsSheet({
           accessibilityLabel="Send comment"
         >
           {sending ? (
-            <ActivityIndicator color="#FFFFFF" size="small" />
+            <ActivityIndicator color={Colors.white} size="small" />
           ) : (
             <AppIcon
               androidName="send"
               iosName="paperplane.fill"
-              color={draft.trim() ? '#FFFFFF' : colors.textMuted}
+              color={draft.trim() ? Colors.white : colors.textMuted}
               size={18}
             />
           )}

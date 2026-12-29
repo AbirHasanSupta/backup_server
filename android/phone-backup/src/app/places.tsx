@@ -671,10 +671,10 @@ export default function PlacesScreen() {
             <AppIcon
               androidName="place"
               iosName="mappin.and.ellipse"
-              color={activeTab === 'places' ? '#fff' : colors.textSecondary}
+              color={activeTab === 'places' ? Colors.white : colors.textSecondary}
               size={16}
             />
-            <Text style={[styles.tabBtnText, { color: activeTab === 'places' ? '#fff' : colors.textSecondary }]}>
+            <Text style={[styles.tabBtnText, { color: activeTab === 'places' ? Colors.white : colors.textSecondary }]}>
               Places ({places.length})
             </Text>
           </TouchableOpacity>
@@ -687,10 +687,10 @@ export default function PlacesScreen() {
             <AppIcon
               androidName="flight_takeoff"
               iosName="airplane"
-              color={activeTab === 'trips' ? '#fff' : colors.textSecondary}
+              color={activeTab === 'trips' ? Colors.white : colors.textSecondary}
               size={16}
             />
-            <Text style={[styles.tabBtnText, { color: activeTab === 'trips' ? '#fff' : colors.textSecondary }]}>
+            <Text style={[styles.tabBtnText, { color: activeTab === 'trips' ? Colors.white : colors.textSecondary }]}>
               Trips ({trips.length})
             </Text>
           </TouchableOpacity>
@@ -1192,7 +1192,7 @@ const createStyles = (colors: AppColors) => StyleSheet.create({
   },
   tabBtnActive: {
     elevation: 2,
-    shadowColor: '#000',
+    shadowColor: Colors.black,
     shadowOpacity: 0.12,
     shadowRadius: 3,
     shadowOffset: { width: 0, height: 1 },
@@ -1344,7 +1344,7 @@ const createStyles = (colors: AppColors) => StyleSheet.create({
   },
   filterBtnActive: {
     elevation: 2,
-    shadowColor: '#000',
+    shadowColor: Colors.black,
     shadowOpacity: 0.12,
     shadowRadius: 3,
     shadowOffset: { width: 0, height: 1 },

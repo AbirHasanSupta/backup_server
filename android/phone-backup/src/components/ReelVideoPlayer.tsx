@@ -1,3 +1,4 @@
+import { Colors } from '@/constants/theme';
 import React, { useEffect, useMemo, useRef } from 'react';
 import { StyleSheet } from 'react-native';
 import { useEvent } from 'expo';
@@ -35,21 +36,21 @@ export const reelProgressStyles = StyleSheet.create({
   },
   fill: {
     height: '100%',
-    backgroundColor: '#FFFFFF',
+    backgroundColor: Colors.white,
   },
   fillActive: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: Colors.white,
   },
   thumb: {
     position: 'absolute',
     width: 14,
     height: 14,
     borderRadius: 7,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: Colors.white,
     top: '50%',
     marginTop: -7,
     marginLeft: -7,
-    shadowColor: '#000',
+    shadowColor: Colors.black,
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.8,
     shadowRadius: 4,

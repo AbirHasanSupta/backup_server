@@ -10,7 +10,7 @@ import {
 import { Image } from 'expo-image';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppIcon } from '@/components/AppIcon';
-import { AppColors, Radius, Spacing, TextScale } from '@/constants/theme';
+import { Colors, AppColors, Radius, Spacing, TextScale } from '@/constants/theme';
 
 export type PostGridItem = {
   path: string;
@@ -129,7 +129,7 @@ export function PostItemsModal<T extends PostGridItem>({
                 )}
                 {isVideo && (
                   <View style={styles.videoBadge}>
-                    <AppIcon androidName="play_arrow" iosName="play.fill" color="#fff" size={16} />
+                    <AppIcon androidName="play_arrow" iosName="play.fill" color={Colors.white} size={16} />
                   </View>
                 )}
                 <Text style={[styles.name, { color: colors.text }]} numberOfLines={1}>
@@ -222,6 +222,6 @@ const styles = StyleSheet.create({
     fontSize: 10,
     fontWeight: '700',
     backgroundColor: 'rgba(0,0,0,0.45)',
-    color: '#FFFFFF',
+    color: Colors.white,
   },
 });

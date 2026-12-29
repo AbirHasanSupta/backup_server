@@ -11,7 +11,7 @@ import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
 import { AppIcon } from '@/components/AppIcon';
 import { AppBottomSheet, useToast } from '@/components/ui';
-import { AppColors, Radius, Spacing, TextScale } from '@/constants/theme';
+import { Colors, AppColors, Radius, Spacing, TextScale } from '@/constants/theme';
 import { hapticError, hapticSelection, hapticSuccess } from '@/utils/haptics';
 import { buildShareDownloadUrl, getConfig, saveReelToDevice } from '../../downloader';
 
@@ -282,7 +282,7 @@ export function ReelSettingsSheet({
               onToggleAutoScroll(val);
             }}
             trackColor={{ false: colors.surfaceBorder, true: colors.primary }}
-            thumbColor="#FFFFFF"
+            thumbColor={Colors.white}
             accessibilityLabel="Toggle auto-scroll"
           />
         </View>
@@ -310,7 +310,7 @@ export function ReelSettingsSheet({
               onToggleMute();
             }}
             trackColor={{ false: colors.surfaceBorder, true: colors.primary }}
-            thumbColor="#FFFFFF"
+            thumbColor={Colors.white}
             accessibilityLabel="Toggle reel sound"
           />
         </View>

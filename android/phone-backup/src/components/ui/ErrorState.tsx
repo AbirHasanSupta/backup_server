@@ -1,7 +1,7 @@
 import React from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { AppIcon } from '@/components/AppIcon';
-import { Radius, Spacing, TextScale, TouchTarget } from '@/constants/theme';
+import { Colors, Radius, Spacing, TextScale, TouchTarget } from '@/constants/theme';
 import { useAppTheme } from '@/hooks/use-app-theme';
 
 export type ErrorStateProps = {
@@ -35,7 +35,7 @@ export function ErrorState({
       >
         <AppIcon androidName={icon} iosName={iosIcon} color={colors.error} size={34} />
       </View>
-      <Text style={[styles.title, { color: darkSurface ? '#FFFFFF' : colors.text }]}>{title}</Text>
+      <Text style={[styles.title, { color: darkSurface ? Colors.white : colors.text }]}>{title}</Text>
       <Text
         style={[
           styles.message,

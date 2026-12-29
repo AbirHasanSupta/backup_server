@@ -20,9 +20,10 @@ interface Props {
   onRemove: (uri: string) => void;
   onRefresh: (folder: Folder) => void;
   refreshDisabled?: boolean;
+  permissionLost?: boolean;
 }
 
-export function FolderCard({ folder, onRemove, onRefresh, refreshDisabled }: Props) {
+export function FolderCard({ folder, onRemove, onRefresh, refreshDisabled, permissionLost }: Props) {
   const { colors } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const [confirmKind, setConfirmKind] = useState<'remove' | 'refresh' | null>(null);
@@ -64,6 +65,12 @@ export function FolderCard({ folder, onRemove, onRefresh, refreshDisabled }: Pro
               ? `Added ${formatLocalDateTime(folder.addedAt, false)}`
               : 'Ready for automatic backup'}
           </Text>
+          {permissionLost && (
+            <View style={styles.warnBadge} accessible accessibilityLabel="Folder permission revoked. Remove and re-add this folder.">
+              <AppIcon androidName="warning" iosName="exclamationmark.triangle.fill" color={colors.warning} size={12} />
+              <Text style={styles.warnBadgeText}>Access lost — re-add folder</Text>
+            </View>
+          )}
         </View>
 
         <View style={styles.actions}>
@@ -155,6 +162,24 @@ const createStyles = (colors: AppColors) => StyleSheet.create({
     fontSize: TextScale.xs,
     color: colors.textSecondary,
     fontWeight: '500',
+  },
+  warnBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    alignSelf: 'flex-start',
+    marginTop: 2,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: Radius.full,
+    backgroundColor: colors.warningSoft,
+    borderWidth: 1,
+    borderColor: colors.warningBorder,
+  },
+  warnBadgeText: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: colors.warning,
   },
   actions: {
     flexDirection: 'row',

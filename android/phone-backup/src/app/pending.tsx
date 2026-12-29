@@ -17,7 +17,7 @@ import { Image } from 'expo-image';
 import * as FileSystem from 'expo-file-system/legacy';
 import { useRouter, useFocusEffect } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { AppColors, Spacing, Radius, TextScale } from '@/constants/theme';
+import { Colors, AppColors, Spacing, Radius, TextScale } from '@/constants/theme';
 import { AppIcon } from '@/components/AppIcon';
 import { AppBottomSheet, EmptyState, useToast } from '@/components/ui';
 import { MediaLightbox, LightboxMediaItem } from '@/components/MediaLightbox';
@@ -682,7 +682,7 @@ export default function PendingBackupScreen() {
                     )}
                     {category === 'video' && (
                       <View style={styles.thumbVideoBadge}>
-                        <AppIcon androidName="play_arrow" iosName="play.fill" color="#fff" size={11} />
+                        <AppIcon androidName="play_arrow" iosName="play.fill" color={Colors.white} size={11} />
                       </View>
                     )}
                   </TouchableOpacity>
@@ -842,7 +842,7 @@ export default function PendingBackupScreen() {
             }}
             renderCustomMedia={(item, isActive) => {
               const f = item.raw as PendingFile;
-              if (isActive && previewLoading) return <ActivityIndicator size="large" color="#fff" />;
+              if (isActive && previewLoading) return <ActivityIndicator size="large" color={Colors.white} />;
               if (isActive && previewUri && fileKey(f) === fileKey(previewFile)) return <PreviewVideo uri={previewUri} />;
               return <PreviewVideo uri={f.uri} />;
             }}
@@ -889,7 +889,7 @@ const stylesShared = StyleSheet.create({
     height: '70%',
   },
   previewFallback: {
-    color: '#fff',
+    color: Colors.white,
     fontSize: TextScale.sm,
     fontWeight: '600',
   },
@@ -1160,9 +1160,9 @@ const createStyles = (colors: AppColors) => StyleSheet.create({
     gap: Spacing.three,
   },
   previewMeta: { flex: 1 },
-  previewName: { color: '#fff', fontWeight: '800', fontSize: TextScale.sm },
+  previewName: { color: Colors.white, fontWeight: '800', fontSize: TextScale.sm },
   previewDetails: { color: 'rgba(255,255,255,0.75)', fontSize: TextScale.xs, marginTop: 2, fontWeight: '600' },
   previewUnsupported: { alignItems: 'center', paddingHorizontal: Spacing.six, gap: Spacing.three },
-  previewUnsupportedTitle: { color: '#fff', fontWeight: '800', fontSize: TextScale.base, textAlign: 'center' },
+  previewUnsupportedTitle: { color: Colors.white, fontWeight: '800', fontSize: TextScale.base, textAlign: 'center' },
   previewUnsupportedBody: { color: 'rgba(255,255,255,0.75)', fontSize: TextScale.sm, textAlign: 'center', fontWeight: '600' },
 });

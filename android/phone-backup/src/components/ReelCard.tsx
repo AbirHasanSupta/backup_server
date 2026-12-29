@@ -720,7 +720,7 @@ function ReelCardBase<T extends ReelCardItem>({
           pointerEvents="none"
           style={[styles.heartOverlay, heartAnimStyle]}
         >
-          <AppIcon androidName="favorite" iosName="heart.fill" color="#FF2D55" size={88} />
+          <AppIcon androidName="favorite" iosName="heart.fill" color={Colors.heartPink} size={88} />
         </Animated.View>
       )}
 
@@ -787,7 +787,7 @@ function ReelCardBase<T extends ReelCardItem>({
               <AppIcon
                 androidName={isLiked ? 'favorite' : 'favorite_border'}
                 iosName={isLiked ? 'heart.fill' : 'heart'}
-                color={isLiked ? '#FF2D55' : '#FFFFFF'}
+                color={isLiked ? Colors.heartPink : Colors.white}
                 size={24}
               />
             </View>
@@ -863,7 +863,7 @@ function ReelCardBase<T extends ReelCardItem>({
                   <AppIcon
                     androidName="repeat"
                     iosName="arrow.2.squarepath"
-                    color={item.user_has_reposted ? '#38BDF8' : '#FFFFFF'}
+                    color={item.user_has_reposted ? Colors.accentCyan : Colors.white}
                     size={23}
                   />
                 </View>
@@ -887,7 +887,7 @@ function ReelCardBase<T extends ReelCardItem>({
               <AppIcon
                 androidName={item.is_saved ? 'bookmark' : 'bookmark_border'}
                 iosName={item.is_saved ? 'bookmark.fill' : 'bookmark'}
-                color={item.is_saved ? '#FBBF24' : '#FFFFFF'}
+                color={item.is_saved ? Colors.accentAmber : Colors.white}
                 size={23}
               />
             </View>
@@ -981,7 +981,7 @@ function ReelCardBase<T extends ReelCardItem>({
               <AppIcon
                 androidName="delete_outline"
                 iosName="trash"
-                color="#EF4444"
+                color={Colors.error}
                 size={22}
               />
             </View>
@@ -1202,7 +1202,7 @@ const styles = StyleSheet.create({
     borderRadius: Radius.full,
     borderWidth: 1,
     borderColor: 'rgba(255, 255, 255, 0.2)',
-    shadowColor: '#000',
+    shadowColor: Colors.black,
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.5,
     shadowRadius: 4,
@@ -1250,7 +1250,7 @@ const styles = StyleSheet.create({
     top: '50%',
     marginTop: -44,
     zIndex: 14,
-    shadowColor: '#FF2D55',
+    shadowColor: Colors.heartPink,
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.8,
     shadowRadius: 16,
@@ -1307,7 +1307,7 @@ const styles = StyleSheet.create({
     height: 36,
     alignItems: 'center',
     justifyContent: 'center',
-    shadowColor: '#000',
+    shadowColor: Colors.black,
     shadowOffset: { width: 0, height: 1.5 },
     shadowOpacity: 0.8,
     shadowRadius: 3,
@@ -1317,7 +1317,7 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(239, 68, 68, 0.25)',
   },
   removeLabel: {
-    color: '#EF4444',
+    color: Colors.error,
   },
   actionCount: {
     color: Colors.onMedia,
@@ -1368,8 +1368,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1.5,
-    borderColor: '#FFFFFF',
-    shadowColor: '#000',
+    borderColor: Colors.white,
+    shadowColor: Colors.black,
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.5,
     shadowRadius: 3,

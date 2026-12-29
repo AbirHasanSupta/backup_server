@@ -1,7 +1,7 @@
 import React from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { AppIcon } from '@/components/AppIcon';
-import { Radius, Spacing, TextScale } from '@/constants/theme';
+import { Colors, Radius, Spacing, TextScale } from '@/constants/theme';
 import { useAppTheme } from '@/hooks/use-app-theme';
 
 export type EmptyStateProps = {
@@ -55,7 +55,7 @@ export function EmptyState({
       <View style={[styles.iconWrap, { backgroundColor: badgeBg }]}>
         <AppIcon androidName={icon} iosName={iosIcon} color={accent} size={34} />
       </View>
-      <Text style={[styles.title, { color: darkSurface ? '#FFFFFF' : colors.text }]}>
+      <Text style={[styles.title, { color: darkSurface ? Colors.white : colors.text }]}>
         {title}
       </Text>
       {subtitle ? (
@@ -84,7 +84,7 @@ export function EmptyState({
           accessibilityLabel={actionLabel}
         >
           {actionIcon ? (
-            <AppIcon androidName={actionIcon} iosName={actionIosIcon} color="#FFFFFF" size={17} />
+            <AppIcon androidName={actionIcon} iosName={actionIosIcon} color={Colors.white} size={17} />
           ) : null}
           <Text style={styles.ctaText}>{actionLabel}</Text>
         </TouchableOpacity>
@@ -133,7 +133,7 @@ const styles = StyleSheet.create({
     gap: Spacing.two,
   },
   ctaText: {
-    color: '#FFFFFF',
+    color: Colors.white,
     fontSize: TextScale.sm,
     fontWeight: '800',
   },

@@ -1,3 +1,4 @@
+import { Colors } from '@/constants/theme';
 export type FeedReactionDef = {
   key: 'like' | 'heart' | 'cry' | 'angry' | 'wow' | 'celebrate';
   emoji: string;
@@ -11,12 +12,12 @@ export type FeedReactionDef = {
  * strictly enforced on the client across Feed cards, Floating tray, and ReactorsListSheet.
  */
 export const FEED_REACTIONS: readonly FeedReactionDef[] = [
-  { key: 'like', emoji: '👍', label: 'Like', color: '#2563EB' },
-  { key: 'heart', emoji: '❤️', label: 'Heart', color: '#EF4444' },
-  { key: 'cry', emoji: '😢', label: 'Cry', color: '#3B82F6' },
-  { key: 'angry', emoji: '😡', label: 'Angry', color: '#DC2626' },
-  { key: 'wow', emoji: '😮', label: 'Wow', color: '#F59E0B' },
-  { key: 'celebrate', emoji: '🎉', label: 'Celebrate', color: '#8B5CF6' },
+  { key: 'like', emoji: '👍', label: 'Like', color: Colors.primary },
+  { key: 'heart', emoji: '❤️', label: 'Heart', color: Colors.error },
+  { key: 'cry', emoji: '😢', label: 'Cry', color: Colors.primaryLight },
+  { key: 'angry', emoji: '😡', label: 'Angry', color: Colors.error },
+  { key: 'wow', emoji: '😮', label: 'Wow', color: Colors.accentAmber },
+  { key: 'celebrate', emoji: '🎉', label: 'Celebrate', color: Colors.accentPurple },
 ] as const;
 
 export const FEED_REACTION_EMOJIS: readonly string[] = FEED_REACTIONS.map((r) => r.emoji);

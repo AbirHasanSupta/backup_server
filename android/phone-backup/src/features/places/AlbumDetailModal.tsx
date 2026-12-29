@@ -14,7 +14,7 @@ import { Image } from 'expo-image';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppIcon } from '@/components/AppIcon';
 import { AnimatedListItem } from '@/components/AnimatedListItem';
-import { Radius, Spacing, TextScale } from '@/constants/theme';
+import { Colors, Radius, Spacing, TextScale } from '@/constants/theme';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { hapticLight } from '@/utils/haptics';
 
@@ -239,7 +239,7 @@ export function AlbumDetailModal({
                   />
                   {item.is_video && (
                     <View style={styles.videoBadge}>
-                      <AppIcon androidName="play_arrow" iosName="play.fill" color="#fff" size={14} />
+                      <AppIcon androidName="play_arrow" iosName="play.fill" color={Colors.white} size={14} />
                     </View>
                   )}
                 </TouchableOpacity>

@@ -11,7 +11,7 @@ import {
 } from 'react-native';
 import { AppBottomSheet, useToast } from '@/components/ui';
 import { DeviceRecipientPicker } from '@/components/DeviceRecipientPicker';
-import { AppColors, Radius, Spacing, TextScale } from '@/constants/theme';
+import { Colors, AppColors, Radius, Spacing, TextScale } from '@/constants/theme';
 import { useModalKeyboardHeight } from '@/hooks/useKeyboardHeight';
 import {
   DESKTOP_SHARE_DEVICE_ID,
@@ -191,9 +191,9 @@ export function ShareModal({
           }
         >
           {sending ? (
-            <ActivityIndicator color="#FFFFFF" />
+            <ActivityIndicator color={Colors.white} />
           ) : (
-            <Text style={[styles.primaryBtnText, { color: selected.size > 0 && !isOverLimit ? '#FFFFFF' : colors.textMuted }]}>
+            <Text style={[styles.primaryBtnText, { color: selected.size > 0 && !isOverLimit ? Colors.white : colors.textMuted }]}>
               {isOverLimit
                 ? `Limit exceeded (${count}/${MAX_SHARE_POST_FILES})`
                 : selected.size > 0

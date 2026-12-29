@@ -9,7 +9,7 @@ import {
   View,
 } from 'react-native';
 import { AppIcon } from '@/components/AppIcon';
-import { Radius, Shadows, Spacing, TextScale } from '@/constants/theme';
+import { Colors, Radius, Shadows, Spacing, TextScale } from '@/constants/theme';
 import { useAppTheme } from '@/hooks/use-app-theme';
 
 export type ConfirmDialogProps = {
@@ -93,9 +93,9 @@ export function ConfirmDialog({
               accessibilityLabel={confirmLabel}
             >
               {busy ? (
-                <ActivityIndicator color="#FFFFFF" size="small" />
+                <ActivityIndicator color={Colors.white} size="small" />
               ) : (
-                <Text style={[styles.btnText, { color: '#FFFFFF' }]}>{confirmLabel}</Text>
+                <Text style={[styles.btnText, { color: Colors.white }]}>{confirmLabel}</Text>
               )}
             </TouchableOpacity>
           </View>

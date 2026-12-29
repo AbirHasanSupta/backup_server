@@ -1027,29 +1027,38 @@ export default function MemoriesScreen() {
         </View>
         <View style={styles.headerActionsRow}>
           <TouchableOpacity
-            style={styles.surpriseBtn}
+            style={styles.headerLabeledBtn}
             onPress={() => { hapticLight(); openFlashback(); }}
             accessibilityRole="button"
             accessibilityLabel="Open surprise flashback"
           >
-            <AppIcon androidName="shuffle" iosName="shuffle" color={colors.primary} size={18} />
+            <View style={styles.surpriseBtn}>
+              <AppIcon androidName="shuffle" iosName="shuffle" color={colors.primary} size={17} />
+            </View>
+            <Text style={[styles.headerActionLabel, { color: colors.textSecondary }]}>Surprise</Text>
           </TouchableOpacity>
           <TouchableOpacity
-            style={styles.surpriseBtn}
+            style={styles.headerLabeledBtn}
             onPress={() => router.push('/wrapped')}
             accessibilityRole="button"
             accessibilityLabel="Open Year Wrapped"
           >
-            <AppIcon androidName="insights" iosName="chart.bar.fill" color={colors.primary} size={18} />
+            <View style={styles.surpriseBtn}>
+              <AppIcon androidName="insights" iosName="chart.bar.fill" color={colors.primary} size={17} />
+            </View>
+            <Text style={[styles.headerActionLabel, { color: colors.textSecondary }]}>Wrapped</Text>
           </TouchableOpacity>
           <TouchableOpacity
-            style={styles.refreshBtn}
+            style={styles.headerLabeledBtn}
             onPress={() => fetchMemories({ force: true })}
             disabled={loading}
             accessibilityRole="button"
             accessibilityLabel="Refresh memories"
           >
-            <AppIcon androidName="refresh" iosName="arrow.clockwise" color={colors.primary} size={20} />
+            <View style={styles.refreshBtn}>
+              <AppIcon androidName="refresh" iosName="arrow.clockwise" color={colors.primary} size={18} />
+            </View>
+            <Text style={[styles.headerActionLabel, { color: colors.textSecondary }]}>Refresh</Text>
           </TouchableOpacity>
         </View>
       </View>
@@ -1738,13 +1747,13 @@ export default function MemoriesScreen() {
                 <AppIcon
                   androidName="calendar_month"
                   iosName="calendar"
-                  color={pickerType === 'monthly' ? '#fff' : colors.textSecondary}
+                  color={pickerType === 'monthly' ? Colors.white : colors.textSecondary}
                   size={16}
                 />
                 <Text
                   style={[
                     styles.pickerSegmentText,
-                    { color: pickerType === 'monthly' ? '#fff' : colors.textSecondary },
+                    { color: pickerType === 'monthly' ? Colors.white : colors.textSecondary },
                   ]}
                 >
                   Monthly Recap
@@ -1762,13 +1771,13 @@ export default function MemoriesScreen() {
                 <AppIcon
                   androidName="movie"
                   iosName="film"
-                  color={pickerType === 'yearly' ? '#fff' : colors.textSecondary}
+                  color={pickerType === 'yearly' ? Colors.white : colors.textSecondary}
                   size={16}
                 />
                 <Text
                   style={[
                     styles.pickerSegmentText,
-                    { color: pickerType === 'yearly' ? '#fff' : colors.textSecondary },
+                    { color: pickerType === 'yearly' ? Colors.white : colors.textSecondary },
                   ]}
                 >
                   Yearly Rewind
@@ -1835,7 +1844,7 @@ export default function MemoriesScreen() {
                       <Text
                         style={[
                           styles.pickerMonthChipText,
-                          { color: isSelected ? '#fff' : colors.text },
+                          { color: isSelected ? Colors.white : colors.text },
                           isSelected && { fontWeight: '800' },
                         ]}
                       >
@@ -2209,6 +2218,8 @@ const createStyles = (colors: AppColors, insets: any) =>
     headerTitle: { fontSize: TextScale.lg, fontWeight: '800', color: colors.text },
     headerSubtitle: { fontSize: TextScale.xs, color: colors.textSecondary, fontWeight: '600' },
     headerActionsRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.two },
+    headerLabeledBtn: { alignItems: 'center', gap: 2 },
+    headerActionLabel: { fontSize: 10, fontWeight: '700' },
     surpriseBtn: {
       width: 36,
       height: 36,
@@ -2414,7 +2425,7 @@ const createStyles = (colors: AppColors, insets: any) =>
       overflow: 'hidden',
       backgroundColor: colors.surface,
       elevation: 3,
-      shadowColor: '#000',
+      shadowColor: Colors.black,
       shadowOffset: { width: 0, height: 3 },
       shadowOpacity: 0.12,
       shadowRadius: 6,
@@ -2621,7 +2632,7 @@ const createStyles = (colors: AppColors, insets: any) =>
       borderWidth: 1,
       borderColor: colors.surfaceBorder,
       elevation: 8,
-      shadowColor: '#000',
+      shadowColor: Colors.black,
       shadowOffset: { width: 0, height: 6 },
       shadowOpacity: 0.25,
       shadowRadius: 12,

@@ -17,6 +17,7 @@ import Animated, {
   interpolate,
   runOnJS,
   useAnimatedStyle,
+  useReducedMotion,
   useSharedValue,
   withDecay,
   withSpring,
@@ -447,8 +448,10 @@ export function MediaLightbox({
   const [isZoomed, setIsZoomed] = useState(false);
   const [chromeVisible, setChromeVisible] = useState(true);
 
+  const reducedMotion = useReducedMotion();
   const backdropOpacity = useSharedValue(1);
   const chromeOpacity = useSharedValue(1);
+  const entranceScale = useSharedValue(1);
 
   useEffect(() => {
     if (visible) {
@@ -458,8 +461,14 @@ export function MediaLightbox({
       setChromeVisible(true);
       backdropOpacity.value = 1;
       chromeOpacity.value = 1;
+      if (reducedMotion) {
+        entranceScale.value = 1;
+      } else {
+        entranceScale.value = 0.94;
+        entranceScale.value = withSpring(1, { damping: 20, stiffness: 260 });
+      }
     }
-  }, [visible, initialIndex, items.length, backdropOpacity, chromeOpacity]);
+  }, [visible, initialIndex, items.length, backdropOpacity, chromeOpacity, entranceScale, reducedMotion]);
 
   // Prefetch adjacent images (i-2 .. i+2) for instant zero-blink swiping
   useEffect(() => {
@@ -508,6 +517,11 @@ export function MediaLightbox({
     opacity: chromeOpacity.value,
   }));
 
+  const entranceStyle = useAnimatedStyle(() => ({
+    flex: 1,
+    transform: [{ scale: entranceScale.value }],
+  }));
+
   const activeItem = items[activeIndex] ?? null;
 
   if (!visible || items.length === 0) return null;
@@ -525,6 +539,7 @@ export function MediaLightbox({
 
         <Animated.View style={[styles.backdrop, backdropStyle]} />
 
+        <Animated.View style={entranceStyle}>
         <FlatList
           ref={listRef}
           data={items}
@@ -566,6 +581,7 @@ export function MediaLightbox({
             />
           )}
         />
+        </Animated.View>
 
         {/* Minimal gesture-first top bar (no zoom buttons, no arrows) */}
         <Animated.View

@@ -1,7 +1,7 @@
 import React from 'react';
 import { ActivityIndicator, Pressable, Text, View } from 'react-native';
 import { Image } from 'expo-image';
-import { AppColors } from '@/constants/theme';
+import { Colors, AppColors } from '@/constants/theme';
 import { AppIcon } from '@/components/AppIcon';
 
 export type GridTileProps = {
@@ -103,7 +103,7 @@ export const GridTile = React.memo(function GridTile({
         )}
         {!isFolder && category === 'video' && (
           <View style={styles.gridVideoBadge}>
-            <AppIcon androidName="play_arrow" iosName="play.fill" color="#fff" size={17} />
+            <AppIcon androidName="play_arrow" iosName="play.fill" color={Colors.white} size={17} />
           </View>
         )}
         {selectionMode && (
@@ -121,7 +121,7 @@ export const GridTile = React.memo(function GridTile({
                 style={styles.gridSelectSpinner}
               />
             ) : isSelected ? (
-              <AppIcon androidName="check" iosName="checkmark" color="#fff" size={13} />
+              <AppIcon androidName="check" iosName="checkmark" color={Colors.white} size={13} />
             ) : isPartial ? (
               <View style={styles.gridPartialDash} />
             ) : null}

@@ -8,7 +8,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppIcon } from '@/components/AppIcon';
-import { Radius, Shadows, Spacing, TextScale } from '@/constants/theme';
+import { Colors, Radius, Shadows, Spacing, TextScale } from '@/constants/theme';
 import { useAppTheme } from '@/hooks/use-app-theme';
 
 export type ToastType = 'info' | 'success' | 'warning' | 'error';
@@ -197,7 +197,7 @@ const styles = StyleSheet.create({
   },
   message: {
     flex: 1,
-    color: '#FFFFFF',
+    color: Colors.white,
     fontSize: TextScale.sm,
     fontWeight: '700',
     lineHeight: 19,

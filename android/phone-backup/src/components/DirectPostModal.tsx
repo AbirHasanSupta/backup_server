@@ -11,7 +11,7 @@ import {
   ScrollView,
 } from 'react-native';
 import { Image } from 'expo-image';
-import { AppColors, Spacing, Radius, TextScale, Shadows } from '@/constants/theme';
+import { Colors, AppColors, Spacing, Radius, TextScale, Shadows } from '@/constants/theme';
 import { AppIcon } from '@/components/AppIcon';
 import { AppBottomSheet } from '@/components/ui/AppBottomSheet';
 import { DeviceRecipientPicker } from '@/components/DeviceRecipientPicker';
@@ -378,7 +378,7 @@ export function DirectPostModal({
                           accessibilityRole="button"
                           accessibilityLabel={`Remove ${file.name}`}
                         >
-                          <AppIcon androidName="close" iosName="xmark" color="#FFFFFF" size={12} />
+                          <AppIcon androidName="close" iosName="xmark" color={Colors.white} size={12} />
                         </TouchableOpacity>
                       )}
                     </View>
@@ -426,12 +426,12 @@ export function DirectPostModal({
           >
             {posting ? (
               <View style={styles.postingRow}>
-                <ActivityIndicator color="#fff" size="small" />
+                <ActivityIndicator color={Colors.white} size="small" />
                 <Text style={styles.postingText}>{postProgressText || 'Uploading & Sharing…'}</Text>
               </View>
             ) : (
               <View style={styles.postingRow}>
-                <AppIcon androidName="send" iosName="paperplane.fill" color="#fff" size={18} />
+                <AppIcon androidName="send" iosName="paperplane.fill" color={Colors.white} size={18} />
                 <Text style={styles.submitBtnText}>
                   {canPost
                     ? `Post ${selectedFiles.length} ${selectedFiles.length === 1 ? 'file' : 'files'} to Feed`
@@ -666,12 +666,12 @@ const styles = StyleSheet.create({
     gap: Spacing.two,
   },
   submitBtnText: {
-    color: '#fff',
+    color: Colors.white,
     fontSize: TextScale.sm,
     fontWeight: '800',
   },
   postingText: {
-    color: '#fff',
+    color: Colors.white,
     fontSize: TextScale.sm,
     fontWeight: '700',
   },

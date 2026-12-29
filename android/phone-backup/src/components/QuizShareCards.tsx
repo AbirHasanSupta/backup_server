@@ -5,7 +5,7 @@ import ViewShot, { captureRef } from 'react-native-view-shot';
 import * as FileSystem from 'expo-file-system';
 
 import { AppIcon } from '@/components/AppIcon';
-import { Colors, Radius, Spacing, TextScale } from '@/constants/theme';
+import { Colors, ColorSchemes, Radius, Spacing, TextScale } from '@/constants/theme';
 import { formatCaptureDateTime } from '@/utils/dateFormat';
 
 export const QUIZ_CARD_WIDTH = 360;
@@ -377,11 +377,11 @@ const cardStyles = StyleSheet.create({
   },
   optionBtnCorrect: {
     backgroundColor: 'rgba(34,197,94,0.35)',
-    borderColor: '#22c55e',
+    borderColor: Colors.success,
   },
   optionBtnWrong: {
     backgroundColor: 'rgba(239,68,68,0.35)',
-    borderColor: '#ef4444',
+    borderColor: Colors.error,
   },
   optionText: {
     color: Colors.onMedia,
@@ -398,10 +398,10 @@ const cardStyles = StyleSheet.create({
     fontWeight: '700',
   },
   feedbackCorrect: {
-    color: '#4ade80',
+    color: ColorSchemes.dark.success,
   },
   feedbackWrong: {
-    color: '#f87171',
+    color: ColorSchemes.dark.error,
   },
   feedbackDate: {
     fontSize: TextScale.xs,

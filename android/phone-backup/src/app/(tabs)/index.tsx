@@ -40,7 +40,7 @@ import {
   getConnectionMode,
   formatHostForUrl,
 } from '../../../settings';
-import { AppColors, Spacing, Radius, TextScale, BottomTabInset, Shadows } from '@/constants/theme';
+import { Colors, AppColors, Spacing, Radius, TextScale, BottomTabInset, Shadows } from '@/constants/theme';
 import { SyncProgressRing, SyncPhase } from '@/components/SyncProgressRing';
 import { StatCard } from '@/components/StatCard';
 import { AppIcon } from '@/components/AppIcon';
@@ -1124,7 +1124,7 @@ export default function HomeScreen() {
                           : { backgroundColor: colors.surfaceSoft, borderColor: colors.surfaceBorder },
                     ]}
                   >
-                    {active && <AppIcon androidName="check" iosName="checkmark" color="#fff" size={12} />}
+                    {active && <AppIcon androidName="check" iosName="checkmark" color={Colors.white} size={12} />}
                   </View>
                   <Text
                     style={[
@@ -1312,7 +1312,7 @@ const createStyles = (colors: AppColors) => StyleSheet.create({
     opacity: 1,
   },
   syncBtnForceHint: {
-    backgroundColor: '#C2410C',
+    backgroundColor: Colors.forceStopOrange,
     opacity: 1,
   },
   syncBtnInner: {
@@ -1384,7 +1384,7 @@ const createStyles = (colors: AppColors) => StyleSheet.create({
     borderRadius: Radius.full,
   },
   noticeActionText: {
-    color: '#FFFFFF',
+    color: Colors.white,
     fontSize: TextScale.xs,
     fontWeight: '800',
   },
@@ -1514,6 +1514,6 @@ const createStyles = (colors: AppColors) => StyleSheet.create({
   modalConfirmText: {
     fontSize: TextScale.sm,
     fontWeight: '800',
-    color: '#fff',
+    color: Colors.white,
   },
 });

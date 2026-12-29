@@ -75,6 +75,7 @@ import {
   setP2PEnabled,
   getPairedPeers,
   removePairedPeer,
+  getLocalPeerIdentity,
 } from '../../../p2pSettings';
 import { startP2PServer, stopP2PServer, getP2PServerStatus } from '../../../p2pServer';
 import { AppIcon } from '@/components/AppIcon';
@@ -127,6 +128,7 @@ export default function SettingsScreen() {
   const [pullRefreshing, setPullRefreshing] = useState(false);
   const [p2pEnabled, setP2PEnabledState] = useState(true);
   const [p2pStatus, setP2PStatus] = useState<any>({ running: false, port: 8088 });
+  const [localPeer, setLocalPeer] = useState<{ deviceName?: string; username?: string } | null>(null);
   const [pairedPeers, setPairedPeersState] = useState<any[]>([]);
   const [p2pDiscoveryVisible, setP2PDiscoveryVisible] = useState(false);
   const [confirmPeer, setConfirmPeer] = useState<{ id: string; label?: string } | null>(null);
@@ -248,14 +250,16 @@ export default function SettingsScreen() {
       getConnectionMode(),
     ]);
     try {
-      const [p2pOn, peers, status] = await Promise.all([
+      const [p2pOn, peers, status, identity] = await Promise.all([
         isP2PEnabled(),
         getPairedPeers(),
         getP2PServerStatus(),
+        getLocalPeerIdentity().catch(() => null),
       ]);
       setP2PEnabledState(p2pOn);
       setPairedPeersState(peers || []);
       setP2PStatus(status || { running: false, port: 8088 });
+      setLocalPeer(identity);
     } catch {}
     setServerIpState(ip);
     setServerPortState(String(port));
@@ -1090,7 +1094,7 @@ export default function SettingsScreen() {
                 <Text style={styles.toggleLabel}>Local Wi-Fi P2P</Text>
                 <Text style={styles.toggleSub}>
                   {p2pEnabled
-                    ? `Active on port ${p2pStatus?.port || 8088}. Connect phone-to-phone (desktop server is unavailable).`
+                    ? `Active on port ${p2pStatus?.port || 8088}${localPeer?.deviceName ? ` · This phone: ${localPeer.username ? `${localPeer.username} (${localPeer.deviceName})` : localPeer.deviceName}` : ''}`
                     : 'Disabled. Devices communicate through desktop server only.'}
                 </Text>
               </View>

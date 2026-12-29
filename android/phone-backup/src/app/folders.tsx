@@ -40,6 +40,7 @@ export default function FoldersScreen() {
   const styles = useMemo(() => createStyles(colors), [colors]);
 
   const [folders, setFolders] = useState<Folder[]>([]);
+  const [unreadableUris, setUnreadableUris] = useState<Set<string>>(new Set());
   const [selectedTypes, setSelectedTypes] = useState<string[]>(['all']);
   const [refreshing, setRefreshing] = useState<string | null>(null);
   const [pullRefreshing, setPullRefreshing] = useState(false);
@@ -99,6 +100,22 @@ export default function FoldersScreen() {
     const [f, t] = await Promise.all([getFolders(), getFileTypes()]);
     setFolders(f);
     setSelectedTypes(t);
+    // Probe SAF folder readability in background so revoked permissions surface clearly
+    if (Array.isArray(f) && f.length > 0 && FileSystem.StorageAccessFramework?.readDirectoryAsync) {
+      const checks = await Promise.all(
+        f.map(async (entry: Folder) => {
+          try {
+            await FileSystem.StorageAccessFramework.readDirectoryAsync(entry.uri);
+            return null;
+          } catch {
+            return entry.uri;
+          }
+        }),
+      );
+      setUnreadableUris(new Set(checks.filter((u): u is string => Boolean(u))));
+    } else {
+      setUnreadableUris(new Set());
+    }
   }, []);
 
   const handlePullRefresh = useCallback(async () => {
@@ -302,7 +319,13 @@ export default function FoldersScreen() {
                 style={item.uri === refreshing ? styles.refreshingCard : undefined}
                 accessibilityState={{ busy: item.uri === refreshing }}
               >
-                <FolderCard folder={item} onRemove={handleRemove} onRefresh={handleRefresh} refreshDisabled={isOffline} />
+                <FolderCard
+                  folder={item}
+                  onRemove={handleRemove}
+                  onRefresh={handleRefresh}
+                  refreshDisabled={isOffline}
+                  permissionLost={unreadableUris.has(item.uri)}
+                />
               </View>
             </AnimatedListItem>
           )}

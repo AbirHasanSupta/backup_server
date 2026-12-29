@@ -46,9 +46,11 @@ const lightColors = {
 
   accentPurple: '#8B5CF6',
   accentPink: '#EC4899',
+  heartPink: '#FF2D55',
   accentAmber: '#F59E0B',
   accentCyan: '#06B6D4',
   accentEmerald: '#10B981',
+  forceStopOrange: '#C2410C',
 } as const;
 
 export type AppColors = Record<keyof typeof lightColors, string>;
@@ -99,9 +101,11 @@ const darkColors: AppColors = {
 
   accentPurple: '#A78BFA',
   accentPink: '#F472B6',
+  heartPink: '#FF2D55',
   accentAmber: '#FBBF24',
   accentCyan: '#22D3EE',
   accentEmerald: '#34D399',
+  forceStopOrange: '#EA580C',
 } as const;
 
 export type ThemeMode = 'system' | 'light' | 'dark';

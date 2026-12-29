@@ -768,7 +768,7 @@ export default function SavedReelsScreen() {
                 s.gridSelectCircle,
                 isSelected
                   ? { backgroundColor: colors.primary, borderColor: colors.primary }
-                  : { backgroundColor: 'rgba(0,0,0,0.45)', borderColor: '#FFFFFF' },
+                  : { backgroundColor: 'rgba(0,0,0,0.45)', borderColor: Colors.white },
               ]}
             >
               {isSelected ? (
@@ -777,25 +777,25 @@ export default function SavedReelsScreen() {
             </View>
           ) : item.is_repost ? (
             <View style={s.gridPillBadge}>
-              <AppIcon androidName="repeat" iosName="arrow.2.squarepath" color="#38BDF8" size={12} />
+              <AppIcon androidName="repeat" iosName="arrow.2.squarepath" color={Colors.accentCyan} size={12} />
             </View>
           ) : activeSegment === 'history' ? (
             <View style={s.gridHistoryBadge}>
-              <AppIcon androidName="history" iosName="clock.arrow.circlepath" color="#A78BFA" size={13} />
+              <AppIcon androidName="history" iosName="clock.arrow.circlepath" color={Colors.accentPurple} size={13} />
             </View>
           ) : <View />}
 
           {!selectionMode && activeSegment === 'saved' ? (
             <View style={s.gridSavedBadge}>
-              <AppIcon androidName="bookmark" iosName="bookmark.fill" color="#FBBF24" size={13} />
+              <AppIcon androidName="bookmark" iosName="bookmark.fill" color={Colors.accentAmber} size={13} />
             </View>
           ) : !selectionMode && activeSegment === 'liked' ? (
             <View style={s.gridLikedBadge}>
-              <AppIcon androidName="favorite" iosName="heart.fill" color="#FF2D55" size={13} />
+              <AppIcon androidName="favorite" iosName="heart.fill" color={Colors.heartPink} size={13} />
             </View>
           ) : !selectionMode && activeSegment === 'reposts' ? (
             <View style={s.gridRepostBadge}>
-              <AppIcon androidName="repeat" iosName="arrow.2.squarepath" color="#38BDF8" size={13} />
+              <AppIcon androidName="repeat" iosName="arrow.2.squarepath" color={Colors.accentCyan} size={13} />
             </View>
           ) : !selectionMode ? (
             <TouchableOpacity
@@ -957,13 +957,13 @@ export default function SavedReelsScreen() {
                 <AppIcon
                   androidName={seg.androidIcon}
                   iosName={seg.iosIcon}
-                  color={isActive ? '#FFFFFF' : colors.textSecondary}
+                  color={isActive ? Colors.white : colors.textSecondary}
                   size={15}
                 />
                 <Text
                   style={[
                     s.segmentTabText,
-                    { color: isActive ? '#FFFFFF' : colors.textSecondary },
+                    { color: isActive ? Colors.white : colors.textSecondary },
                     isActive && s.segmentTabTextActive,
                   ]}
                   numberOfLines={1}
@@ -984,7 +984,7 @@ export default function SavedReelsScreen() {
                     <Text
                       style={[
                         s.segmentCountText,
-                        { color: isActive ? '#FFFFFF' : colors.primary },
+                        { color: isActive ? Colors.white : colors.primary },
                       ]}
                     >
                       {count}
@@ -1431,7 +1431,7 @@ const s = StyleSheet.create({
     flex: 1,
     height: (SCREEN_W / 2 - Spacing.three * 1.5) * 1.55,
     borderRadius: Radius.lg,
-    backgroundColor: '#1E1E1E',
+    backgroundColor: Colors.dark.backgroundElement,
     overflow: 'hidden',
     position: 'relative',
     ...Shadows.card,
@@ -1440,7 +1440,7 @@ const s = StyleSheet.create({
     ...StyleSheet.absoluteFill,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#181818',
+    backgroundColor: Colors.mediaBg,
   },
   gridTopRow: {
     flexDirection: 'row',

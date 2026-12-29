@@ -301,7 +301,7 @@ export function FeedCard<T extends FeedCardItem>({
                     pointerEvents="none"
                     style={[styles.heartOverlay, heartAnimStyle]}
                   >
-                    <AppIcon androidName="favorite" iosName="heart.fill" color="#FF2D55" size={76} />
+                    <AppIcon androidName="favorite" iosName="heart.fill" color={Colors.heartPink} size={76} />
                   </Animated.View>
                 )}
               </TouchableOpacity>

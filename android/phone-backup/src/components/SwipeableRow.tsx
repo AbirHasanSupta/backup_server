@@ -1,3 +1,4 @@
+import { Colors } from '@/constants/theme';
 import React, { useCallback, useMemo } from 'react';
 import { View, Text, StyleSheet } from 'react-native';
 import Animated, {
@@ -137,13 +138,13 @@ export function SwipeableRow({
     <View style={styles.container}>
       {onSwipeRight && (
         <Animated.View style={[styles.leftAction, { backgroundColor: resolvedLeftColor }, leftActionStyle]}>
-          <AppIcon androidName={leftIcon} iosName={leftIosIcon} color="#fff" size={22} />
+          <AppIcon androidName={leftIcon} iosName={leftIosIcon} color={Colors.white} size={22} />
           <Text style={styles.actionLabel}>{leftLabel}</Text>
         </Animated.View>
       )}
       {onSwipeLeft && (
         <Animated.View style={[styles.rightAction, { backgroundColor: resolvedRightColor }, rightActionStyle]}>
-          <AppIcon androidName={rightIcon} iosName={rightIosIcon} color="#fff" size={22} />
+          <AppIcon androidName={rightIcon} iosName={rightIosIcon} color={Colors.white} size={22} />
           <Text style={styles.actionLabel}>{rightLabel}</Text>
         </Animated.View>
       )}
@@ -186,7 +187,7 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   actionLabel: {
-    color: '#fff',
+    color: Colors.white,
     fontSize: 10,
     fontWeight: '700',
     textTransform: 'uppercase',
