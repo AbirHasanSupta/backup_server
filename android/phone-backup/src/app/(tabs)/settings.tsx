@@ -48,12 +48,15 @@ import {
   parseServerAddress,
   formatHostForUrl,
   isPrivateNetworkAddress,
+  DEFAULT_NOTIFICATION_PREFS,
+  getNotificationPrefs,
+  setNotificationPref,
 } from '../../../settings';
 import { hapticMedium, hapticLight, hapticSuccess, hapticError } from '@/utils/haptics';
 import { registerBackgroundTask, runSync, getCurrentSyncState } from '../../../backgroundTask';
 import { connectToServer } from '../../../connectToServer';
 import { checkDeviceConnection } from '../../../uploader';
-import { updateUsernameOnServer } from '../../../downloader';
+import { updateUsernameOnServer, getGoogleDriveApiKey, saveGoogleDriveApiKey } from '../../../downloader';
 import { setServerAvailable } from '../../../connectionMode';
 import { AppColors, Spacing, Radius, TextScale, BottomTabInset, Shadows } from '@/constants/theme';
 import { ServerDiscoverySheet } from '@/components/ServerDiscoverySheet';
@@ -121,6 +124,13 @@ export default function SettingsScreen() {
   const [confirmServer, setConfirmServer] = useState<any | null>(null);
   const [confirmRefreshAll, setConfirmRefreshAll] = useState(false);
   const [cacheSizeLabel, setCacheSizeLabel] = useState<string | null>(null);
+  const [serverLatencyMs, setServerLatencyMs] = useState<number | null>(null);
+  const [serverVersion, setServerVersion] = useState<string | null>(null);
+  const [testingHealth, setTestingHealth] = useState(false);
+  const [driveApiKey, setDriveApiKeyState] = useState('');
+  const [showDriveKey, setShowDriveKey] = useState(false);
+  const [savingDriveKey, setSavingDriveKey] = useState(false);
+  const [notifPrefs, setNotifPrefs] = useState(DEFAULT_NOTIFICATION_PREFS);
 
   type ServerStatus = 'connected' | 'disconnected' | 'unknown' | 'checking';
   const [serverStatus, setServerStatus] = useState<ServerStatus>('unknown');
@@ -140,28 +150,75 @@ export default function SettingsScreen() {
     topInset: insets.top,
   });
 
-  const checkServer = useCallback(async () => {
+  const checkServer = useCallback(async (opts?: { toast?: boolean }) => {
     const ip = await getServerIp();
-    if (!ip) { setServerStatus('unknown'); void setServerAvailable(false); return; }
-
-    const snapshot = await getCurrentSyncState().catch(() => null);
-    if (snapshot?.active) {
-      setServerStatus('connected');
+    const port = (await getServerPort()) || 8000;
+    if (!ip) {
+      setServerStatus('unknown');
+      setServerLatencyMs(null);
+      setServerVersion(null);
+      void setServerAvailable(false);
+      if (opts?.toast) showToast({ type: 'info', message: 'Set a server address first.' });
       return;
     }
 
-    setServerStatus(prev => (prev === 'connected' ? prev : 'checking'));
+    const pingHealth = async (signal: AbortSignal) => {
+      const start = Date.now();
+      const hostTarget = formatHostForUrl(ip);
+      const res = await fetch(`http://${hostTarget}:${port}/ping`, { signal });
+      const latency = Math.max(1, Date.now() - start);
+      if (!res.ok) return null;
+      const data = await res.json().catch(() => null);
+      return { latency, version: typeof data?.version === 'string' ? data.version : null };
+    };
+
+    if (!opts?.toast) {
+      const snapshot = await getCurrentSyncState().catch(() => null);
+      if (snapshot?.active) {
+        setServerStatus('connected');
+        return;
+      }
+    }
+
+    setServerStatus(prev => (prev === 'connected' && !opts?.toast ? prev : 'checking'));
+    if (opts?.toast) setTestingHealth(true);
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 5000);
     try {
-      const result = await checkDeviceConnection({ signal: controller.signal });
+      const [result, ping] = await Promise.all([
+        checkDeviceConnection({ signal: controller.signal }),
+        pingHealth(controller.signal).catch(() => null),
+      ]);
       clearTimeout(timeout);
-      setServerStatus(result.connected ? 'connected' : 'disconnected'); void setServerAvailable(result.connected);
+      setServerStatus(result.connected ? 'connected' : 'disconnected');
+      setServerLatencyMs(ping?.latency ?? null);
+      if (ping?.version) setServerVersion(ping.version);
+      void setServerAvailable(result.connected);
+      if (opts?.toast) {
+        if (result.connected) {
+          hapticSuccess();
+          showToast({
+            type: 'success',
+            message: ping?.latency ? `Connected · ${ping.latency} ms` : 'Server is reachable',
+          });
+        } else {
+          hapticError();
+          showToast({ type: 'error', message: 'Could not reach server. Check Wi-Fi or address.' });
+        }
+      }
     } catch {
       clearTimeout(timeout);
-      setServerStatus('disconnected'); void setServerAvailable(false);
+      setServerStatus('disconnected');
+      setServerLatencyMs(null);
+      void setServerAvailable(false);
+      if (opts?.toast) {
+        hapticError();
+        showToast({ type: 'error', message: 'Connection test timed out.' });
+      }
+    } finally {
+      if (opts?.toast) setTestingHealth(false);
     }
-  }, []);
+  }, [showToast]);
 
   const isOffline = serverStatus === 'disconnected' || serverStatus === 'unknown';
 
@@ -196,6 +253,12 @@ export default function SettingsScreen() {
     setServerNameState(name || '');
     setConnectionModeState(mode);
     setUsernameState(savedUsername || '');
+    getGoogleDriveApiKey()
+      .then((k) => setDriveApiKeyState(typeof k === 'string' ? k : ''))
+      .catch(() => {});
+    getNotificationPrefs()
+      .then((prefs) => setNotifPrefs(prefs))
+      .catch(() => {});
     getPreviewCacheStats()
       .then((stats) => setCacheSizeLabel(stats.formattedSize))
       .catch(() => setCacheSizeLabel(null));
@@ -657,6 +720,88 @@ export default function SettingsScreen() {
           />
         }
       >
+        <Animated.View entering={FadeInDown.duration(300).delay(60)}>
+          <SettingsCard styles={styles}>
+            <View style={styles.healthRow}>
+              <View
+                style={[
+                  styles.healthIconWrap,
+                  {
+                    backgroundColor:
+                      serverStatus === 'connected'
+                        ? colors.successSoft
+                        : serverStatus === 'checking'
+                          ? colors.warningSoft
+                          : serverStatus === 'disconnected'
+                            ? colors.errorSoft
+                            : colors.surfaceSoft,
+                  },
+                ]}
+              >
+                <AppIcon
+                  androidName={
+                    serverStatus === 'connected'
+                      ? 'cloud_done'
+                      : serverStatus === 'checking'
+                        ? 'sync'
+                        : serverStatus === 'disconnected'
+                          ? 'cloud_off'
+                          : 'cloud_queue'
+                  }
+                  iosName={
+                    serverStatus === 'connected'
+                      ? 'checkmark.icloud.fill'
+                      : serverStatus === 'checking'
+                        ? 'arrow.triangle.2.circlepath'
+                        : serverStatus === 'disconnected'
+                          ? 'xmark.icloud.fill'
+                          : 'icloud'
+                  }
+                  color={
+                    serverStatus === 'connected'
+                      ? colors.success
+                      : serverStatus === 'checking'
+                        ? colors.warning
+                        : serverStatus === 'disconnected'
+                          ? colors.error
+                          : colors.textMuted
+                  }
+                  size={22}
+                />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.healthTitle}>
+                  {serverStatus === 'connected'
+                    ? (serverName || serverIp || 'Server connected')
+                    : serverStatus === 'checking'
+                      ? 'Checking server…'
+                      : serverStatus === 'disconnected'
+                        ? 'Server unreachable'
+                        : 'No server configured'}
+                </Text>
+                <Text style={styles.healthMeta} numberOfLines={1}>
+                  {[
+                    connectionMode === 'private-network' ? 'Private Network' : 'Local Wi-Fi',
+                    serverLatencyMs != null ? `${serverLatencyMs} ms` : null,
+                    serverVersion ? `v${serverVersion}` : null,
+                  ].filter(Boolean).join(' · ')}
+                </Text>
+              </View>
+            </View>
+            <AnimatedPressable
+              style={[styles.outlineBtn, { marginTop: Spacing.two }]}
+              onPress={() => { hapticLight(); void checkServer({ toast: true }); }}
+              disabled={testingHealth}
+              scaleDown={0.96}
+              accessibilityRole="button"
+              accessibilityLabel="Test connection to backup server"
+            >
+              <AppIcon androidName="network_check" iosName="antenna.radiowaves.left.and.right" color={colors.primary} size={17} />
+              <Text style={styles.outlineBtnText}>{testingHealth ? 'Testing…' : 'Test connection'}</Text>
+            </AnimatedPressable>
+          </SettingsCard>
+        </Animated.View>
+
         <Animated.View entering={FadeInDown.duration(300).delay(100)}>
           <View style={styles.sectionHeaderRow}>
             <SectionHeader title="Server connection" styles={styles} />
@@ -1199,6 +1344,106 @@ export default function SettingsScreen() {
           </SettingsCard>
         </Animated.View>
 
+        <Animated.View entering={FadeInDown.duration(300).delay(425)}>
+          <SectionHeader title="Notifications" styles={styles} />
+          <SettingsCard styles={styles}>
+            {([
+              { key: 'memories', label: 'On This Day memories', sub: 'Daily throwback reminders', android: 'auto_awesome', ios: 'sparkles' },
+              { key: 'flashback', label: 'Surprise flashbacks', sub: 'Occasional rediscovered moments', android: 'history_toggle_off', ios: 'clock.arrow.circlepath' },
+              { key: 'streakRisk', label: 'Streak reminders', sub: 'Evening nudge to keep your streak alive', android: 'local_fire_department', ios: 'flame.fill' },
+              { key: 'recap', label: 'Monthly recap ready', sub: 'When a new Rewind Reel finishes rendering', android: 'movie', ios: 'film.fill' },
+              { key: 'newShares', label: 'New shared posts', sub: 'When friends share photos or reels with you', android: 'dynamic_feed', ios: 'bell.badge.fill' },
+            ] as const).map((item, idx) => (
+              <React.Fragment key={item.key}>
+                {idx > 0 && <View style={styles.divider} />}
+                <View style={styles.toggleRow}>
+                  <View style={styles.toggleIcon}>
+                    <AppIcon androidName={item.android} iosName={item.ios} color={colors.primary} size={18} />
+                  </View>
+                  <View style={styles.toggleInfo}>
+                    <Text style={styles.toggleLabel}>{item.label}</Text>
+                    <Text style={styles.toggleSub}>{item.sub}</Text>
+                  </View>
+                  <Switch
+                    value={notifPrefs[item.key]}
+                    onValueChange={(val) => {
+                      hapticLight();
+                      setNotifPrefs((prev) => ({ ...prev, [item.key]: val }));
+                      void setNotificationPref(item.key, val).catch(() => {});
+                    }}
+                    trackColor={{ false: colors.surfaceBorder, true: colors.primary }}
+                    thumbColor={colors.white}
+                    accessibilityLabel={`Toggle ${item.label.toLowerCase()} notifications`}
+                  />
+                </View>
+              </React.Fragment>
+            ))}
+          </SettingsCard>
+        </Animated.View>
+
+        <Animated.View entering={FadeInDown.duration(300).delay(440)}>
+          <SectionHeader title="Google Drive" styles={styles} />
+          <SettingsCard styles={styles}>
+            <FieldLabel text="Drive API key (optional)" styles={styles} />
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: Spacing.two }}>
+              <TextInput
+                style={[styles.textInput, { flex: 1, marginBottom: 0 }]}
+                value={driveApiKey}
+                onChangeText={setDriveApiKeyState}
+                placeholder="AIza..."
+                placeholderTextColor={colors.textMuted}
+                secureTextEntry={!showDriveKey}
+                autoCapitalize="none"
+                autoCorrect={false}
+                accessibilityLabel="Google Drive API key"
+              />
+              <TouchableOpacity
+                onPress={() => { hapticLight(); setShowDriveKey((v) => !v); }}
+                style={styles.removeSavedBtn}
+                hitSlop={8}
+                accessibilityRole="button"
+                accessibilityLabel={showDriveKey ? 'Hide Google Drive API key' : 'Show Google Drive API key'}
+              >
+                <AppIcon
+                  androidName={showDriveKey ? 'visibility_off' : 'visibility'}
+                  iosName={showDriveKey ? 'eye.slash' : 'eye'}
+                  color={colors.textSecondary}
+                  size={20}
+                />
+              </TouchableOpacity>
+            </View>
+            <Text style={styles.hintText}>
+              Used to browse public Google Drive folders in Library even without a desktop server.
+            </Text>
+            <AnimatedPressable
+              style={[styles.primaryBtn, { marginTop: Spacing.two }]}
+              disabled={savingDriveKey}
+              scaleDown={0.96}
+              accessibilityRole="button"
+              accessibilityLabel="Save Google Drive API key"
+              onPress={async () => {
+                setSavingDriveKey(true);
+                try {
+                  await saveGoogleDriveApiKey(driveApiKey.trim());
+                  hapticSuccess();
+                  showToast({
+                    type: 'success',
+                    message: driveApiKey.trim() ? 'Google Drive API key saved' : 'Google Drive API key cleared',
+                  });
+                } catch {
+                  hapticError();
+                  showToast({ type: 'error', message: 'Could not save Google Drive API key.' });
+                } finally {
+                  setSavingDriveKey(false);
+                }
+              }}
+            >
+              <AppIcon androidName="check" iosName="checkmark" color={colors.white} size={18} />
+              <Text style={styles.primaryBtnText}>{savingDriveKey ? 'Saving…' : 'Save API key'}</Text>
+            </AnimatedPressable>
+          </SettingsCard>
+        </Animated.View>
+
         <Animated.View entering={FadeInDown.duration(300).delay(450)}>
           <SectionHeader title="Background & Reliability" styles={styles} />
           <SettingsCard styles={styles}>
@@ -1643,5 +1888,28 @@ const createStyles = (colors: AppColors) => StyleSheet.create({
   },
   removeSavedBtn: {
     padding: 6,
+  },
+  healthRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.three,
+  },
+  healthIconWrap: {
+    width: 44,
+    height: 44,
+    borderRadius: Radius.lg,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  healthTitle: {
+    fontSize: TextScale.base,
+    fontWeight: '800',
+    color: colors.text,
+  },
+  healthMeta: {
+    fontSize: TextScale.xs,
+    fontWeight: '600',
+    color: colors.textMuted,
+    marginTop: 2,
   },
 });

@@ -36,6 +36,7 @@ import {
   setLastFlashbackNotifiedAt,
   getLastRecapNotifiedMonth,
   setLastRecapNotifiedMonth,
+  getNotificationPrefs,
 } from '../../settings';
 import { getTodaysMemories, getRandomFlashback, generateRewindReel, getRewindReelStatus } from '../../downloader';
 import { connectWebSocket, disconnectWebSocket } from '../../websocketClient';
@@ -58,6 +59,8 @@ export const unstable_settings = {
 };
 
 async function checkAndNotifyMemories() {
+  const prefs = await getNotificationPrefs();
+  if (!prefs.memories) return;
   // Phone local calendar day — never UTC via toISOString (wrong near midnight in +TZ).
   const todayStr = streakTodayStr();
   const lastNotified = await getLastMemoryNotifiedDate();
@@ -78,6 +81,8 @@ const FLASHBACK_MIN_INTERVAL_DAYS = 2;
 const FLASHBACK_MAX_INTERVAL_DAYS = 5;
 
 async function checkAndNotifyFlashback() {
+  const prefs = await getNotificationPrefs();
+  if (!prefs.flashback) return;
   const lastNotifiedAt = await getLastFlashbackNotifiedAt();
   const thresholdDays = FLASHBACK_MIN_INTERVAL_DAYS +
     Math.random() * (FLASHBACK_MAX_INTERVAL_DAYS - FLASHBACK_MIN_INTERVAL_DAYS);
@@ -104,6 +109,8 @@ function previousMonthKey(now: Date): { year: number; month: number; key: string
 }
 
 async function checkAndNotifyRecap() {
+  const prefs = await getNotificationPrefs();
+  if (!prefs.recap) return;
   const { year, month, key } = previousMonthKey(new Date());
   const lastNotified = await getLastRecapNotifiedMonth();
   if (lastNotified === key) return;
@@ -130,6 +137,8 @@ async function checkAndNotifyRecap() {
 }
 
 async function checkAndNotifyStreakRisk() {
+  const prefs = await getNotificationPrefs();
+  if (!prefs.streakRisk) return;
   const todayStr = streakTodayStr();
   const lastNotified = await getLastStreakRiskNotifiedDate();
   if (lastNotified === todayStr) return;

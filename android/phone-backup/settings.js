@@ -30,7 +30,32 @@ const KEYS = {
   USERNAME: 'username',
   RECOVERY_SYNC_PENDING: 'recovery_sync_pending',
   UPLOAD_CACHE_INITIALIZED: 'upload_cache_initialized',
+  NOTIFICATION_PREFS: 'notification_prefs_v1',
 };
+
+export const DEFAULT_NOTIFICATION_PREFS = {
+  memories: true,
+  flashback: true,
+  streakRisk: true,
+  recap: true,
+  newShares: true,
+};
+
+export async function getNotificationPrefs() {
+  const raw = await AsyncStorage.getItem(KEYS.NOTIFICATION_PREFS);
+  const parsed = safeJsonParse(raw, null);
+  return {
+    ...DEFAULT_NOTIFICATION_PREFS,
+    ...(parsed && typeof parsed === 'object' ? parsed : {}),
+  };
+}
+
+export async function setNotificationPref(key, enabled) {
+  const current = await getNotificationPrefs();
+  const next = { ...current, [key]: Boolean(enabled) };
+  await AsyncStorage.setItem(KEYS.NOTIFICATION_PREFS, JSON.stringify(next));
+  return next;
+}
 
 export async function getLastMemoryNotifiedDate() { return (await AsyncStorage.getItem(KEYS.LAST_MEMORY_NOTIFIED_DATE)) || ''; }
 export async function setLastMemoryNotifiedDate(dateStr) { await AsyncStorage.setItem(KEYS.LAST_MEMORY_NOTIFIED_DATE, dateStr); }

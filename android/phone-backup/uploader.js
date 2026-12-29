@@ -8,6 +8,7 @@ import {
   getUsername,
   setUsername,
   getConnectionMode,
+  getNotificationPrefs,
   resolveReachableServer,
   applyServerUploadCacheRecovery,
   saveServerProfile,
@@ -345,6 +346,8 @@ function removedDeviceError() {
  */
 export async function checkAndNotifyNewShares() {
   try {
+    const prefs = await getNotificationPrefs();
+    if (prefs?.newShares === false) return;
     const { posts } = await getPendingShareNotifications();
     if (!Array.isArray(posts) || posts.length === 0) return;
     for (const post of posts) {
