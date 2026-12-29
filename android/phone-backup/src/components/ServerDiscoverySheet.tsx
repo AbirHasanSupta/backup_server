@@ -13,6 +13,7 @@ import {
   Platform,
 } from 'react-native';
 import Animated, {
+  cancelAnimation,
   useSharedValue,
   useAnimatedStyle,
   withSpring,
@@ -92,6 +93,7 @@ export function ServerDiscoverySheet({ visible, onSelect, onClose }: Props) {
     mountedRef.current = true;
     selectingRef.current = false;
     if (visible) {
+      cancelAnimation(translateY);
       translateY.value = 0;
     }
     return () => {
@@ -106,6 +108,7 @@ export function ServerDiscoverySheet({ visible, onSelect, onClose }: Props) {
     () =>
       Gesture.Pan()
         .enabled(!selecting)
+        .activeOffsetY([6, 9999])
         .onUpdate((e) => {
           if (e.translationY > 0) {
             translateY.value = e.translationY;

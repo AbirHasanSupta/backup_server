@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import Constants from 'expo-constants';
 import { Image } from 'expo-image';
 import { AppIcon } from '@/components/AppIcon';
 import { Radius, Spacing, TextScale } from '@/constants/theme';
@@ -37,10 +38,22 @@ try {
   NativeMarker = null;
 }
 
+const HAS_ANDROID_GOOGLE_MAPS_KEY = Boolean(
+  (Constants.expoConfig?.android as any)?.config?.googleMaps?.apiKey ||
+  (Constants.expoConfig?.extra as any)?.googleMapsApiKey,
+);
+
+const CAN_USE_NATIVE_MAP = Boolean(
+  NativeMapView &&
+  NativeMarker &&
+  (Platform.OS !== 'android' || HAS_ANDROID_GOOGLE_MAPS_KEY),
+);
+
 /**
- * Interactive native MapView powered by react-native-maps, with a graceful
- * static map + offline fallback card when running in an older build without
- * the native maps module linked.
+ * Interactive native MapView powered by react-native-maps (iOS, or Android when
+ * a Google Maps API key is configured in app.json). Falls back safely to an
+ * OpenStreetMap static preview + offline card when no Android Maps key is set
+ * so release APKs never crash with IllegalStateException on mount.
  */
 export function TripMapCard({
   centerLat,
@@ -82,7 +95,7 @@ export function TripMapCard({
     );
   }
 
-  if (NativeMapView && NativeMarker) {
+  if (CAN_USE_NATIVE_MAP && NativeMapView && NativeMarker) {
     return (
       <View
         style={[
@@ -140,6 +153,10 @@ export function TripMapCard({
           <View style={styles.pinOverlay}>
             <AppIcon androidName="place" iosName="mappin.circle.fill" color={colors.error} size={28} />
           </View>
+          <View style={[styles.openHintPill, { backgroundColor: colors.surface, borderColor: colors.surfaceBorder }]}>
+            <AppIcon androidName="open_in_new" iosName="arrow.up.right.square" color={colors.primary} size={12} />
+            <Text style={[styles.openHintText, { color: colors.text }]}>Open in Maps</Text>
+          </View>
         </>
       ) : (
         <View style={styles.fallback}>
@@ -169,6 +186,22 @@ const styles = StyleSheet.create({
     position: 'absolute',
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  openHintPill: {
+    position: 'absolute',
+    right: Spacing.two,
+    bottom: Spacing.two,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: Spacing.two + 2,
+    paddingVertical: 4,
+    borderRadius: Radius.full,
+    borderWidth: 1,
+  },
+  openHintText: {
+    fontSize: 10,
+    fontWeight: '700',
   },
   fallback: {
     alignItems: 'center',
