@@ -473,6 +473,7 @@ export default function SettingsScreen() {
       ]);
 
       setServerNameState(discoveredName || cleanIp);
+      setCertFingerprintState('');
       const updatedSaved = await getSavedServers();
       setSavedServers(updatedSaved);
 

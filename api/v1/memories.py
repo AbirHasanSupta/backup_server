@@ -148,7 +148,7 @@ async def get_wrapped(
 async def get_quiz(
     device_id: str,
     count: int = Query(10, ge=1, le=25),
-    media_type: str = Query("all"),
+    media_type: str = Query("photo"),
     authorization: str = Header(None),
     token: str = Query(None),
 ):

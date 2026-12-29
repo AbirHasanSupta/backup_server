@@ -54,10 +54,33 @@ export function TripMapCard({
   const { colors } = useAppTheme();
   const [staticFailed, setStaticFailed] = useState(false);
 
-  const pinList: MapMarkerItem[] =
-    markers && markers.length > 0
-      ? markers
-      : [{ id: 'center', latitude: centerLat, longitude: centerLon, title }];
+  const validCoords = Number.isFinite(centerLat) && Number.isFinite(centerLon);
+  const pinList: MapMarkerItem[] = validCoords
+    ? (markers && markers.length > 0
+        ? markers.filter((m) => Number.isFinite(m.latitude) && Number.isFinite(m.longitude))
+        : [{ id: 'center', latitude: centerLat, longitude: centerLon, title }])
+    : [];
+
+  if (!validCoords || pinList.length === 0) {
+    return (
+      <View
+        style={[
+          styles.mapWrap,
+          { height, backgroundColor: colors.surfaceSoft, borderColor: colors.surfaceBorder },
+        ]}
+      >
+        <View style={styles.fallback}>
+          <View style={[styles.fallbackIcon, { backgroundColor: colors.primarySoft }]}>
+            <AppIcon androidName="map" iosName="map.fill" color={colors.primary} size={24} />
+          </View>
+          <Text style={[styles.fallbackTitle, { color: colors.text }]}>Location unavailable</Text>
+          <Text style={[styles.fallbackSub, { color: colors.textMuted }]}>
+            No valid GPS coordinates for this item
+          </Text>
+        </View>
+      </View>
+    );
+  }
 
   if (NativeMapView && NativeMarker) {
     return (

@@ -90,6 +90,8 @@ export default function WrappedScreen() {
     setLoading(true);
     setError(null);
     setActiveSlide(0);
+    setSelectedMonthIdx(null);
+    pagerRef.current?.scrollToOffset({ offset: 0, animated: false });
     try {
       const res = await getYearWrapped(targetYear);
       setStats(res);

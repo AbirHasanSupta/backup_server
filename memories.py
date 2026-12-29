@@ -1191,7 +1191,7 @@ def get_quiz_photos(source_type: str, source_key: str, count: int = 10) -> list[
     return random.sample(photo_pool, count)
 
 
-def get_quiz_round(device_id: str, count: int = QUIZ_DEFAULT_COUNT, media_type: str = "all") -> dict:
+def get_quiz_round(device_id: str, count: int = QUIZ_DEFAULT_COUNT, media_type: str = "photo") -> dict:
     shared_dirs = load_config().get("SHARED_DIRS", [])
     sources, _ = _shared_sources_for_device(device_id, shared_dirs)
     distinct_years = get_distinct_cap_years(sources)
@@ -1199,7 +1199,7 @@ def get_quiz_round(device_id: str, count: int = QUIZ_DEFAULT_COUNT, media_type: 
         return {"items": []}
 
     pool = get_quiz_photo_pool(sources)
-    mt = (media_type or "all").strip().lower()
+    mt = (media_type or "photo").strip().lower()
     if mt == "video":
         allowed = VIDEO_EXTS
     elif mt == "all":

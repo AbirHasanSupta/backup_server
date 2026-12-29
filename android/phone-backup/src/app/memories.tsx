@@ -1500,7 +1500,12 @@ export default function MemoriesScreen() {
             <View style={styles.centered}>
               <ActivityIndicator size="large" color={Colors.onMedia} />
               <Text style={[styles.loadingText, { color: Colors.onMedia }]}>Finding a surprise memory…</Text>
-              <TouchableOpacity style={[styles.closeBtn, { marginTop: Spacing.six }]} onPress={closeFlashback}>
+              <TouchableOpacity
+                style={[styles.closeBtn, { marginTop: Spacing.six }]}
+                onPress={closeFlashback}
+                accessibilityRole="button"
+                accessibilityLabel="Close flashback"
+              >
                 <AppIcon androidName="close" iosName="xmark" color={Colors.onMedia} size={24} />
               </TouchableOpacity>
             </View>
@@ -1510,7 +1515,12 @@ export default function MemoriesScreen() {
               <Text style={[styles.errorSubtext, { color: Colors.onMedia, marginTop: Spacing.three }]}>
                 {flashbackError || 'No flashback available yet.'}
               </Text>
-              <TouchableOpacity style={[styles.closeBtn, { marginTop: Spacing.six }]} onPress={closeFlashback}>
+              <TouchableOpacity
+                style={[styles.closeBtn, { marginTop: Spacing.six }]}
+                onPress={closeFlashback}
+                accessibilityRole="button"
+                accessibilityLabel="Close flashback"
+              >
                 <AppIcon androidName="close" iosName="xmark" color={Colors.onMedia} size={24} />
               </TouchableOpacity>
             </View>
