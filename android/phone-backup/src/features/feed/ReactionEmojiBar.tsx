@@ -135,6 +135,7 @@ export function ReactionEmojiBar({
         onRequestClose={() => setTrayVisible(false)}
       >
         <Pressable style={styles.trayBackdrop} onPress={() => setTrayVisible(false)}>
+          <Pressable onPress={() => {}}>
           <Animated.View
             entering={ZoomIn.springify().damping(16).stiffness(280)}
             exiting={FadeOut.duration(120)}
@@ -187,6 +188,7 @@ export function ReactionEmojiBar({
               );
             })}
           </Animated.View>
+          </Pressable>
         </Pressable>
       </Modal>
     </View>

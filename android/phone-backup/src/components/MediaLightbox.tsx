@@ -13,6 +13,7 @@ import {
 } from 'react-native';
 import { Image } from 'expo-image';
 import Animated, {
+  cancelAnimation,
   Extrapolation,
   interpolate,
   runOnJS,
@@ -192,6 +193,12 @@ const ZoomableSlide = React.memo(function ZoomableSlide({
       Gesture.Pan()
         .minPointers(1)
         .maxPointers(2)
+        .onStart(() => {
+          cancelAnimation(translateX);
+          cancelAnimation(translateY);
+          savedTx.value = translateX.value;
+          savedTy.value = translateY.value;
+        })
         .onUpdate((e) => {
           if (scale.value > 1.03) {
             const maxX = (SCREEN_W * (scale.value - 1)) / 2;
@@ -496,16 +503,24 @@ export function MediaLightbox({
     else if (chromeVisible) chromeOpacity.value = 1;
   }, [backdropOpacity, chromeOpacity, chromeVisible]);
 
-  const onViewableItemsChanged = useMemo(
-    () => ({ viewableItems }: { viewableItems: { index: number | null }[] }) => {
+  const itemsLengthRef = useRef(items.length);
+  const onIndexChangeRef = useRef(onIndexChange);
+  useEffect(() => {
+    itemsLengthRef.current = items.length;
+  }, [items.length]);
+  useEffect(() => {
+    onIndexChangeRef.current = onIndexChange;
+  }, [onIndexChange]);
+
+  const onViewableItemsChanged = useRef(
+    ({ viewableItems }: { viewableItems: { index: number | null }[] }) => {
       const idx = viewableItems[0]?.index;
-      if (typeof idx === 'number' && idx >= 0 && idx < items.length) {
+      if (typeof idx === 'number' && idx >= 0 && idx < itemsLengthRef.current) {
         setActiveIndex(idx);
-        onIndexChange?.(idx);
+        onIndexChangeRef.current?.(idx);
       }
     },
-    [items.length, onIndexChange],
-  );
+  ).current;
 
   const viewabilityConfig = useMemo(() => ({ itemVisiblePercentThreshold: 55 }), []);
 

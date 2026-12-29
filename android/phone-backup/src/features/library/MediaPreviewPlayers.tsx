@@ -217,7 +217,7 @@ function NativeVideoPreviewPlayer({
   const wasPlayingBeforeSeekRef = useRef(false);
 
   useEffect(() => {
-    if (isSeeking || !player.playing) return;
+    if (isSeeking || !isPlaying) return;
     const interval = setInterval(() => {
       safeMediaCall(() => {
         setPositionSec(player.currentTime || 0);
@@ -225,7 +225,7 @@ function NativeVideoPreviewPlayer({
       });
     }, 250);
     return () => clearInterval(interval);
-  }, [player, player.playing, isSeeking]);
+  }, [player, isPlaying, isSeeking]);
 
   const togglePlay = useCallback(() => {
     if (player.playing) {
@@ -280,9 +280,11 @@ function NativeVideoPreviewPlayer({
   const handleSeekEnd = useCallback(() => {
     const finalRatio = seekProgressRef.current;
     const dur = player.duration || 0;
-    const newTime = finalRatio * dur;
-    safeMediaCall(() => { player.currentTime = newTime; });
-    setPositionSec(newTime);
+    if (dur > 0) {
+      const newTime = finalRatio * dur;
+      safeMediaCall(() => { player.currentTime = newTime; });
+      setPositionSec(newTime);
+    }
     setIsSeeking(false);
     onSeekingChange?.(false);
     if (wasPlayingBeforeSeekRef.current) {

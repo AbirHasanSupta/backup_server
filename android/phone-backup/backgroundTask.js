@@ -1520,29 +1520,35 @@ async function persistentSyncLoop(taskDataArguments) {
           nextSleepMs = Math.max(baseDelay, 60000);
         } else if (schedule.due) {
           const chargingOnly = await getChargingOnlySync().catch(() => false);
-      if (chargingOnly) {
-        try {
-          const state = await Battery.getBatteryStateAsync();
-          const isPlugged =
-            state === Battery.BatteryState.CHARGING ||
-            state === Battery.BatteryState.FULL;
-          if (!isPlugged) {
-            console.log('[BackgroundTask] Sync skipped: Charging-only mode enabled.');
-            return emptySyncResult('charging_only');
+          let blockedByCharger = false;
+          if (chargingOnly) {
+            try {
+              const state = await Battery.getBatteryStateAsync();
+              const isPlugged =
+                state === Battery.BatteryState.CHARGING ||
+                state === Battery.BatteryState.FULL;
+              if (!isPlugged) {
+                console.log('[BackgroundTask] Sync skipped: Charging-only mode enabled.');
+                blockedByCharger = true;
+              }
+            } catch {
+              // Fail open if battery probe is unavailable on this device.
+            }
           }
-        } catch {
-          // Fail open if battery probe is unavailable on this device.
-        }
-      }
 
-      const ip = await getServerIp();
-          if (ip) {
-            await runSync(null, { isBackgroundFetch: true }).catch((err) =>
-              console.warn('[BackgroundTask] Auto sync failed:', err?.message)
-            );
-          } else {
+          if (blockedByCharger) {
             await updateIdleNotification();
             nextSleepMs = Math.max(baseDelay, 60000);
+          } else {
+            const ip = await getServerIp();
+            if (ip) {
+              await runSync(null, { isBackgroundFetch: true }).catch((err) =>
+                console.warn('[BackgroundTask] Auto sync failed:', err?.message)
+              );
+            } else {
+              await updateIdleNotification();
+              nextSleepMs = Math.max(baseDelay, 60000);
+            }
           }
         } else {
           await updateIdleNotification();

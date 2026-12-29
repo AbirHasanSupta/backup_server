@@ -309,6 +309,11 @@ function ReelCardBase<T extends ReelCardItem>({
     isPlayingRef.current = isPlaying;
   }, [isPlaying]);
 
+  const baseSpeedRef = useRef(baseSpeed);
+  useEffect(() => {
+    baseSpeedRef.current = baseSpeed;
+  }, [baseSpeed]);
+
   // Track active transitions to record watch session and reset player chrome
   useEffect(() => {
     if (isActive) {
@@ -334,7 +339,7 @@ function ReelCardBase<T extends ReelCardItem>({
       }
       setIsPlaying(false);
       setShow2x(false);
-      setSpeed(baseSpeed);
+      setSpeed(baseSpeedRef.current);
       onSpeedModeChangeRef.current?.(itemRef.current.reel_id, false);
       setIsSeeking(false);
       isSeekingRef.current = false;
@@ -342,7 +347,7 @@ function ReelCardBase<T extends ReelCardItem>({
       if (controlsTimer.current) clearTimeout(controlsTimer.current);
       setShowControls(false);
     }
-  }, [isActive, baseSpeed, flushWatchTelemetry]);
+  }, [isActive, flushWatchTelemetry]);
 
   // Real unmount cleanup ONLY (stable refs prevent false telemetry on like/save updates)
   useEffect(() => {

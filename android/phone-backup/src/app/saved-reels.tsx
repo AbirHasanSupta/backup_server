@@ -121,6 +121,10 @@ export default function SavedReelsScreen() {
   const router = useRouter();
 
   const [activeSegment, setActiveSegment] = useState<LibrarySegment>('saved');
+  const activeSegmentRef = useRef<LibrarySegment>('saved');
+  useEffect(() => {
+    activeSegmentRef.current = activeSegment;
+  }, [activeSegment]);
   const bulkSelectSupported = activeSegment === 'saved' || activeSegment === 'history';
   const selectionMode = bulkSelectSupported && selectedIds.size > 0;
 
@@ -209,7 +213,7 @@ export default function SavedReelsScreen() {
         setHistoryReels(deduped);
       }
 
-      const seg = targetSegment || activeSegment;
+      const seg = targetSegment || activeSegmentRef.current;
       const currentRes =
         seg === 'saved'
           ? savedRes
@@ -227,7 +231,7 @@ export default function SavedReelsScreen() {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [activeSegment, isNotOwnReel]);
+  }, [isNotOwnReel]);
 
   useEffect(() => {
     setUIPriorityMode(true);

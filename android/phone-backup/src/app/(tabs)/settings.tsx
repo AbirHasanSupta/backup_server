@@ -566,6 +566,7 @@ export default function SettingsScreen() {
       setServerName(server.name),
       setApiKey(key),
       setDeviceToken(''),
+      setServerCertFingerprint(''),
       saveServerProfile({
         serverId: server.serverId || '',
         ip: cleanIp,
@@ -580,6 +581,9 @@ export default function SettingsScreen() {
       }),
     ]);
 
+    setCertFingerprintState('');
+    setServerLatencyMs(null);
+    setServerVersion(null);
     setSavedServers(await getSavedServers());
 
     showToast({
@@ -630,6 +634,11 @@ export default function SettingsScreen() {
       setServerNameState(switched.name || switched.ip);
       setConnectionModeState(switched.connectionMode === 'private-network' ? 'private-network' : 'lan');
       setApiKeyState(switched.apiKey || '');
+      setServerLatencyMs(null);
+      setServerVersion(null);
+      getServerCertFingerprint()
+        .then((fp) => setCertFingerprintState(typeof fp === 'string' ? fp : ''))
+        .catch(() => setCertFingerprintState(''));
       setSavedServers(await getSavedServers());
       checkServer();
       showToast({
@@ -1235,8 +1244,8 @@ export default function SettingsScreen() {
                   setWifiOnlySyncState(val);
                   void setWifiOnlySync(val);
                 }}
-                trackColor={{ false: colors.surfaceBorder, true: colors.primary }}
-                thumbColor={colors.white}
+                trackColor={{ false: colors.surfaceBorder, true: colors.primarySoft }}
+                thumbColor={wifiOnlySync ? colors.primary : colors.textMuted}
                 accessibilityLabel="Toggle Wi-Fi only auto backup"
               />
             </View>
@@ -1256,8 +1265,8 @@ export default function SettingsScreen() {
                   setChargingOnlySyncState(val);
                   void setChargingOnlySync(val);
                 }}
-                trackColor={{ false: colors.surfaceBorder, true: colors.primary }}
-                thumbColor={colors.white}
+                trackColor={{ false: colors.surfaceBorder, true: colors.primarySoft }}
+                thumbColor={chargingOnlySync ? colors.primary : colors.textMuted}
                 accessibilityLabel="Toggle charging only auto backup"
               />
             </View>
@@ -1277,8 +1286,8 @@ export default function SettingsScreen() {
                   setWakeLockEnabledState(val);
                   void setWakeLockEnabled(val);
                 }}
-                trackColor={{ false: colors.surfaceBorder, true: colors.primary }}
-                thumbColor={colors.white}
+                trackColor={{ false: colors.surfaceBorder, true: colors.primarySoft }}
+                thumbColor={wakeLockEnabled ? colors.primary : colors.textMuted}
                 accessibilityLabel="Toggle keep CPU awake during sync"
               />
             </View>
@@ -1483,8 +1492,8 @@ export default function SettingsScreen() {
                       setNotifPrefs((prev) => ({ ...prev, [item.key]: val }));
                       void setNotificationPref(item.key, val).catch(() => {});
                     }}
-                    trackColor={{ false: colors.surfaceBorder, true: colors.primary }}
-                    thumbColor={colors.white}
+                    trackColor={{ false: colors.surfaceBorder, true: colors.primarySoft }}
+                    thumbColor={notifPrefs[item.key] ? colors.primary : colors.textMuted}
                     accessibilityLabel={`Toggle ${item.label.toLowerCase()} notifications`}
                   />
                 </View>
@@ -1597,7 +1606,8 @@ export default function SettingsScreen() {
                       `Status: ${serverStatus}${serverLatencyMs != null ? ` (${serverLatencyMs} ms)` : ''}`,
                       `Server Version: ${serverVersion || 'unknown'}`,
                       `TLS Fingerprint: ${certFingerprint ? 'set' : 'none'}`,
-                      `Wi-Fi Only: ${wifiOnlySync} | WakeLock: ${wakeLockEnabled}`,
+                      `Wi-Fi Only: ${wifiOnlySync} | Charging Only: ${chargingOnlySync} | WakeLock: ${wakeLockEnabled}`,
+                      `Drive API Key: ${driveApiKey.trim() ? 'set' : 'none'}`,
                       `P2P Enabled: ${p2pEnabled} | Paired Peers: ${pairedPeers.length}`,
                       `Recent Syncs:`,
                       ...(recent.length > 0 ? recent : ['• (none)']),

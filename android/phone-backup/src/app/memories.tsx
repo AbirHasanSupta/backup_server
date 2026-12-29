@@ -1040,12 +1040,17 @@ export default function MemoriesScreen() {
 
       {/* Screen Header */}
       <View style={styles.header}>
-        <TouchableOpacity style={styles.backBtn} onPress={() => router.back()}>
+        <TouchableOpacity
+          style={styles.backBtn}
+          onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))}
+          accessibilityRole="button"
+          accessibilityLabel="Go back"
+        >
           <AppIcon androidName="arrow_back" iosName="chevron.left" color={colors.text} size={22} />
         </TouchableOpacity>
         <View style={styles.headerTitleContainer}>
-          <Text style={styles.headerTitle}>On This Day</Text>
-          <Text style={styles.headerSubtitle}>{todayDateStr}</Text>
+          <Text style={styles.headerTitle} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>On This Day</Text>
+          <Text style={styles.headerSubtitle} numberOfLines={1}>{todayDateStr}</Text>
         </View>
         <View style={styles.headerActionsRow}>
           <TouchableOpacity
@@ -1340,7 +1345,7 @@ export default function MemoriesScreen() {
           visible={activeDayIdx !== null}
           transparent={false}
           animationType="fade"
-          onRequestClose={() => { setActiveDayIdx(null); setActiveGroupIdx(null); }}
+          onRequestClose={dismissStory}
         >
           <GestureHandlerRootView style={{ flex: 1, backgroundColor: Colors.mediaBg }}>
           <GestureDetector gesture={storyGesture}>
@@ -1437,8 +1442,7 @@ export default function MemoriesScreen() {
                   style={styles.closeBtn}
                   onPress={() => {
                     hapticLight();
-                    setActiveDayIdx(null);
-                    setActiveGroupIdx(null);
+                    dismissStory();
                   }}
                   hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
                   accessibilityRole="button"
@@ -1529,7 +1533,7 @@ export default function MemoriesScreen() {
               {flashbackItem.is_video ? (
                 <StoryVideoPlayer
                   uri={getMediaUrl(flashbackItem)}
-                  isPaused={false}
+                  isPaused={shareVisible}
                   onEnded={() => {}}
                   onProgressRatio={() => {}}
                   styles={styles}
@@ -1568,6 +1572,8 @@ export default function MemoriesScreen() {
                       closeFlashback();
                     }}
                     hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+                    accessibilityRole="button"
+                    accessibilityLabel="Close flashback"
                   >
                     <AppIcon androidName="close" iosName="xmark" color={Colors.onMedia} size={24} />
                   </TouchableOpacity>
@@ -1672,6 +1678,8 @@ export default function MemoriesScreen() {
                     <TouchableOpacity
                       style={[styles.retryBtn, { marginTop: Spacing.four }]}
                       onPress={() => openRewind(rewindYear, rewindMonth ?? undefined)}
+                      accessibilityRole="button"
+                      accessibilityLabel="Try building rewind reel again"
                     >
                       <Text style={styles.retryBtnText}>Try Again</Text>
                     </TouchableOpacity>
@@ -1711,6 +1719,8 @@ export default function MemoriesScreen() {
                 style={styles.saveBtnCompact}
                 onPress={handleShareRewind}
                 disabled={rewindSharing}
+                accessibilityRole="button"
+                accessibilityLabel="Share rewind reel"
               >
                 {rewindSharing ? (
                   <ActivityIndicator size="small" color={Colors.onMedia} />
@@ -1723,6 +1733,8 @@ export default function MemoriesScreen() {
               </TouchableOpacity>
               <TouchableOpacity
                 style={styles.saveBtnCompact}
+                accessibilityRole="button"
+                accessibilityLabel="Post rewind reel to feed"
                 onPress={() => {
                   if (!rewindYear) return;
                   setShareItems([]);
@@ -1747,6 +1759,8 @@ export default function MemoriesScreen() {
                 style={styles.saveBtnCompact}
                 onPress={handleSaveRewind}
                 disabled={rewindSaving}
+                accessibilityRole="button"
+                accessibilityLabel="Save rewind reel to device"
               >
                 {rewindSaving ? (
                   <ActivityIndicator size="small" color={Colors.onMedia} />
@@ -2252,10 +2266,10 @@ const createStyles = (colors: AppColors, insets: any) =>
       justifyContent: 'center',
       backgroundColor: colors.surface,
     },
-    headerTitleContainer: { alignItems: 'center' },
+    headerTitleContainer: { flex: 1, minWidth: 0, alignItems: 'center', paddingHorizontal: Spacing.one },
     headerTitle: { fontSize: TextScale.lg, fontWeight: '800', color: colors.text },
     headerSubtitle: { fontSize: TextScale.xs, color: colors.textSecondary, fontWeight: '600' },
-    headerActionsRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.two },
+    headerActionsRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.one + 2 },
     headerLabeledBtn: { alignItems: 'center', gap: 2 },
     headerActionLabel: { fontSize: 10, fontWeight: '700' },
     surpriseBtn: {

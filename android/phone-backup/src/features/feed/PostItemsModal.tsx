@@ -62,46 +62,62 @@ export function PostItemsModal<T extends PostGridItem>({
         ]}
       >
         <View style={[styles.header, compactHeader && styles.headerCompact, { borderBottomColor: colors.surfaceBorder }]}>
-          <View style={{ flex: 1 }}>
-            <Text style={[styles.title, { color: colors.text }]}>Post items</Text>
-            <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
-              {items.length} {items.length === 1 ? 'item' : 'items'}
-            </Text>
+          <View style={styles.headerTopRow}>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text style={[styles.title, { color: colors.text }]} numberOfLines={1}>Post items</Text>
+              <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
+                {items.length} {items.length === 1 ? 'item' : 'items'}
+              </Text>
+            </View>
+            {compactHeader && (
+              <TouchableOpacity
+                onPress={onClose}
+                hitSlop={10}
+                accessibilityRole="button"
+                accessibilityLabel="Close post items"
+              >
+                <AppIcon androidName="close" iosName="xmark" color={colors.textSecondary} size={23} />
+              </TouchableOpacity>
+            )}
           </View>
-          {videoItems.length > 0 && (
+          <View style={[styles.headerActionsRow, compactHeader && styles.headerActionsCompact]}>
+            {videoItems.length > 0 && (
+              <TouchableOpacity
+                style={[styles.openReelsButton, compactHeader && styles.headerBtnCompact, { backgroundColor: colors.primarySoft }]}
+                onPress={() => {
+                  onClose();
+                  onOpenReels(videoItems);
+                }}
+                accessibilityRole="button"
+                accessibilityLabel={`Open ${videoItems.length} post videos in Reels`}
+              >
+                <AppIcon androidName="movie" iosName="play.rectangle" color={colors.primary} size={16} />
+                <Text style={[styles.openReelsText, { color: colors.primary }]}>Open in Reels</Text>
+              </TouchableOpacity>
+            )}
             <TouchableOpacity
-              style={[styles.openReelsButton, compactHeader && styles.headerBtnCompact, { backgroundColor: colors.primarySoft }]}
+              style={[styles.openReelsButton, compactHeader && styles.headerBtnCompact, { backgroundColor: colors.primary }]}
               onPress={() => {
                 onClose();
-                onOpenReels(videoItems);
+                onDownloadPost(items);
               }}
               accessibilityRole="button"
-              accessibilityLabel={`Open ${videoItems.length} post videos in Reels`}
+              accessibilityLabel={`Download all ${items.length} post items`}
             >
-              <AppIcon androidName="movie" iosName="play.rectangle" color={colors.primary} size={16} />
-              <Text style={[styles.openReelsText, { color: colors.primary }]}>Open in Reels</Text>
+              <AppIcon androidName="download" iosName="arrow.down.circle" color={colors.white} size={16} />
+              <Text style={[styles.openReelsText, { color: colors.white }]}>Download all</Text>
             </TouchableOpacity>
-          )}
-          <TouchableOpacity
-            style={[styles.openReelsButton, compactHeader && styles.headerBtnCompact, { backgroundColor: colors.primary }]}
-            onPress={() => {
-              onClose();
-              onDownloadPost(items);
-            }}
-            accessibilityRole="button"
-            accessibilityLabel={`Download all ${items.length} post items`}
-          >
-            <AppIcon androidName="download" iosName="arrow.down.circle" color={colors.white} size={16} />
-            <Text style={[styles.openReelsText, { color: colors.white }]}>Download all</Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            onPress={onClose}
-            hitSlop={10}
-            accessibilityRole="button"
-            accessibilityLabel="Close post items"
-          >
-            <AppIcon androidName="close" iosName="xmark" color={colors.textSecondary} size={23} />
-          </TouchableOpacity>
+            {!compactHeader && (
+              <TouchableOpacity
+                onPress={onClose}
+                hitSlop={10}
+                accessibilityRole="button"
+                accessibilityLabel="Close post items"
+              >
+                <AppIcon androidName="close" iosName="xmark" color={colors.textSecondary} size={23} />
+              </TouchableOpacity>
+            )}
+          </View>
         </View>
         <FlatList
           data={items}
@@ -174,8 +190,25 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
   headerCompact: {
+    flexDirection: 'column',
+    alignItems: 'stretch',
     paddingHorizontal: Spacing.three,
     gap: Spacing.two,
+  },
+  headerTopRow: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: Spacing.two,
+  },
+  headerActionsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.two,
+  },
+  headerActionsCompact: {
+    flexWrap: 'wrap',
   },
   title: {
     fontSize: TextScale.lg,

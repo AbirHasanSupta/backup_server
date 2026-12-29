@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Dimensions,
   FlatList,
@@ -130,7 +130,17 @@ export function FeedCard<T extends FeedCardItem>({
     item.is_own_post || (serverConfig?.deviceId && item.shared_by_device_id === serverConfig.deviceId),
   );
   const lastTapRef = useRef(0);
+  const singleTapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [showHeart, setShowHeart] = useState(false);
+
+  useEffect(() => {
+    return () => {
+      if (singleTapTimerRef.current) {
+        clearTimeout(singleTapTimerRef.current);
+        singleTapTimerRef.current = null;
+      }
+    };
+  }, []);
   const [allItemsVisible, setAllItemsVisible] = useState(false);
   const [captionExpanded, setCaptionExpanded] = useState(false);
   const reducedMotion = useReducedMotion();
@@ -170,6 +180,10 @@ export function FeedCard<T extends FeedCardItem>({
   const handleMediaPress = (subItem: T) => {
     const isDoubleTap = registerDoubleTap(lastTapRef);
     if (isDoubleTap) {
+      if (singleTapTimerRef.current) {
+        clearTimeout(singleTapTimerRef.current);
+        singleTapTimerRef.current = null;
+      }
       if (!(item.user_reactions || []).includes('❤️')) {
         onReact(item, '❤️');
       }
@@ -192,7 +206,11 @@ export function FeedCard<T extends FeedCardItem>({
         );
       }
     } else {
-      onPreview(subItem, items);
+      if (singleTapTimerRef.current) clearTimeout(singleTapTimerRef.current);
+      singleTapTimerRef.current = setTimeout(() => {
+        singleTapTimerRef.current = null;
+        onPreview(subItem, items);
+      }, 250);
     }
   };
 
@@ -277,6 +295,8 @@ export function FeedCard<T extends FeedCardItem>({
                 onPress={() => handleMediaPress(subItem)}
                 onPressIn={() => onWarmPreview(subItem)}
                 activeOpacity={0.9}
+                accessibilityRole="button"
+                accessibilityLabel={`${isVideo ? 'Video' : 'Photo'} ${slideIndex + 1} of ${items.length}. Tap to open, double-tap to like.`}
               >
                 <Image
                   source={{ uri: thumbUrl }}

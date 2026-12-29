@@ -163,11 +163,21 @@ export default function FreeUpScreen() {
   const shouldStopRef = useRef(false);
   const scanningRef = useRef(false);
   const deletingRef = useRef(false);
+  const mountedRef = useRef(true);
+  const previewGenRef = useRef(0);
   const previewUriRef = useRef<string | null>(null);
   const previewFileRef = useRef<CandidateFile | null>(null);
   const confirmVisibleRef = useRef(false);
   const sortModalVisibleRef = useRef(false);
   const closePreviewRef = useRef<() => void>(() => {});
+
+  React.useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      previewGenRef.current += 1;
+    };
+  }, []);
 
   useFocusEffect(useCallback(() => {
     previewFileRef.current = previewFile;
@@ -206,6 +216,7 @@ export default function FreeUpScreen() {
         shouldStop: () => shouldStopRef.current,
       });
 
+      if (!mountedRef.current) return;
       if (!result) {
         setStatusMsg('Scan was interrupted.');
         return;
@@ -221,11 +232,15 @@ export default function FreeUpScreen() {
         hapticSuccess();
       }
     } catch (err: any) {
-      setStatusMsg(err?.message || 'Scan failed');
+      if (mountedRef.current) {
+        setStatusMsg(err?.message || 'Scan failed');
+      }
     } finally {
       scanningRef.current = false;
-      setScanning(false);
-      setRefreshing(false);
+      if (mountedRef.current) {
+        setScanning(false);
+        setRefreshing(false);
+      }
     }
   }, []);
 
@@ -398,6 +413,7 @@ export default function FreeUpScreen() {
   // ─── Preview Modal ───────────────────────────────────────────────────────
 
   const openPreview = useCallback(async (file: CandidateFile) => {
+    const gen = ++previewGenRef.current;
     hapticLight();
     if (previewUriRef.current) {
       FileSystem.deleteAsync(previewUriRef.current, { idempotent: true }).catch(() => {});
@@ -414,12 +430,19 @@ export default function FreeUpScreen() {
     }
 
     const cacheUri = await copySafToCache(file.uri, getDisplayName(file));
+    if (gen !== previewGenRef.current || !mountedRef.current) {
+      if (cacheUri) {
+        FileSystem.deleteAsync(cacheUri, { idempotent: true }).catch(() => {});
+      }
+      return;
+    }
     previewUriRef.current = cacheUri;
     setPreviewUri(cacheUri);
     setPreviewLoading(false);
   }, []);
 
   const closePreview = useCallback(() => {
+    previewGenRef.current += 1;
     if (previewUriRef.current) {
       FileSystem.deleteAsync(previewUriRef.current, { idempotent: true }).catch(() => {});
       previewUriRef.current = null;
@@ -955,7 +978,7 @@ export default function FreeUpScreen() {
       {/* Header */}
       <View style={[styles.header, { paddingTop: insets.top + Spacing.two }]}>
         <AnimatedPressable
-          onPress={() => router.back()}
+          onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))}
           style={styles.backBtn}
           scaleDown={0.9}
           accessibilityRole="button"

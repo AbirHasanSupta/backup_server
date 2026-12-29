@@ -40,6 +40,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
   const insets = useSafeAreaInsets();
   const [toast, setToast] = useState<ToastOptions | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const hideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const translateY = useSharedValue(-120);
   const opacity = useSharedValue(0);
@@ -49,9 +50,16 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
       clearTimeout(timerRef.current);
       timerRef.current = null;
     }
+    if (hideTimerRef.current) {
+      clearTimeout(hideTimerRef.current);
+      hideTimerRef.current = null;
+    }
     opacity.value = withTiming(0, { duration: 180, easing: Easing.out(Easing.cubic) });
     translateY.value = withTiming(-80, { duration: 200, easing: Easing.in(Easing.cubic) });
-    setTimeout(() => setToast(null), 220);
+    hideTimerRef.current = setTimeout(() => {
+      hideTimerRef.current = null;
+      setToast(null);
+    }, 220);
   }, [opacity, translateY]);
 
   const showToast = useCallback((input: ToastOptions | string) => {
@@ -59,6 +67,10 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
     if (timerRef.current) {
       clearTimeout(timerRef.current);
       timerRef.current = null;
+    }
+    if (hideTimerRef.current) {
+      clearTimeout(hideTimerRef.current);
+      hideTimerRef.current = null;
     }
     setToast(opts);
     translateY.value = withTiming(0, { duration: 240, easing: Easing.out(Easing.cubic) });
@@ -75,6 +87,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     return () => {
       if (timerRef.current) clearTimeout(timerRef.current);
+      if (hideTimerRef.current) clearTimeout(hideTimerRef.current);
     };
   }, []);
 

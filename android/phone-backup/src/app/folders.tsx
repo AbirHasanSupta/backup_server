@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useMemo } from 'react';
+import React, { useState, useCallback, useMemo, useRef } from 'react';
 import { View, Text, FlatList, StyleSheet, StatusBar, RefreshControl, TouchableOpacity, BackHandler } from 'react-native';
 import * as FileSystem from 'expo-file-system/legacy';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -46,6 +46,7 @@ export default function FoldersScreen() {
   const [pullRefreshing, setPullRefreshing] = useState(false);
 
   const [serverStatus, setServerStatus] = useState<'connected' | 'disconnected' | 'unknown' | 'checking'>('unknown');
+  const probeGenRef = useRef(0);
 
   const {
     onScroll,
@@ -97,7 +98,9 @@ export default function FoldersScreen() {
   const isOffline = serverStatus === 'disconnected' || serverStatus === 'unknown';
 
   const loadData = useCallback(async () => {
+    const gen = ++probeGenRef.current;
     const [f, t] = await Promise.all([getFolders(), getFileTypes()]);
+    if (gen !== probeGenRef.current) return;
     setFolders(f);
     setSelectedTypes(t);
     // Probe SAF folder readability in background so revoked permissions surface clearly
@@ -112,6 +115,7 @@ export default function FoldersScreen() {
           }
         }),
       );
+      if (gen !== probeGenRef.current) return;
       setUnreadableUris(new Set(checks.filter((u): u is string => Boolean(u))));
     } else {
       setUnreadableUris(new Set());
@@ -288,19 +292,27 @@ export default function FoldersScreen() {
               <View style={styles.filterSection}>
                 <FileTypeSelector selected={selectedTypes} onChange={handleTypeChange} />
               </View>
-              <View style={styles.recommendRow}>
-                {['Camera', 'DCIM', 'Screenshots', 'WhatsApp Media', 'Downloads'].map((label) => (
-                  <TouchableOpacity
-                    key={label}
-                    style={styles.recommendChip}
-                    onPress={() => { void handleAddFolder(); }}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Add ${label} folder`}
-                  >
-                    <AppIcon androidName="create_new_folder" iosName="folder.badge.plus" color={colors.primary} size={13} />
-                    <Text style={styles.recommendChipText}>{label}</Text>
-                  </TouchableOpacity>
-                ))}
+              <View style={{ gap: Spacing.two }}>
+                <Text style={{ fontSize: TextScale.xs, fontWeight: '600', color: colors.textMuted }}>
+                  Tap a suggestion to pick it from your device:
+                </Text>
+                <View style={styles.recommendRow}>
+                  {['Camera', 'DCIM', 'Screenshots', 'WhatsApp Media', 'Downloads'].map((label) => (
+                    <TouchableOpacity
+                      key={label}
+                      style={styles.recommendChip}
+                      onPress={() => {
+                        showToast({ type: 'info', message: `Select "${label}" in the folder picker.` });
+                        void handleAddFolder();
+                      }}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Open folder picker to add ${label}`}
+                    >
+                      <AppIcon androidName="create_new_folder" iosName="folder.badge.plus" color={colors.primary} size={13} />
+                      <Text style={styles.recommendChipText}>{label}</Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
               </View>
               {isOffline && folders.length > 0 && (
                 <View style={styles.offlineBanner} accessible accessibilityLabel="Server offline. Folder refresh is paused until reconnected.">

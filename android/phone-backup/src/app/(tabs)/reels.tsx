@@ -156,7 +156,7 @@ export default function ReelsScreen() {
     if (router.canGoBack()) {
       router.back();
     } else {
-      router.push('/restore');
+      router.replace('/restore');
     }
   }, [router, navigation]);
 

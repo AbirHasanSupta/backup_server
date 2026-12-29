@@ -66,9 +66,10 @@ function formatRelativeTime(ts: number | null): string {
 
 function formatEtaShort(sec: number): string {
   if (!Number.isFinite(sec) || sec <= 0) return '';
-  if (sec < 60) return `${Math.ceil(sec)}s left`;
-  const mins = Math.floor(sec / 60);
-  if (mins < 60) return `${mins}m ${sec % 60}s left`;
+  const totalSec = Math.round(sec);
+  if (totalSec < 60) return `${totalSec}s left`;
+  const mins = Math.floor(totalSec / 60);
+  if (mins < 60) return `${mins}m ${totalSec % 60}s left`;
   const hrs = Math.floor(mins / 60);
   return `${hrs}h ${mins % 60}m left`;
 }

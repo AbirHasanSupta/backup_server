@@ -71,6 +71,7 @@ export default function WrappedScreen() {
 
   const shotRef = useRef<React.ElementRef<typeof ViewShot>>(null);
   const pagerRef = useRef<FlatList<{ key: string }>>(null);
+  const fetchGenRef = useRef(0);
 
   useEffect(() => {
     setUIPriorityMode(true);
@@ -87,6 +88,7 @@ export default function WrappedScreen() {
 
 
   const fetchWrapped = useCallback(async (targetYear: number) => {
+    const gen = ++fetchGenRef.current;
     setLoading(true);
     setError(null);
     setActiveSlide(0);
@@ -94,11 +96,15 @@ export default function WrappedScreen() {
     pagerRef.current?.scrollToOffset({ offset: 0, animated: false });
     try {
       const res = await getYearWrapped(targetYear);
+      if (gen !== fetchGenRef.current) return;
       setStats(res);
     } catch (err: any) {
+      if (gen !== fetchGenRef.current) return;
       setError(sanitizeErrorMessage(err, 'Could not load your year in review.'));
     } finally {
-      setLoading(false);
+      if (gen === fetchGenRef.current) {
+        setLoading(false);
+      }
     }
   }, []);
 
@@ -191,7 +197,7 @@ export default function WrappedScreen() {
         <TouchableOpacity
           style={styles.shareBtn}
           onPress={handleShare}
-          disabled={sharing || loading || !stats}
+          disabled={sharing || loading || !stats || stats.total === 0}
           accessibilityRole="button"
           accessibilityLabel={`Share ${year} wrapped card`}
         >
@@ -221,7 +227,7 @@ export default function WrappedScreen() {
         <Text style={styles.yearLabel}>{year}</Text>
         <TouchableOpacity
           style={styles.yearArrowBtn}
-          onPress={() => setYear(y => y + 1)}
+          onPress={() => setYear(y => Math.min(currentYear, y + 1))}
           disabled={loading || year >= currentYear}
           accessibilityRole="button"
           accessibilityLabel="Next year"
@@ -716,8 +722,8 @@ const createStyles = (colors: AppColors, insets: any) =>
     cardTotalLabel: { fontSize: TextScale.sm, color: colors.textSecondary, fontWeight: '600', marginTop: -6, marginBottom: Spacing.four },
 
     donutWrap: {
-      width: 152,
-      height: 152,
+      width: 168,
+      height: 168,
       alignItems: 'center',
       justifyContent: 'center',
       marginBottom: Spacing.four,

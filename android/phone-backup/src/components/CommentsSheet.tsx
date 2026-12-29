@@ -66,6 +66,10 @@ export function CommentsSheet({
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<UnifiedComment | null>(null);
+  const activeMediaIdRef = React.useRef<number | string | null | undefined>(mediaId);
+  useEffect(() => {
+    activeMediaIdRef.current = mediaId;
+  }, [mediaId]);
 
   useEffect(() => {
     if (!visible || mediaId == null) return;
@@ -89,12 +93,13 @@ export function CommentsSheet({
     };
   }, [visible, mediaId, scope]);
 
-  const handleSend = useCallback(async () => {
-    const trimmed = draft.trim();
-    if (!trimmed || mediaId == null || sending) return;
+  const sendCommentText = useCallback(async (textToSend: string, targetMediaId: number | string, targetScope: 'post' | 'reel') => {
+    const trimmed = textToSend.trim();
+    if (!trimmed || sending) return;
     setSending(true);
     try {
-      const created = await addComment(mediaId, trimmed, scope);
+      const created = await addComment(targetMediaId, trimmed, targetScope);
+      if (activeMediaIdRef.current !== targetMediaId) return;
       setDraft('');
       if (created && created.id != null) {
         setComments((prev) => {
@@ -103,26 +108,33 @@ export function CommentsSheet({
           return next;
         });
       } else {
-        const res = await getComments(mediaId, scope);
+        const res = await getComments(targetMediaId, targetScope);
+        if (activeMediaIdRef.current !== targetMediaId) return;
         const next = Array.isArray(res?.comments) ? res.comments : [];
         setComments(next);
         onCountChange?.(next.length, 1);
       }
       hapticSuccess();
     } catch {
+      if (activeMediaIdRef.current !== targetMediaId) return;
       hapticError();
       showToast({
         type: 'error',
         message: 'Could not post comment. Check your connection.',
         actionLabel: 'Retry',
         onAction: () => {
-          void handleSend();
+          void sendCommentText(trimmed, targetMediaId, targetScope);
         },
       });
     } finally {
       setSending(false);
     }
-  }, [draft, mediaId, scope, sending, onCountChange, showToast]);
+  }, [sending, onCountChange, showToast]);
+
+  const handleSend = useCallback(async () => {
+    if (mediaId == null) return;
+    await sendCommentText(draft, mediaId, scope);
+  }, [draft, mediaId, scope, sendCommentText]);
 
   const performDelete = useCallback(async (commentId: number | string) => {
     try {

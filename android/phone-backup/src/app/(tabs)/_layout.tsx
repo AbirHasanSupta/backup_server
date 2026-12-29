@@ -257,7 +257,7 @@ const createStyles = (colors: AppColors, bottomInset: number) =>
       height: TAB_BAR_HEIGHT,
       borderTopWidth: 0,
       borderRadius: Radius.xxl,
-      backgroundColor: colors.surface,
+      backgroundColor: glassAvailable ? 'transparent' : colors.surface,
       ...Shadows.card,
     },
     tabBarBg: {

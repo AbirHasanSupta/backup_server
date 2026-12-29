@@ -136,9 +136,19 @@ export default function PendingBackupScreen() {
   const abortRef = useRef(false);
   const cancelUploadRef = useRef(false);
   const genRef = useRef(0);
+  const previewGenRef = useRef(0);
+  const mountedRef = useRef(true);
   const previewUriRef = useRef<string | null>(null);
   const previewFileRef = useRef<PendingFile | null>(null);
   const closePreviewRef = useRef<() => void>(() => {});
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      previewGenRef.current += 1;
+    };
+  }, []);
 
   useEffect(() => {
     previewFileRef.current = previewFile;
@@ -216,6 +226,7 @@ export default function PendingBackupScreen() {
         hapticSuccess();
       }
     } catch {
+      if (gen !== genRef.current) return;
       hapticError();
       showToast({ type: 'error', message: 'Could not scan folders. Try again.' });
     } finally {
@@ -251,15 +262,6 @@ export default function PendingBackupScreen() {
     });
   }, []);
 
-  const selectAll = useCallback(() => {
-    hapticLight();
-    setSelected(new Set(files.map(fileKey)));
-  }, [files]);
-
-  const clearSelection = useCallback(() => {
-    setSelected(new Set());
-  }, []);
-
   const selectedFiles = useMemo(
     () => files.filter((file) => selected.has(fileKey(file))),
     [files, selected]
@@ -291,6 +293,7 @@ export default function PendingBackupScreen() {
       });
 
       const uploadedKeys = new Set(result.uploaded.map(fileKey));
+      if (!mountedRef.current) return;
       setFiles((prev) => prev.filter((file) => !uploadedKeys.has(fileKey(file))));
       setSelected((prev) => {
         const next = new Set(prev);
@@ -328,13 +331,16 @@ export default function PendingBackupScreen() {
         });
       }
     } catch {
+      if (!mountedRef.current) return;
       hapticError();
       showToast({ type: 'error', message: 'Could not upload selected files.' });
     } finally {
       cancelUploadRef.current = false;
-      setCancelingUpload(false);
-      setBackingUp(false);
-      setBackupProgress({ done: 0, total: 0, currentName: '' });
+      if (mountedRef.current) {
+        setCancelingUpload(false);
+        setBackingUp(false);
+        setBackupProgress({ done: 0, total: 0, currentName: '' });
+      }
     }
   }, [showToast]);
 
@@ -349,6 +355,7 @@ export default function PendingBackupScreen() {
   }, [runBackup, files]);
 
   const openPreview = useCallback(async (file: PendingFile) => {
+    const gen = ++previewGenRef.current;
     hapticLight();
     if (previewUriRef.current) {
       FileSystem.deleteAsync(previewUriRef.current, { idempotent: true }).catch(() => {});
@@ -365,12 +372,19 @@ export default function PendingBackupScreen() {
     }
 
     const cacheUri = await copySafToCache(file.uri, getDisplayName(file));
+    if (gen !== previewGenRef.current || !mountedRef.current) {
+      if (cacheUri) {
+        FileSystem.deleteAsync(cacheUri, { idempotent: true }).catch(() => {});
+      }
+      return;
+    }
     previewUriRef.current = cacheUri;
     setPreviewUri(cacheUri);
     setPreviewLoading(false);
   }, []);
 
   const closePreview = useCallback(() => {
+    previewGenRef.current += 1;
     if (previewUriRef.current) {
       FileSystem.deleteAsync(previewUriRef.current, { idempotent: true }).catch(() => {});
       previewUriRef.current = null;
@@ -436,14 +450,34 @@ export default function PendingBackupScreen() {
   );
 
   const busy = scanning || backingUp;
-  const allSelected = files.length > 0 && selected.size === files.length;
+  const visibleKeys = useMemo(() => filteredFiles.map(fileKey), [filteredFiles]);
+  const allVisibleSelected =
+    filteredFiles.length > 0 && visibleKeys.every((k) => selected.has(k));
+
+  const toggleSelectAllVisible = useCallback(() => {
+    hapticLight();
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (allVisibleSelected) {
+        visibleKeys.forEach((k) => next.delete(k));
+      } else {
+        visibleKeys.forEach((k) => next.add(k));
+      }
+      return next;
+    });
+  }, [allVisibleSelected, visibleKeys]);
 
   return (
     <View style={[styles.root, { backgroundColor: colors.bg }]}>
       <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} backgroundColor={colors.bg} />
 
       <View style={[styles.header, { paddingTop: insets.top + Spacing.three }]}>
-        <TouchableOpacity style={styles.backBtn} onPress={() => router.back()} accessibilityLabel="Go back">
+        <TouchableOpacity
+          style={styles.backBtn}
+          onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))}
+          accessibilityRole="button"
+          accessibilityLabel="Go back"
+        >
           <AppIcon androidName="arrow_back" iosName="chevron.left" color={colors.text} size={22} />
         </TouchableOpacity>
         <View style={styles.headerCenter}>
@@ -549,11 +583,11 @@ export default function PendingBackupScreen() {
           </View>
           <View style={styles.toolbar}>
             <TouchableOpacity
-              onPress={allSelected ? clearSelection : selectAll}
+              onPress={toggleSelectAllVisible}
               accessibilityRole="button"
-              accessibilityLabel={allSelected ? 'Clear selection' : 'Select all pending files'}
+              accessibilityLabel={allVisibleSelected ? 'Clear visible selection' : 'Select all visible pending files'}
             >
-              <Text style={styles.toolbarAction}>{allSelected ? 'Clear' : 'Select all'}</Text>
+              <Text style={styles.toolbarAction}>{allVisibleSelected ? 'Clear' : 'Select all'}</Text>
             </TouchableOpacity>
             <Text style={styles.toolbarMeta}>
               {selected.size > 0

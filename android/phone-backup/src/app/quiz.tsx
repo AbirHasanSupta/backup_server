@@ -81,6 +81,7 @@ export default function QuizScreen() {
   const { shotRef, spec: captureSpec, captureCards, cancelCapture, onQuestionImageLoad, onQuestionImageError } = useQuizCardCapture();
   const skipNextFocusLoadRef = useRef(false);
   const mountedRef = useRef(true);
+  const roundGenRef = useRef(0);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -93,6 +94,7 @@ export default function QuizScreen() {
 
 
   const loadRound = useCallback(async (countOverride?: 5 | 10 | 15) => {
+    const gen = ++roundGenRef.current;
     cancelCapture();
     setLoading(true);
     setError(null);
@@ -107,8 +109,10 @@ export default function QuizScreen() {
     const targetCount = countOverride ?? roundCount;
     try {
       const cfg = await getConfig();
+      if (!mountedRef.current || gen !== roundGenRef.current) return;
       setServerConfig(cfg);
       const res = await getQuizRound(targetCount, { mediaType: 'photo' });
+      if (!mountedRef.current || gen !== roundGenRef.current) return;
       if (!res?.items || res.items.length === 0) {
         setError('Not enough dated photos yet to play — keep backing up!');
         setItems([]);
@@ -116,9 +120,12 @@ export default function QuizScreen() {
         setItems(res.items);
       }
     } catch (err: any) {
+      if (!mountedRef.current || gen !== roundGenRef.current) return;
       setError(sanitizeErrorMessage(err, 'Could not load a quiz round.'));
     } finally {
-      setLoading(false);
+      if (mountedRef.current && gen === roundGenRef.current) {
+        setLoading(false);
+      }
     }
   }, [cancelCapture, roundCount]);
 
@@ -170,11 +177,9 @@ export default function QuizScreen() {
     if (isCorrect) {
       hapticSuccess();
       setScore(s => s + 1);
-      setStreak(prev => {
-        const next = prev + 1;
-        setBestStreak(best => Math.max(best, next));
-        return next;
-      });
+      const nextStreak = streak + 1;
+      setStreak(nextStreak);
+      setBestStreak(best => Math.max(best, nextStreak));
     } else {
       hapticError();
       setStreak(0);
@@ -330,34 +335,8 @@ export default function QuizScreen() {
         >
           <AppIcon androidName="close" iosName="xmark" color={Colors.onMedia} size={22} />
         </TouchableOpacity>
-        <Text style={styles.headerTitle}>Guess the Year</Text>
+        <Text style={styles.headerTitle} numberOfLines={1}>Guess the Year</Text>
         <View style={styles.headerPillsRow}>
-          {([5, 10, 15] as const).map((cnt) => {
-            const active = roundCount === cnt;
-            return (
-              <TouchableOpacity
-                key={cnt}
-                onPress={() => {
-                  if (roundCount === cnt || sharing) return;
-                  hapticLight();
-                  setRoundCount(cnt);
-                  void loadRound(cnt);
-                }}
-                style={[
-                  styles.scorePill,
-                  active && { backgroundColor: colors.primary },
-                  { paddingHorizontal: 8, paddingVertical: 4 },
-                ]}
-                accessibilityRole="button"
-                accessibilityState={{ selected: active }}
-                accessibilityLabel={`${cnt} questions per round`}
-              >
-                <Text style={{ color: active ? colors.white : colors.onMediaMuted, fontSize: 11, fontWeight: '800' }}>
-                  {cnt}Q
-                </Text>
-              </TouchableOpacity>
-            );
-          })}
           {!finished && items.length > 0 ? (
             <>
               {streak >= 2 && (
@@ -368,8 +347,38 @@ export default function QuizScreen() {
               )}
               <Text style={styles.scorePill}>{score} / {items.length}</Text>
             </>
-          ) : null}
+          ) : (
+            <View style={{ width: 36 }} />
+          )}
         </View>
+      </View>
+
+      <View style={styles.roundCountRow}>
+        {([5, 10, 15] as const).map((cnt) => {
+          const active = roundCount === cnt;
+          return (
+            <TouchableOpacity
+              key={cnt}
+              onPress={() => {
+                if (roundCount === cnt || sharing) return;
+                hapticLight();
+                setRoundCount(cnt);
+                void loadRound(cnt);
+              }}
+              style={[
+                styles.roundCountPill,
+                active && { backgroundColor: colors.primary },
+              ]}
+              accessibilityRole="button"
+              accessibilityState={{ selected: active }}
+              accessibilityLabel={`${cnt} questions per round`}
+            >
+              <Text style={{ color: active ? colors.white : colors.onMediaMuted, fontSize: 12, fontWeight: '800' }}>
+                {cnt}Q
+              </Text>
+            </TouchableOpacity>
+          );
+        })}
       </View>
 
       {loading ? (
@@ -583,6 +592,19 @@ const createStyles = (colors: AppColors, insets: any) =>
       flexDirection: 'row',
       alignItems: 'center',
       gap: Spacing.two,
+    },
+    roundCountRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: Spacing.two,
+      paddingBottom: Spacing.two,
+    },
+    roundCountPill: {
+      paddingHorizontal: 14,
+      paddingVertical: 5,
+      borderRadius: Radius.full,
+      backgroundColor: 'rgba(255,255,255,0.12)',
     },
     streakPill: {
       flexDirection: 'row',

@@ -75,7 +75,8 @@ export default function LinkBrowserScreen() {
         type: 'success',
         message: `Browser linked to ${result.device_name || 'your account'}.`,
       });
-      router.back();
+      if (router.canGoBack()) router.back();
+      else router.replace('/settings');
     } catch (error) {
       showToast({
         type: 'error',

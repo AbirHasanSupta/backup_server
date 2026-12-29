@@ -113,6 +113,8 @@ export default function RouletteScreen() {
   useEffect(() => { phaseRef.current = phase; }, [phase]);
   const itemRef = useRef<RouletteItem | null>(null);
   useEffect(() => { itemRef.current = item; }, [item]);
+  const spinGenRef = useRef(0);
+  const isFocusedRef = useRef(false);
 
   const spinRotate = useSharedValue(0);
   const revealScale = useSharedValue(0.88);
@@ -147,6 +149,7 @@ export default function RouletteScreen() {
 
   const spin = useCallback(async () => {
     if (phaseRef.current === 'spinning') return;
+    const gen = ++spinGenRef.current;
     hapticMedium();
     setPhase('spinning');
     setErrorMsg(null);
@@ -160,6 +163,10 @@ export default function RouletteScreen() {
         getRouletteItem({ mediaType: mediaFilter }),
         minSpinTime,
       ]);
+      if (gen !== spinGenRef.current || !isFocusedRef.current || AppState.currentState !== 'active') {
+        stopSpinAnimation();
+        return;
+      }
       stopSpinAnimation();
       if (!result) {
         setPhase('empty');
@@ -180,6 +187,10 @@ export default function RouletteScreen() {
         revealOpacity.value = withTiming(1, { duration: 240, easing: Easing.out(Easing.cubic) });
       }
     } catch (err: any) {
+      if (gen !== spinGenRef.current || !isFocusedRef.current) {
+        stopSpinAnimation();
+        return;
+      }
       stopSpinAnimation();
       setErrorMsg(sanitizeErrorMessage(err, 'Could not reach the server.'));
       setPhase('error');
@@ -202,7 +213,13 @@ export default function RouletteScreen() {
           const magnitude = Math.sqrt(x * x + y * y + z * z);
           const delta = Math.abs(magnitude - 1);
           const now = Date.now();
-          if (delta > SHAKE_THRESHOLD && now - lastShake > SHAKE_DEBOUNCE_MS && phaseRef.current !== 'spinning') {
+          if (
+            isFocusedRef.current &&
+            AppState.currentState === 'active' &&
+            delta > SHAKE_THRESHOLD &&
+            now - lastShake > SHAKE_DEBOUNCE_MS &&
+            phaseRef.current !== 'spinning'
+          ) {
             lastShake = now;
             spin();
           }
@@ -224,8 +241,11 @@ export default function RouletteScreen() {
   // playing video/animation and reset to a fresh state when it loses focus.
   useFocusEffect(
     useCallback(() => {
+      isFocusedRef.current = true;
       setUIPriorityMode(true);
       return () => {
+        isFocusedRef.current = false;
+        spinGenRef.current += 1;
         setUIPriorityMode(false);
         stopSpinAnimation();
         setPhase('idle');
@@ -251,6 +271,7 @@ export default function RouletteScreen() {
   useEffect(() => {
     const sub = AppState.addEventListener('change', (state) => {
       if (state !== 'active') {
+        spinGenRef.current += 1;
         stopSpinAnimation();
         setPhase('idle');
         setItem(null);
@@ -262,15 +283,16 @@ export default function RouletteScreen() {
   const handleSave = async () => {
     if (!item || saving) return;
     setSaving(true);
+    let tmpUri = '';
     try {
       const { status } = await MediaLibrary.requestPermissionsAsync();
       if (status !== 'granted') {
-        setSaving(false);
+        showToast({ type: 'warning', message: 'Allow photo library permission to save memories.' });
         return;
       }
       const displayName = item.relative_path.split(/[/\\]/).pop() ?? `roulette_${Date.now()}`;
       const cacheDir = FileSystem.cacheDirectory || FileSystem.documentDirectory || '';
-      const tmpUri = `${cacheDir}roulette_${Date.now()}_${displayName}`;
+      tmpUri = `${cacheDir}roulette_${Date.now()}_${displayName}`;
 
       if (item.source_type === 'shared') {
         await downloadSharedFile(item.source_id, item.relative_path, tmpUri);
@@ -278,13 +300,15 @@ export default function RouletteScreen() {
         await downloadFile(item.relative_path, tmpUri);
       }
       await MediaLibrary.saveToLibraryAsync(tmpUri);
-      await FileSystem.deleteAsync(tmpUri, { idempotent: true }).catch(() => {});
       hapticSuccess();
       showToast({ type: 'success', message: 'Saved to your gallery' });
     } catch (err: any) {
       hapticError();
       showToast({ type: 'error', message: sanitizeErrorMessage(err, 'Could not save to device.') });
     } finally {
+      if (tmpUri) {
+        await FileSystem.deleteAsync(tmpUri, { idempotent: true }).catch(() => {});
+      }
       setSaving(false);
     }
   };
@@ -292,10 +316,11 @@ export default function RouletteScreen() {
   const handleShare = async () => {
     if (!item || sharing) return;
     setSharing(true);
+    let tmpUri = '';
     try {
       const displayName = item.relative_path.split(/[/\\]/).pop() ?? `roulette_${Date.now()}`;
       const cacheDir = FileSystem.cacheDirectory || FileSystem.documentDirectory || '';
-      const tmpUri = `${cacheDir}roulette_share_${Date.now()}_${displayName}`;
+      tmpUri = `${cacheDir}roulette_share_${Date.now()}_${displayName}`;
 
       if (item.source_type === 'shared') {
         await downloadSharedFile(item.source_id, item.relative_path, tmpUri);
@@ -309,11 +334,13 @@ export default function RouletteScreen() {
         return;
       }
       await Sharing.shareAsync(tmpUri);
-      await FileSystem.deleteAsync(tmpUri, { idempotent: true }).catch(() => {});
     } catch (err: any) {
       hapticError();
       showToast({ type: 'error', message: sanitizeErrorMessage(err, 'Could not share this memory.') });
     } finally {
+      if (tmpUri) {
+        await FileSystem.deleteAsync(tmpUri, { idempotent: true }).catch(() => {});
+      }
       setSharing(false);
     }
   };
