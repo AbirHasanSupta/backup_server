@@ -6,6 +6,7 @@ import {
   Text,
   TouchableOpacity,
   View,
+  useWindowDimensions,
 } from 'react-native';
 import { Image } from 'expo-image';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -27,6 +28,7 @@ export type PostItemsModalProps<T extends PostGridItem> = {
   isVideoItem: (entry: T) => boolean;
   onClose: () => void;
   onOpenReels: (videos: T[]) => void;
+  onDownloadPost: (items: T[]) => void;
   onPreview: (entry: T, allItems: T[]) => void;
 };
 
@@ -39,9 +41,12 @@ export function PostItemsModal<T extends PostGridItem>({
   isVideoItem,
   onClose,
   onOpenReels,
+  onDownloadPost,
   onPreview,
 }: PostItemsModalProps<T>) {
   const insets = useSafeAreaInsets();
+  const { width: windowWidth, fontScale } = useWindowDimensions();
+  const compactHeader = windowWidth < 400 || fontScale > 1.2;
   if (!visible) return null;
 
   return (
@@ -56,7 +61,7 @@ export function PostItemsModal<T extends PostGridItem>({
           },
         ]}
       >
-        <View style={[styles.header, { borderBottomColor: colors.surfaceBorder }]}>
+        <View style={[styles.header, compactHeader && styles.headerCompact, { borderBottomColor: colors.surfaceBorder }]}>
           <View style={{ flex: 1 }}>
             <Text style={[styles.title, { color: colors.text }]}>Post items</Text>
             <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
@@ -65,7 +70,7 @@ export function PostItemsModal<T extends PostGridItem>({
           </View>
           {videoItems.length > 0 && (
             <TouchableOpacity
-              style={[styles.openReelsButton, { backgroundColor: colors.primarySoft }]}
+              style={[styles.openReelsButton, compactHeader && styles.headerBtnCompact, { backgroundColor: colors.primarySoft }]}
               onPress={() => {
                 onClose();
                 onOpenReels(videoItems);
@@ -77,6 +82,18 @@ export function PostItemsModal<T extends PostGridItem>({
               <Text style={[styles.openReelsText, { color: colors.primary }]}>Open in Reels</Text>
             </TouchableOpacity>
           )}
+          <TouchableOpacity
+            style={[styles.openReelsButton, compactHeader && styles.headerBtnCompact, { backgroundColor: colors.primary }]}
+            onPress={() => {
+              onClose();
+              onDownloadPost(items);
+            }}
+            accessibilityRole="button"
+            accessibilityLabel={`Download all ${items.length} post items`}
+          >
+            <AppIcon androidName="download" iosName="arrow.down.circle" color={colors.white} size={16} />
+            <Text style={[styles.openReelsText, { color: colors.white }]}>Download all</Text>
+          </TouchableOpacity>
           <TouchableOpacity
             onPress={onClose}
             hitSlop={10}
@@ -156,6 +173,10 @@ const styles = StyleSheet.create({
     paddingBottom: Spacing.three,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
+  headerCompact: {
+    paddingHorizontal: Spacing.three,
+    gap: Spacing.two,
+  },
   title: {
     fontSize: TextScale.lg,
     fontWeight: '800',
@@ -172,6 +193,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing.three,
     paddingVertical: 7,
     borderRadius: Radius.full,
+  },
+  headerBtnCompact: {
+    paddingHorizontal: Spacing.two,
+    gap: 3,
   },
   openReelsText: {
     fontSize: TextScale.xs,

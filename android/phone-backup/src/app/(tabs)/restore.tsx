@@ -138,6 +138,7 @@ type RemoteFile = {
   uri?: string | null;
   thumb_uri?: string | null;
   is_p2p?: boolean;
+  download_uri?: string | null;
   duration?: number | null;
   duration_sec?: number | null;
   targets?: { target_device_id?: string; device_id?: string; device_name?: string; device_model?: string }[];
@@ -489,7 +490,7 @@ function compareRemoteFiles(a: RemoteFile, b: RemoteFile, field: SortField, dir:
 // Normalize one raw item from GET /api/feed into a RemoteFile.
 function mapFeedItem(f: any): RemoteFile {
   const rawSubItems = f.items || f.group_items || [];
-  const items: RemoteFile[] = rawSubItems.map((it: any) => ({
+  const items: RemoteFile[] = rawSubItems.map((it: any, index: number) => ({
     path: it.path,
     size: it.size ?? 0,
     modified_time: it.modified_time ?? 0,
@@ -508,6 +509,7 @@ function mapFeedItem(f: any): RemoteFile {
     is_own_post: it.is_own_post ?? f.is_own_post,
     source_id: it.source_id ?? f.source_id,
     uri: it.uri || f.uri || null,
+    download_uri: it.uri || (index === 0 ? f.uri : null) || null,
     thumb_uri: it.thumb_uri || it.thumbUri || it.uri || f.thumb_uri || f.thumbUri || f.uri || null,
     is_p2p: it.is_p2p ?? f.is_p2p,
     duration: it.duration ?? f.duration ?? null,
@@ -2222,17 +2224,17 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
   }, [isFiltering, filteredFiles, selectedPaths, files, selectedSourceId]);
 
   // Download files
-  const handleDownloadFiles = useCallback(async (pathSet: Set<string>) => {
-    const pathsToDownload = Array.from(pathSet).filter(Boolean);
+  const handleDownloadFiles = useCallback(async (pathSet: Set<string>, postFiles?: RemoteFile[]) => {
+    const entries = postFiles
+      ? postFiles.filter(file => Boolean(file.path)).map(file => ({ path: file.path, file }))
+      : Array.from(pathSet).filter(Boolean).map(path => ({ path, file: filesByPath.get(path) }));
+    const pathsToDownload = entries.map(entry => entry.path);
     if (pathsToDownload.length === 0 || downloadActiveRef.current) return;
-    const hasOnlyLocalFiles = pathsToDownload.every(path => {
-      const f = filesByPath.get(path);
-      return Boolean((f as any)?.uri);
-    });
-    const isDriveSource = sourceMode === 'shared' && String(selectedSourceId || '').startsWith('local_drive_');
+    const hasOnlyLocalFiles = entries.every(entry => Boolean(entry.file?.uri));
+    const isDriveSource = !postFiles && sourceMode === 'shared' && String(selectedSourceId || '').startsWith('local_drive_');
     if (!hasOnlyLocalFiles && !isDriveSource && (serverStatusRef.current === 'disconnected' || serverStatusRef.current === 'unknown')) {
       const reachableNow = await checkServerReachable({ timeoutMs: 2000 }).catch(() => false);
-      if (!restoreMountedRef.current) return;
+      if (!restoreMountedRef.current || downloadActiveRef.current) return;
       if (reachableNow) {
         setServerStatus('connected');
       } else {
@@ -2268,54 +2270,68 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
     };
 
     try {
-      const { status } = await MediaLibrary.requestPermissionsAsync();
+      const { status } = await MediaLibrary.requestPermissionsAsync().catch(error => {
+        if (!postFiles) throw error;
+        return { status: 'denied' as const };
+      });
       if (!downloadActiveRef.current) return;
       const canSaveToGallery = status === 'granted';
 
       let completed = 0;
 
-      for (const path of pathsToDownload) {
+      for (const entry of entries) {
         if (!downloadActiveRef.current) return;
 
-        const fileInfo = filesByPath.get(path);
+        const { path, file: fileInfo } = entry;
         const displayName = path.split(/[/\\]/).pop() ?? path;
         const knownSize = fileInfo?.size || 0;
+        const safePath = sanitizeRelativePath(path);
+        const isDriveFile = !postFiles && (String(selectedSourceId || '').startsWith('local_drive_') || sharedSources.some(s => s.id === selectedSourceId && s.type === 'google_drive'));
+        const downloadSourceId = postFiles ? fileInfo?.source_id : (sourceMode === 'shared' ? selectedSourceId : null);
+        const relativePath = isDriveFile ? safePath.split('/').slice(1).join('/') : safePath;
+        const postFolder = postFiles ? `PostDownloads/${String(fileInfo?.share_id ?? completed).replace(/[^a-zA-Z0-9_-]/g, '_')}/` : '';
+        const localPath = `${postFolder}${relativePath}`;
+        const category = getFileCategory(path);
+        const useGallery = canSaveToGallery && (postFiles ? category === 'image' || category === 'video' : isMediaExtension(relativePath.split('.').pop()?.toLowerCase() ?? ''));
         publishProgress(completed, displayName, 0, knownSize);
 
         try {
           // If file has a local uri already (from P2P received post/reel)
           const localUri = (fileInfo as any)?.uri;
           if (localUri) {
-            if (canSaveToGallery) {
-              await MediaLibrary.saveToLibraryAsync(localUri);
+            if (postFiles ? useGallery : canSaveToGallery) {
+              if (postFiles && !localUri.startsWith('file://') && FileSystem.cacheDirectory) {
+                const tmpUri = `${FileSystem.cacheDirectory}restore_local_${getCurrentTimestamp()}_${completed}_${displayName.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
+                try {
+                  await FileSystem.copyAsync({ from: localUri, to: tmpUri });
+                  await MediaLibrary.saveToLibraryAsync(tmpUri);
+                } finally {
+                  await FileSystem.deleteAsync(tmpUri, { idempotent: true }).catch(() => undefined);
+                }
+              } else {
+                await MediaLibrary.saveToLibraryAsync(localUri);
+              }
               saved++;
             } else if (FileSystem.documentDirectory) {
-              const safePath = sanitizeRelativePath(path);
-              const isDriveFile = String(selectedSourceId || '').startsWith('local_drive_') || sharedSources.some(s => s.id === selectedSourceId && s.type === 'google_drive');
-              const localPath = isDriveFile ? safePath.split('/').slice(1).join('/') : safePath;
               const destUri = FileSystem.documentDirectory + localPath;
               const folderUri = destUri.substring(0, destUri.lastIndexOf('/'));
               const folderInfo = await FileSystem.getInfoAsync(folderUri);
               if (!folderInfo.exists) await FileSystem.makeDirectoryAsync(folderUri, { intermediates: true });
               await FileSystem.copyAsync({ from: localUri, to: destUri });
               saved++;
+            } else if (postFiles) {
+              failed++;
             }
             completed++;
             publishProgress(completed, displayName, 0, 0);
             continue;
           }
-          if (!FileSystem.cacheDirectory) {
+          if (!FileSystem.cacheDirectory && (!postFiles || useGallery)) {
             failed++;
             completed++;
             publishProgress(completed, displayName, 0, 0);
             continue;
           }
-
-          const safePath = sanitizeRelativePath(path);
-          const isDriveFile = String(selectedSourceId || '').startsWith('local_drive_') || sharedSources.some(s => s.id === selectedSourceId && s.type === 'google_drive');
-          const localPath = isDriveFile ? safePath.split('/').slice(1).join('/') : safePath;
-          const ext = localPath.split('.').pop()?.toLowerCase() ?? '';
-          const isMedia = isMediaExtension(ext);
 
           const onFileProgress = (written: number, totalBytes: number) => {
             if (!downloadActiveRef.current) return;
@@ -2330,15 +2346,20 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
             );
           };
 
-          if (isMedia && canSaveToGallery) {
+          if (useGallery) {
             const safeTmpName = displayName.replace(/[^a-zA-Z0-9._-]/g, '_') || `file_${completed}`;
             const tmpUri = `${FileSystem.cacheDirectory}restore_tmp_${getCurrentTimestamp()}_${completed}_${safeTmpName}`;
-            if (fileInfo?.share_id != null) {
-              await downloadShareFile(fileInfo.share_id as any, tmpUri, onFileProgress);
-            } else if (sourceMode === 'shared' && selectedSourceId) {
-              await downloadSharedFile(selectedSourceId, path, tmpUri, onFileProgress);
-            } else {
-              await downloadFile(path, tmpUri, onFileProgress);
+            try {
+              if (fileInfo?.share_id != null) {
+                await downloadShareFile(fileInfo.share_id as any, tmpUri, onFileProgress);
+              } else if (downloadSourceId) {
+                await downloadSharedFile(downloadSourceId, path, tmpUri, onFileProgress);
+              } else {
+                await downloadFile(path, tmpUri, onFileProgress);
+              }
+            } catch (error) {
+              if (postFiles) await FileSystem.deleteAsync(tmpUri, { idempotent: true }).catch(() => undefined);
+              throw error;
             }
             if (!downloadActiveRef.current) {
               await FileSystem.deleteAsync(tmpUri, { idempotent: true }).catch(() => undefined);
@@ -2348,7 +2369,7 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
               await MediaLibrary.saveToLibraryAsync(tmpUri);
               saved++;
             } finally {
-              await FileSystem.deleteAsync(tmpUri, { idempotent: true });
+              await FileSystem.deleteAsync(tmpUri, { idempotent: true }).catch(() => undefined);
             }
             completed++;
             publishProgress(completed, displayName, 0, 0);
@@ -2378,8 +2399,8 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
 
           if (fileInfo?.share_id != null) {
             await downloadShareFile(fileInfo.share_id as any, destUri, onFileProgress);
-          } else if (sourceMode === 'shared' && selectedSourceId) {
-            await downloadSharedFile(selectedSourceId, path, destUri, onFileProgress);
+          } else if (downloadSourceId) {
+            await downloadSharedFile(downloadSourceId, path, destUri, onFileProgress);
           } else {
             await downloadFile(path, destUri, onFileProgress);
           }
@@ -3135,6 +3156,15 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
               onHide={handleHidePost}
               onOpenDeviceProfile={openDeviceFeed}
               onOpenReels={handleOpenFeedItemsInReels}
+              onDownloadPost={postItems => {
+                void handleDownloadFiles(
+                  new Set(),
+                  postItems.map(file => ({
+                    ...file,
+                    uri: file.download_uri === undefined ? file.uri : file.download_uri,
+                  })),
+                );
+              }}
               colors={colors}
             />
           ) : libraryViewMode === 'grid' ? (() => {

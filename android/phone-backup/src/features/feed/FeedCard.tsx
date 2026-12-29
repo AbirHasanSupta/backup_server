@@ -76,6 +76,7 @@ export type FeedCardItem = {
   reaction_counts?: Record<string, number>;
   user_reactions?: string[];
   uri?: string | null;
+  download_uri?: string | null;
   thumb_uri?: string | null;
   duration?: number | null;
   duration_sec?: number | null;
@@ -96,6 +97,7 @@ export type FeedCardProps<T extends FeedCardItem> = {
   onHide: (file: T) => void;
   onOpenDeviceProfile: (deviceId: string, deviceName: string) => void;
   onOpenReels: (items: T[]) => void;
+  onDownloadPost: (items: T[]) => void;
   colors: AppColors;
 };
 
@@ -114,6 +116,7 @@ export function FeedCard<T extends FeedCardItem>({
   onHide,
   onOpenDeviceProfile,
   onOpenReels,
+  onDownloadPost,
   colors,
 }: FeedCardProps<T>) {
   const items = (item.group_items && item.group_items.length > 0 ? item.group_items : [item]) as T[];
@@ -356,6 +359,7 @@ export function FeedCard<T extends FeedCardItem>({
         isVideoItem={(entry) => Boolean(entry.is_video || getFileCategory(entry.path) === 'video')}
         onClose={() => setAllItemsVisible(false)}
         onOpenReels={onOpenReels}
+        onDownloadPost={onDownloadPost}
         onPreview={onPreview}
       />
 
