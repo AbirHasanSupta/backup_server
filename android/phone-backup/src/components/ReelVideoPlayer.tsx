@@ -1,9 +1,9 @@
 import { Colors } from '@/constants/theme';
-import React, { useEffect, useMemo, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { StyleSheet } from 'react-native';
-import { useEvent } from 'expo';
 
 type ExpoVideoModule = typeof import('expo-video');
+type VideoPlayer = import('expo-video').VideoPlayer;
 type VideoSource = import('expo-video').VideoSource;
 
 let expoVideoModule: ExpoVideoModule | null = null;
@@ -24,35 +24,49 @@ export function formatReelTime(sec: number): string {
 
 export const reelProgressStyles = StyleSheet.create({
   track: {
-    height: 2.5,
+    height: 3,
     width: '100%',
-    backgroundColor: 'rgba(255, 255, 255, 0.25)',
+    borderRadius: 1.5,
+    backgroundColor: 'rgba(255, 255, 255, 0.28)',
     position: 'relative',
     justifyContent: 'center',
   },
   trackActive: {
-    height: 6,
-    backgroundColor: 'rgba(255, 255, 255, 0.4)',
+    height: 5,
+    borderRadius: 2.5,
+    backgroundColor: 'rgba(255, 255, 255, 0.42)',
   },
   fill: {
     height: '100%',
+    borderRadius: 1.5,
     backgroundColor: Colors.white,
   },
   fillActive: {
+    borderRadius: 2.5,
     backgroundColor: Colors.white,
   },
   thumb: {
     position: 'absolute',
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: Colors.white,
+    top: '50%',
+    marginTop: -4,
+    marginLeft: -4,
+    shadowColor: Colors.black,
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.65,
+    shadowRadius: 2,
+    elevation: 4,
+  },
+  thumbActive: {
     width: 14,
     height: 14,
     borderRadius: 7,
-    backgroundColor: Colors.white,
-    top: '50%',
     marginTop: -7,
     marginLeft: -7,
-    shadowColor: Colors.black,
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.8,
+    shadowOpacity: 0.85,
     shadowRadius: 4,
     elevation: 6,
   },
@@ -123,24 +137,8 @@ function NativeReelVideoPlayer({
   onError,
   playerRef,
 }: ReelVideoPlayerProps & { videoModule: ExpoVideoModule }) {
-  const source = useMemo<VideoSource>(() => ({
-    uri,
-    useCaching: true,
-    contentType: 'progressive',
-  }), [uri]);
-
-  const player = videoModule.useVideoPlayer(source, (p) => {
-    p.loop = !autoScroll;
-    p.muted = muted;
-    p.preservesPitch = true;
-    p.bufferOptions = {
-      preferredForwardBufferDuration: 25,
-      minBufferForPlayback: 0.25,
-      prioritizeTimeOverSizeThreshold: true,
-    };
-  });
-
-  const { status } = useEvent(player, 'statusChange', { status: player.status });
+  const [player, setPlayer] = useState<VideoPlayer | null>(null);
+  const [status, setStatus] = useState<string>('idle');
 
   const readyFiredRef = useRef(false);
   const onReadyRef = useRef(onReady);
@@ -149,12 +147,17 @@ function NativeReelVideoPlayer({
   const onPlaybackCompleteRef = useRef(onPlaybackComplete);
   const completionFiredRef = useRef(false);
   const hasFinishedRef = useRef(false);
+  const initialMutedRef = useRef(muted);
+  const initialAutoScrollRef = useRef(autoScroll);
+  const releaseTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
 
   useEffect(() => {
-    if (playerRef) {
-      playerRef.current = player;
-    }
-  }, [player, playerRef]);
+    initialMutedRef.current = muted;
+  }, [muted]);
+
+  useEffect(() => {
+    initialAutoScrollRef.current = autoScroll;
+  }, [autoScroll]);
 
   useEffect(() => {
     onReadyRef.current = onReady;
@@ -163,20 +166,99 @@ function NativeReelVideoPlayer({
     onPlaybackCompleteRef.current = onPlaybackComplete;
   }, [onReady, onError, onProgress, onPlaybackComplete]);
 
+  // Create player explicitly and defer native release on cleanup so Android
+  // Fabric never tries to apply 'player' prop to a detached view using an
+  // already-released SharedObject ID.
   useEffect(() => {
+    let alive = true;
+    const source: VideoSource = {
+      uri,
+      useCaching: true,
+      contentType: 'progressive',
+    };
+    let instance: VideoPlayer | null = null;
+    try {
+      instance = videoModule.createVideoPlayer(source);
+      instance.loop = !initialAutoScrollRef.current;
+      instance.muted = initialMutedRef.current;
+      instance.preservesPitch = true;
+      instance.bufferOptions = {
+        preferredForwardBufferDuration: 25,
+        minBufferForPlayback: 0.25,
+        prioritizeTimeOverSizeThreshold: true,
+      };
+    } catch {
+      if (instance) {
+        try {
+          instance.release();
+        } catch {}
+      }
+      if (alive) {
+        readyFiredRef.current = true;
+        onErrorRef.current?.();
+      }
+      return;
+    }
+
+    const activeInstance = instance;
+    readyFiredRef.current = false;
+    completionFiredRef.current = false;
+    hasFinishedRef.current = false;
+
+    const statusSub = (activeInstance as any)?.addListener?.('statusChange', (payload: { status?: string }) => {
+      if (alive && payload?.status) {
+        setStatus(payload.status);
+      }
+    });
+
+    if (playerRef) {
+      playerRef.current = activeInstance;
+    }
+    setPlayer(activeInstance);
+    try {
+      setStatus(activeInstance.status ?? 'idle');
+    } catch {
+      setStatus('idle');
+    }
+
+    return () => {
+      alive = false;
+      try {
+        statusSub?.remove?.();
+      } catch {}
+      if (playerRef && playerRef.current === activeInstance) {
+        playerRef.current = null;
+      }
+      try {
+        activeInstance.muted = true;
+        activeInstance.pause();
+      } catch {}
+      const timer = setTimeout(() => {
+        try {
+          activeInstance.release();
+        } catch {}
+      }, 450);
+      releaseTimersRef.current.push(timer);
+    };
+  }, [uri, videoModule, playerRef]);
+
+  useEffect(() => {
+    return () => {
+      // Keep deferred releases queued briefly even after unmount; they are
+      // tiny one-shot native cleanups that must run after Fabric detaches.
+      releaseTimersRef.current = [];
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!player) return;
     try {
       player.loop = !autoScroll;
     } catch {}
   }, [autoScroll, player]);
 
   useEffect(() => {
-    readyFiredRef.current = false;
-    completionFiredRef.current = false;
-    hasFinishedRef.current = false;
-  }, [uri]);
-
-  useEffect(() => {
-    if (!autoScroll || !isActive) return;
+    if (!player || !autoScroll || !isActive) return;
     const sub = (player as any)?.addListener?.('playToEnd', () => {
       hasFinishedRef.current = true;
       if (!completionFiredRef.current) {
@@ -185,11 +267,14 @@ function NativeReelVideoPlayer({
       }
     });
     return () => {
-      sub?.remove?.();
+      try {
+        sub?.remove?.();
+      } catch {}
     };
   }, [player, autoScroll, isActive]);
 
   useEffect(() => {
+    if (!player) return;
     if (status === 'readyToPlay') {
       if (!readyFiredRef.current) {
         readyFiredRef.current = true;
@@ -213,7 +298,7 @@ function NativeReelVideoPlayer({
   }, [status, isActive, isPlaying, player]);
 
   useEffect(() => {
-    if (!isActive || !isPlaying) return;
+    if (!player || !isActive || !isPlaying) return;
     const interval = setInterval(() => {
       try {
         const dur = player.duration || 0;
@@ -238,6 +323,7 @@ function NativeReelVideoPlayer({
   }, [player, isActive, isPlaying, autoScroll]);
 
   useEffect(() => {
+    if (!player) return;
     try {
       player.preservesPitch = true;
       player.playbackRate = speed;
@@ -262,19 +348,13 @@ function NativeReelVideoPlayer({
   }, [isActive, isPlaying, speed, player]);
 
   useEffect(() => {
+    if (!player) return;
     try {
       player.muted = muted;
     } catch {}
   }, [muted, player]);
 
-  // Belt-and-suspenders unmount cleanup so recycled cards never leak audio.
-  useEffect(() => {
-    return () => {
-      try {
-        player.pause();
-      } catch {}
-    };
-  }, [player]);
+  if (!player) return null;
 
   return (
     <videoModule.VideoView
@@ -282,6 +362,7 @@ function NativeReelVideoPlayer({
       style={StyleSheet.absoluteFill}
       contentFit="contain"
       nativeControls={false}
+      surfaceType="textureView"
     />
   );
 }

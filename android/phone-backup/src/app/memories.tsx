@@ -2071,16 +2071,19 @@ function NativeStoryVideoPlayer({
       onProgressRatio(1);
       onEnded();
     });
-    return () => sub.remove();
+    return () => safeMediaCall(() => sub?.remove?.());
   }, [player, onEnded, onProgressRatio]);
 
   useEffect(() => {
     if (isPaused) return;
     const interval = setInterval(() => {
-      if (player.duration > 0) {
-        const ratio = Math.min(player.currentTime / player.duration, 1);
-        onProgressRatio(ratio);
-      }
+      safeMediaCall(() => {
+        const dur = Number(player.duration || 0);
+        if (dur > 0) {
+          const ratio = Math.min(Math.max(Number(player.currentTime || 0) / dur, 0), 1);
+          onProgressRatio(ratio);
+        }
+      });
     }, 200);
     return () => clearInterval(interval);
   }, [player, isPaused, onProgressRatio]);
@@ -2088,7 +2091,9 @@ function NativeStoryVideoPlayer({
   // Belt-and-suspenders: explicitly pause before the player is released so
   // audio never keeps running behind a transition (next story item, modal
   // close, or tab switch) even if unmount is delayed.
-  useEffect(() => () => safeMediaCall(() => player.pause()), [player]);
+  useEffect(() => () => {
+    try { player.pause(); } catch {}
+  }, [player]);
 
   return (
     <View style={styles.videoContainer}>
@@ -2161,7 +2166,9 @@ function NativeRewindVideoPlayer({
     return () => clearInterval(timer);
   }, [paused, player]);
 
-  useEffect(() => () => safeMediaCall(() => player.pause()), [player]);
+  useEffect(() => () => {
+    try { player.pause(); } catch {}
+  }, [player]);
 
   const togglePause = useCallback(() => {
     setPaused((prev) => {

@@ -62,8 +62,7 @@ const { width: SCREEN_W, height: SCREEN_H } = Dimensions.get('window');
 
 // Tab bar height matching _layout.tsx
 const TAB_BAR_HEIGHT = Platform.OS === 'android' ? 74 : 80;
-const TAB_BAR_BOTTOM_OFFSET = 10;
-const TAB_BAR_TOTAL_CLEARANCE = TAB_BAR_HEIGHT + TAB_BAR_BOTTOM_OFFSET + 4;
+const TAB_BAR_MIN_BOTTOM_OFFSET = 10;
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -174,8 +173,11 @@ export default function ReelsScreen() {
     }
   }, [params.custom]);
 
+  // Match _layout.tsx floating tab bar position: bottom = max(insets.bottom, 10), height = TAB_BAR_HEIGHT
+  const tabBarClearance = Math.max(insets.bottom, TAB_BAR_MIN_BOTTOM_OFFSET) + TAB_BAR_HEIGHT + 8;
+
   // Dynamic layout measurement to cleanly fit between status bar and floating bottom tab bar
-  const defaultCardHeight = Math.round(Math.max(300, SCREEN_H - insets.top - TAB_BAR_TOTAL_CLEARANCE));
+  const defaultCardHeight = Math.round(Math.max(300, SCREEN_H - insets.top - tabBarClearance));
   const [viewportHeight, setViewportHeight] = useState(defaultCardHeight);
   const [viewportWidth, setViewportWidth] = useState(Math.round(SCREEN_W));
 
@@ -1042,7 +1044,7 @@ export default function ReelsScreen() {
         s.screen,
         {
           paddingTop: insets.top,
-          paddingBottom: TAB_BAR_TOTAL_CLEARANCE,
+          paddingBottom: tabBarClearance,
         },
       ]}
     >

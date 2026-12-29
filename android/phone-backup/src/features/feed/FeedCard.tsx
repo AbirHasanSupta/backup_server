@@ -224,7 +224,7 @@ export function FeedCard<T extends FeedCardItem>({
         }
       }}
     >
-      <View style={[styles.cardHeader, { borderBottomColor: colors.surfaceBorder }]}>
+      <View style={styles.cardHeader}>
         <View style={styles.sharerInfo}>
           {!!sharerDisplayName && (
             <TouchableOpacity
@@ -242,11 +242,11 @@ export function FeedCard<T extends FeedCardItem>({
                   <AppIcon androidName="person" iosName="person.fill" color={colors.primary} size={14} />
                 )}
               </View>
-              <View>
+              <View style={styles.sharerTextCol}>
                 <Text style={[styles.sharedByText, { color: colors.text }]} numberOfLines={1}>
                   {sharerDisplayName}
                 </Text>
-                <Text style={[styles.fileDate, { color: colors.textMuted }]}>
+                <Text style={[styles.fileDate, { color: colors.textMuted }]} numberOfLines={1}>
                   {formatDate(item.created_at ?? item.modified_time)}
                 </Text>
               </View>
@@ -258,15 +258,18 @@ export function FeedCard<T extends FeedCardItem>({
             </Text>
           )}
         </View>
-        <TouchableOpacity
-          onPress={() => (isOwnPost ? onManage(item) : onHide(item))}
-          style={styles.menuBtn}
-          hitSlop={12}
-          accessibilityRole="button"
-          accessibilityLabel={isOwnPost ? 'Manage post' : 'Hide post'}
-        >
-          <AppIcon androidName="more_vert" iosName="ellipsis" color={colors.textSecondary} size={20} />
-        </TouchableOpacity>
+        <View style={styles.headerRight}>
+          <PostKindBadge item={item} colors={colors} />
+          <TouchableOpacity
+            onPress={() => (isOwnPost ? onManage(item) : onHide(item))}
+            style={styles.menuBtn}
+            hitSlop={12}
+            accessibilityRole="button"
+            accessibilityLabel={isOwnPost ? 'Manage post' : 'Hide post'}
+          >
+            <AppIcon androidName="more_vert" iosName="ellipsis" color={colors.textSecondary} size={20} />
+          </TouchableOpacity>
+        </View>
       </View>
 
       <View style={[styles.mediaContainer, { width: cardWidth, height: mediaHeight }]}>
@@ -339,36 +342,26 @@ export function FeedCard<T extends FeedCardItem>({
             </Text>
           </View>
         )}
+
+        {items.length > 1 && (
+          <View style={styles.dotsOverlay} pointerEvents="none">
+            <View style={styles.dotsPill}>
+              {items.slice(0, 7).map((_, idx) => {
+                const isDotActive = idx === activeIndex || (activeIndex >= 7 && idx === 6);
+                return (
+                  <View
+                    key={idx}
+                    style={[
+                      styles.dot,
+                      isDotActive ? styles.dotActive : styles.dotInactive,
+                    ]}
+                  />
+                );
+              })}
+            </View>
+          </View>
+        )}
       </View>
-
-      {items.length > 1 && (
-        <View style={styles.dotsRow}>
-          {items.map((_, idx) => (
-            <View
-              key={idx}
-              style={[
-                styles.dot,
-                idx === activeIndex
-                  ? [styles.dotActive, { backgroundColor: colors.primary }]
-                  : [styles.dotInactive, { backgroundColor: colors.surfaceBorder }],
-              ]}
-            />
-          ))}
-        </View>
-      )}
-
-      {items.length > 1 && (
-        <TouchableOpacity
-          style={[styles.viewAllButton, { borderColor: colors.surfaceBorder }]}
-          onPress={() => setAllItemsVisible(true)}
-          accessibilityRole="button"
-          accessibilityLabel={`View all ${items.length} post items`}
-          activeOpacity={0.75}
-        >
-          <AppIcon androidName="grid_view" iosName="square.grid.2x2" color={colors.primary} size={16} />
-          <Text style={[styles.viewAllText, { color: colors.primary }]}>View all {items.length} items</Text>
-        </TouchableOpacity>
-      )}
 
       <PostItemsModal
         visible={allItemsVisible}
@@ -389,73 +382,57 @@ export function FeedCard<T extends FeedCardItem>({
           userReactions={item.user_reactions}
           onReact={(emoji) => onReact(item, emoji)}
           onShowReactors={() => onShowReactors(item)}
+          commentCount={commentCount}
+          onOpenComments={() => onOpenComments(item)}
+          rightSlot={
+            items.length > 1 ? (
+              <TouchableOpacity
+                style={[styles.viewAllChip, { backgroundColor: colors.primarySoft }]}
+                onPress={() => setAllItemsVisible(true)}
+                accessibilityRole="button"
+                accessibilityLabel={`View all ${items.length} post items`}
+                activeOpacity={0.75}
+              >
+                <AppIcon androidName="grid_view" iosName="square.grid.2x2" color={colors.primary} size={13} />
+                <Text style={[styles.viewAllChipText, { color: colors.primary }]}>
+                  {items.length} items
+                </Text>
+              </TouchableOpacity>
+            ) : null
+          }
           colors={colors}
         />
 
-        <View style={styles.actionRow}>
-          <TouchableOpacity
-            onPress={() => onOpenComments(item)}
-            style={[styles.commentBtn, { backgroundColor: colors.surfaceSoft, borderColor: colors.surfaceBorder }]}
-            activeOpacity={0.7}
-            accessibilityRole="button"
-            accessibilityLabel={commentCount > 0 ? `Open ${commentCount} comments` : 'Add a comment'}
-          >
-            <AppIcon androidName="chat_bubble_outline" iosName="bubble.left" color={colors.textSecondary} size={15} />
-            <Text style={[styles.commentBtnText, { color: colors.textSecondary }]}>
-              {commentCount > 0 ? `${commentCount} ${commentCount === 1 ? 'Comment' : 'Comments'}` : 'Comment'}
-            </Text>
-          </TouchableOpacity>
-        </View>
-
-        <PostKindBadge item={item} colors={colors} />
-
         {!!(item.group_caption || item.caption) && (() => {
           const fullCaption = item.group_caption || item.caption || '';
-          const isLongCaption = fullCaption.length > 140 || fullCaption.split('\n').length > 3;
+          const isLongCaption = fullCaption.length > 110 || fullCaption.split('\n').length > 2;
           return (
-            <View>
+            <TouchableOpacity
+              activeOpacity={isLongCaption ? 0.75 : 1}
+              disabled={!isLongCaption}
+              onPress={isLongCaption ? () => setCaptionExpanded((v) => !v) : undefined}
+              accessibilityRole={isLongCaption ? 'button' : 'text'}
+              accessibilityLabel={isLongCaption ? (captionExpanded ? 'Show less caption' : 'Show full caption') : undefined}
+            >
               <Text
                 style={[styles.caption, { color: colors.text }]}
-                numberOfLines={isLongCaption && !captionExpanded ? 3 : undefined}
-                onPress={isLongCaption ? () => setCaptionExpanded((v) => !v) : undefined}
+                numberOfLines={isLongCaption && !captionExpanded ? 2 : undefined}
               >
                 {!!item.shared_by && (
-                  <Text style={{ fontWeight: '700', color: colors.text }}>
+                  <Text style={styles.captionAuthor}>
                     {item.shared_by}{' '}
                   </Text>
                 )}
                 {fullCaption}
               </Text>
               {isLongCaption && (
-                <TouchableOpacity
-                  onPress={() => setCaptionExpanded((v) => !v)}
-                  hitSlop={6}
-                  style={{ alignSelf: 'flex-start', marginTop: 2 }}
-                  accessibilityRole="button"
-                  accessibilityLabel={captionExpanded ? 'Show less caption' : 'Show full caption'}
-                >
-                  <Text style={{ fontSize: TextScale.xs, color: colors.textMuted, fontWeight: '700' }}>
-                    {captionExpanded ? 'less' : 'more'}
-                  </Text>
-                </TouchableOpacity>
+                <Text style={[styles.captionToggle, { color: colors.textMuted }]}>
+                  {captionExpanded ? 'less' : 'more'}
+                </Text>
               )}
-            </View>
+            </TouchableOpacity>
           );
         })()}
-
-        {commentCount > 0 && (
-          <TouchableOpacity
-            onPress={() => onOpenComments(item)}
-            hitSlop={6}
-            style={{ marginTop: 4 }}
-            accessibilityRole="button"
-            accessibilityLabel={`View all ${commentCount} comments`}
-          >
-            <Text style={{ fontSize: TextScale.xs, color: colors.textMuted, fontWeight: '500' }}>
-              View all {commentCount} {commentCount === 1 ? 'comment' : 'comments'}
-            </Text>
-          </TouchableOpacity>
-        )}
       </View>
     </View>
   );
@@ -471,19 +448,34 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: Spacing.two,
     paddingHorizontal: Spacing.three,
-    paddingVertical: Spacing.two + 2,
-    borderBottomWidth: StyleSheet.hairlineWidth,
+    paddingVertical: Spacing.two,
   },
-  viewAllButton: {
+  headerRight: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    gap: 7,
-    paddingVertical: 9,
-    borderBottomWidth: StyleSheet.hairlineWidth,
+    gap: Spacing.one + 2,
+    flexShrink: 1,
+    maxWidth: '50%',
   },
-  viewAllText: { fontSize: TextScale.sm, fontWeight: '700' },
+  sharerInfo: {
+    flex: 1,
+    minWidth: 0,
+    gap: 2,
+  },
+  viewAllChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    height: 28,
+    paddingHorizontal: 9,
+    borderRadius: Radius.full,
+  },
+  viewAllChipText: {
+    fontSize: TextScale.xs,
+    fontWeight: '700',
+  },
   mediaContainer: {
     position: 'relative',
     width: '100%',
@@ -548,27 +540,38 @@ const styles = StyleSheet.create({
     fontSize: TextScale.xs,
     fontWeight: '700',
   },
-  dotsRow: {
+  dotsOverlay: {
+    position: 'absolute',
+    bottom: Spacing.two,
+    left: 0,
+    right: 0,
+    alignItems: 'center',
+  },
+  dotsPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
     gap: 5,
-    paddingVertical: 6,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: Radius.full,
+    backgroundColor: 'rgba(0,0,0,0.42)',
   },
   dot: {
-    height: 6,
-    borderRadius: 3,
+    height: 5,
+    borderRadius: 2.5,
   },
   dotActive: {
     width: 14,
+    backgroundColor: Colors.onMedia,
   },
   dotInactive: {
-    width: 6,
+    width: 5,
+    backgroundColor: 'rgba(255,255,255,0.55)',
   },
   body: {
     paddingHorizontal: Spacing.three,
-    paddingTop: Spacing.two,
-    paddingBottom: Spacing.three,
+    paddingTop: Spacing.one + 2,
+    paddingBottom: Spacing.two + 2,
     gap: Spacing.one,
   },
   avatarCircle: {
@@ -582,9 +585,9 @@ const styles = StyleSheet.create({
     fontSize: TextScale.sm,
     fontWeight: '800',
   },
-  sharerInfo: {
-    flex: 1,
-    gap: 2,
+  sharerTextCol: {
+    flexShrink: 1,
+    minWidth: 0,
   },
   sharedByRow: {
     flexDirection: 'row',
@@ -605,26 +608,14 @@ const styles = StyleSheet.create({
   },
   caption: {
     fontSize: TextScale.sm,
-    lineHeight: 18,
+    lineHeight: 19,
   },
-  actionRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: Spacing.two,
-  },
-  commentBtn: {
-    flexShrink: 0,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: Spacing.two + 2,
-    paddingVertical: 5,
-    borderRadius: Radius.full,
-    borderWidth: 1,
-  },
-  commentBtnText: {
-    fontSize: TextScale.xs,
+  captionAuthor: {
     fontWeight: '700',
+  },
+  captionToggle: {
+    fontSize: TextScale.xs,
+    fontWeight: '600',
+    marginTop: 1,
   },
 });

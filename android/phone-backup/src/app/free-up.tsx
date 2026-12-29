@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -1310,6 +1310,10 @@ function NativeFreeUpVideoPreview({
     instance.loop = true;
     instance.play();
   });
+
+  useEffect(() => () => {
+    try { player.pause(); } catch {}
+  }, [player]);
 
   return (
     <videoModule.VideoView

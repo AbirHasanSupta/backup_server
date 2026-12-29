@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Modal, Pressable, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import Animated, { FadeIn, FadeOut, ZoomIn } from 'react-native-reanimated';
-import { AppColors, Radius, Shadows, Spacing, TextScale } from '@/constants/theme';
+import { AppColors, Colors, Radius, Shadows, Spacing, TextScale } from '@/constants/theme';
 import { FEED_REACTIONS, getOrderedReactionCounts } from '@/constants/reactions';
 import { AppIcon } from '@/components/AppIcon';
 import { hapticLight, hapticSelection } from '@/utils/haptics';
@@ -11,32 +11,46 @@ export type ReactionEmojiBarProps = {
   userReactions?: string[];
   onReact: (emoji: string) => void;
   onShowReactors?: () => void;
+  commentCount?: number;
+  onOpenComments?: () => void;
+  rightSlot?: React.ReactNode;
   colors: AppColors;
 };
 
 /**
- * Canonical 6-reaction feed bar (Like, Heart, Cry, Angry, Wow, Celebrate):
- * - Quick tap any emoji pill directly (zero hidden discovery cost).
- * - Long-press any emoji (or the React tray button) to pop a spring-animated
- *   floating magnifying reaction tray with haptic feedback.
- * - Overlapping mini-emoji summary stack opens ReactorsListSheet.
+ * Compact, modern single-row social action bar for Feed cards:
+ * - Left: primary reaction toggle (shows user's active emoji or heart), comment
+ *   action with inline count, and quick reaction tray trigger.
+ * - Right: overlapping mini-emoji reactors summary (+ optional trailing slot
+ *   such as multi-item "N items" button).
+ * - Long-pressing the reaction button or tapping the tray trigger opens the
+ *   spring-animated floating 6-emoji picker (Like, Heart, Cry, Angry, Wow, Celebrate).
  */
 export function ReactionEmojiBar({
   reactionCounts,
   userReactions,
   onReact,
   onShowReactors,
+  commentCount = 0,
+  onOpenComments,
+  rightSlot,
   colors,
 }: ReactionEmojiBarProps) {
   const [trayVisible, setTrayVisible] = useState(false);
   const [hoveredEmoji, setHoveredEmoji] = useState<string | null>(null);
   const orderedTotals = getOrderedReactionCounts(reactionCounts);
   const total = orderedTotals.reduce((a, b) => a + b.count, 0);
+  const activeEmoji = userReactions?.[0] ?? null;
 
   const openTray = () => {
     hapticSelection();
     setHoveredEmoji(null);
     setTrayVisible(true);
+  };
+
+  const handlePrimaryReact = () => {
+    hapticLight();
+    onReact(activeEmoji ?? '❤️');
   };
 
   const pickFromTray = (emoji: string) => {
@@ -47,85 +61,109 @@ export function ReactionEmojiBar({
   };
 
   return (
-    <View style={styles.wrapper}>
-      <View style={styles.bar}>
-        {FEED_REACTIONS.map(({ emoji, label }) => {
-          const count = reactionCounts?.[emoji] || 0;
-          const active = userReactions?.includes(emoji) || false;
-          return (
-            <TouchableOpacity
-              key={emoji}
-              onPress={() => {
-                hapticLight();
-                onReact(emoji);
-              }}
-              onLongPress={openTray}
-              delayLongPress={220}
-              style={[
-                styles.emojiBtn,
-                {
-                  backgroundColor: active ? colors.primarySoft : colors.surfaceSoft,
-                  borderColor: active ? colors.primary : colors.surfaceBorder,
-                },
-              ]}
-              activeOpacity={0.7}
-              accessibilityRole="button"
-              accessibilityState={{ selected: active }}
-              accessibilityLabel={`${label} reaction${count > 0 ? `, ${count}` : ''}`}
-              accessibilityHint="Tap to react, or hold to open enlarged reaction tray"
-            >
-              <Text style={styles.emojiText}>{emoji}</Text>
-              {count > 0 && (
-                <Text
-                  style={[
-                    styles.countText,
-                    { color: active ? colors.primary : colors.textSecondary },
-                  ]}
-                >
-                  {count}
-                </Text>
-              )}
-            </TouchableOpacity>
-          );
-        })}
+    <View style={styles.row}>
+      <View style={styles.leftCluster}>
         <TouchableOpacity
-          onPress={openTray}
+          onPress={handlePrimaryReact}
+          onLongPress={openTray}
+          delayLongPress={220}
           style={[
-            styles.trayTrigger,
-            { backgroundColor: colors.surfaceSoft, borderColor: colors.surfaceBorder },
+            styles.actionBtn,
+            activeEmoji
+              ? { backgroundColor: colors.primarySoft }
+              : null,
           ]}
           hitSlop={6}
+          activeOpacity={0.7}
+          accessibilityRole="button"
+          accessibilityState={{ selected: Boolean(activeEmoji) }}
+          accessibilityLabel={activeEmoji ? `Remove ${activeEmoji} reaction` : 'Like post'}
+          accessibilityHint="Tap to react, or hold to choose from all reactions"
+        >
+          {activeEmoji ? (
+            activeEmoji === '❤️' ? (
+              <AppIcon androidName="favorite" iosName="heart.fill" color={Colors.heartPink} size={21} />
+            ) : (
+              <Text style={styles.activeEmoji}>{activeEmoji}</Text>
+            )
+          ) : (
+            <AppIcon androidName="favorite_border" iosName="heart" color={colors.text} size={22} />
+          )}
+        </TouchableOpacity>
+
+        {onOpenComments && (
+          <TouchableOpacity
+            onPress={() => {
+              hapticLight();
+              onOpenComments();
+            }}
+            style={styles.actionBtn}
+            hitSlop={6}
+            activeOpacity={0.7}
+            accessibilityRole="button"
+            accessibilityLabel={commentCount > 0 ? `Open ${commentCount} comments` : 'Add a comment'}
+          >
+            <AppIcon
+              androidName="chat_bubble_outline"
+              iosName="bubble.left"
+              color={colors.text}
+              size={20}
+            />
+            {commentCount > 0 && (
+              <Text style={[styles.inlineCount, { color: colors.text }]}>
+                {commentCount}
+              </Text>
+            )}
+          </TouchableOpacity>
+        )}
+
+        <TouchableOpacity
+          onPress={openTray}
+          style={styles.actionBtn}
+          hitSlop={6}
+          activeOpacity={0.7}
           accessibilityRole="button"
           accessibilityLabel="Open reaction picker"
         >
-          <AppIcon androidName="add_reaction" iosName="face.smiling" color={colors.textSecondary} size={15} />
+          <AppIcon
+            androidName="add_reaction"
+            iosName="face.smiling"
+            color={colors.textSecondary}
+            size={20}
+          />
         </TouchableOpacity>
       </View>
 
-      {total > 0 && onShowReactors && (
-        <TouchableOpacity
-          onPress={onShowReactors}
-          hitSlop={8}
-          style={styles.summaryRow}
-          activeOpacity={0.7}
-          accessibilityRole="button"
-          accessibilityLabel={`View all ${total} reactions`}
-        >
-          <View style={styles.miniStack}>
-            {orderedTotals.slice(0, 4).map(({ emoji }, idx) => (
-              <Text
-                key={emoji}
-                style={[styles.miniEmoji, idx > 0 && { marginLeft: -4 }]}
-              >
-                {emoji}
-              </Text>
-            ))}
-          </View>
-          <Text style={[styles.totalText, { color: colors.textSecondary }]}>
-            {total} {total === 1 ? 'reaction' : 'reactions'}
-          </Text>
-        </TouchableOpacity>
-      )}
+      <View style={styles.rightCluster}>
+        {total > 0 && onShowReactors && (
+          <TouchableOpacity
+            onPress={onShowReactors}
+            hitSlop={8}
+            style={[
+              styles.reactorsPill,
+              { backgroundColor: colors.surfaceSoft },
+            ]}
+            activeOpacity={0.7}
+            accessibilityRole="button"
+            accessibilityLabel={`View all ${total} reactions`}
+          >
+            <View style={styles.miniStack}>
+              {orderedTotals.slice(0, 3).map(({ emoji }, idx) => (
+                <Text
+                  key={emoji}
+                  style={[styles.miniEmoji, idx > 0 && { marginLeft: -5 }]}
+                >
+                  {emoji}
+                </Text>
+              ))}
+            </View>
+            <Text style={[styles.totalText, { color: colors.textSecondary }]}>
+              {total}
+            </Text>
+          </TouchableOpacity>
+        )}
+        {rightSlot}
+      </View>
 
       <Modal
         visible={trayVisible}
@@ -136,58 +174,58 @@ export function ReactionEmojiBar({
       >
         <Pressable style={styles.trayBackdrop} onPress={() => setTrayVisible(false)}>
           <Pressable onPress={() => {}}>
-          <Animated.View
-            entering={ZoomIn.springify().damping(16).stiffness(280)}
-            exiting={FadeOut.duration(120)}
-            style={[
-              styles.floatingTray,
-              {
-                backgroundColor: colors.surfaceElevated,
-                borderColor: colors.surfaceBorder,
-              },
-            ]}
-          >
-            {FEED_REACTIONS.map(({ emoji, label }, idx) => {
-              const active = userReactions?.includes(emoji) || false;
-              const magnified = hoveredEmoji === emoji;
-              return (
-                <Animated.View
-                  key={emoji}
-                  entering={FadeIn.delay(idx * 25).duration(120)}
-                >
-                  <TouchableOpacity
-                    onPress={() => pickFromTray(emoji)}
-                    onPressIn={() => {
-                      hapticSelection();
-                      setHoveredEmoji(emoji);
-                    }}
-                    onPressOut={() => setHoveredEmoji(null)}
-                    style={[
-                      styles.trayItem,
-                      active && { backgroundColor: colors.primarySoft },
-                      magnified && styles.trayItemMagnified,
-                    ]}
-                    accessibilityRole="button"
-                    accessibilityState={{ selected: active }}
-                    accessibilityLabel={`React with ${label}`}
+            <Animated.View
+              entering={ZoomIn.springify().damping(16).stiffness(280)}
+              exiting={FadeOut.duration(120)}
+              style={[
+                styles.floatingTray,
+                {
+                  backgroundColor: colors.surfaceElevated,
+                  borderColor: colors.surfaceBorder,
+                },
+              ]}
+            >
+              {FEED_REACTIONS.map(({ emoji, label }, idx) => {
+                const active = userReactions?.includes(emoji) || false;
+                const magnified = hoveredEmoji === emoji;
+                return (
+                  <Animated.View
+                    key={emoji}
+                    entering={FadeIn.delay(idx * 25).duration(120)}
                   >
-                    <Text style={[styles.trayEmoji, magnified && styles.trayEmojiMagnified]}>
-                      {emoji}
-                    </Text>
-                    <Text
+                    <TouchableOpacity
+                      onPress={() => pickFromTray(emoji)}
+                      onPressIn={() => {
+                        hapticSelection();
+                        setHoveredEmoji(emoji);
+                      }}
+                      onPressOut={() => setHoveredEmoji(null)}
                       style={[
-                        styles.trayLabel,
-                        { color: active ? colors.primary : colors.textSecondary },
+                        styles.trayItem,
+                        active && { backgroundColor: colors.primarySoft },
+                        magnified && styles.trayItemMagnified,
                       ]}
-                      numberOfLines={1}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: active }}
+                      accessibilityLabel={`React with ${label}`}
                     >
-                      {label}
-                    </Text>
-                  </TouchableOpacity>
-                </Animated.View>
-              );
-            })}
-          </Animated.View>
+                      <Text style={[styles.trayEmoji, magnified && styles.trayEmojiMagnified]}>
+                        {emoji}
+                      </Text>
+                      <Text
+                        style={[
+                          styles.trayLabel,
+                          { color: active ? colors.primary : colors.textSecondary },
+                        ]}
+                        numberOfLines={1}
+                      >
+                        {label}
+                      </Text>
+                    </TouchableOpacity>
+                  </Animated.View>
+                );
+              })}
+            </Animated.View>
           </Pressable>
         </Pressable>
       </Modal>
@@ -196,52 +234,51 @@ export function ReactionEmojiBar({
 }
 
 const styles = StyleSheet.create({
-  wrapper: {
-    gap: Spacing.one + 2,
-  },
-  bar: {
+  row: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 5,
-  },
-  emojiBtn: {
-    flex: 1,
     minHeight: 34,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 3,
-    paddingHorizontal: 3,
-    paddingVertical: 5,
-    borderRadius: Radius.full,
-    borderWidth: 1,
-  },
-  trayTrigger: {
-    width: 32,
-    height: 34,
-    borderRadius: Radius.full,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  emojiText: {
-    fontSize: 15,
-    lineHeight: 18,
-    includeFontPadding: false,
-  },
-  countText: {
-    fontSize: 11,
-    lineHeight: 14,
-    fontWeight: '800',
-    includeFontPadding: false,
-  },
-  summaryRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
     gap: Spacing.two,
-    alignSelf: 'flex-start',
-    paddingVertical: 2,
+  },
+  leftCluster: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.one,
+  },
+  rightCluster: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.one + 2,
+    flexShrink: 1,
+  },
+  actionBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    minWidth: 34,
+    height: 32,
+    paddingHorizontal: 6,
+    borderRadius: Radius.full,
+  },
+  activeEmoji: {
+    fontSize: 18,
+    lineHeight: 22,
+    includeFontPadding: false,
+  },
+  inlineCount: {
+    fontSize: TextScale.xs + 1,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
+  reactorsPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    height: 28,
+    paddingHorizontal: 9,
+    borderRadius: Radius.full,
   },
   miniStack: {
     flexDirection: 'row',
@@ -254,6 +291,7 @@ const styles = StyleSheet.create({
   totalText: {
     fontSize: TextScale.xs,
     fontWeight: '700',
+    fontVariant: ['tabular-nums'],
   },
   trayBackdrop: {
     flex: 1,

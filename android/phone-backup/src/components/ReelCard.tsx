@@ -294,6 +294,7 @@ function ReelCardBase<T extends ReelCardItem>({
   const isSeekingRef = useRef(false);
   const seekProgressRef = useRef(0);
   const wasPlayingBeforeSeekRef = useRef(false);
+  const lastSeekWriteRef = useRef(0);
   const seekBarWidthRef = useRef(cardWidth);
   const isPlayingRef = useRef(isPlaying);
 
@@ -482,9 +483,10 @@ function ReelCardBase<T extends ReelCardItem>({
 
   const handleProgress = useCallback((cur: number, dur: number) => {
     if (!isSeekingRef.current) {
+      durationRef.current = dur;
       setCurrentTime(cur);
       setDuration(dur);
-      setProgress(dur > 0 ? cur / dur : 0);
+      setProgress(dur > 0 ? Math.min(1, Math.max(0, cur / dur)) : 0);
 
       // Loop detection: wrapped around from near end to start
       if (dur > 2.0 && lastCurTimeRef.current > dur * 0.75 && cur < dur * 0.25) {
@@ -524,43 +526,72 @@ function ReelCardBase<T extends ReelCardItem>({
     onReact(item, '❤️');
   }, [item, onReact]);
 
+  const getSeekRatioFromX = useCallback((x: number) => {
+    const pad = 12;
+    const width = Math.max(1, seekBarWidthRef.current || 1);
+    const trackWidth = Math.max(1, width - pad * 2);
+    return Math.max(0, Math.min(1, (x - pad) / trackWidth));
+  }, []);
+
+  const getActiveDuration = useCallback(() => {
+    const p = playerRef.current;
+    let playerDur = 0;
+    try {
+      playerDur = Number(p?.duration) || 0;
+    } catch {}
+    const dur = durationRef.current > 0 ? durationRef.current : playerDur;
+    if (dur > 0 && durationRef.current <= 0) {
+      durationRef.current = dur;
+      setDuration(dur);
+    }
+    return dur;
+  }, []);
+
   const handleSeekBegin = useCallback((x: number) => {
     isSeekingRef.current = true;
     setIsSeeking(true);
     hapticLight();
     const p = playerRef.current;
     if (p) {
-      wasPlayingBeforeSeekRef.current = p.playing ?? isPlayingRef.current;
-      try { p.pause(); } catch {}
+      try {
+        wasPlayingBeforeSeekRef.current = Boolean(isPlayingRef.current || p.playing);
+        p.pause();
+      } catch {
+        wasPlayingBeforeSeekRef.current = isPlayingRef.current;
+      }
     } else {
       wasPlayingBeforeSeekRef.current = isPlayingRef.current;
     }
-    const width = Math.max(1, seekBarWidthRef.current || 1);
-    const ratio = Math.max(0, Math.min(1, x / width));
+    const ratio = getSeekRatioFromX(x);
     seekProgressRef.current = ratio;
     setSeekProgress(ratio);
-    const dur = durationRef.current;
+    const dur = getActiveDuration();
     if (p && dur > 0) {
+      lastSeekWriteRef.current = Date.now();
       try { p.currentTime = ratio * dur; } catch {}
     }
-  }, []);
+  }, [getActiveDuration, getSeekRatioFromX]);
 
   const handleSeekUpdate = useCallback((x: number) => {
-    const width = Math.max(1, seekBarWidthRef.current || 1);
-    const ratio = Math.max(0, Math.min(1, x / width));
+    const ratio = getSeekRatioFromX(x);
     seekProgressRef.current = ratio;
     setSeekProgress(ratio);
+    // Throttle native seek writes during drag so Android Media3/ExoPlayer
+    // stays responsive; exact final position is always applied on finalize.
+    const now = Date.now();
+    if (now - lastSeekWriteRef.current < 120) return;
+    lastSeekWriteRef.current = now;
     const p = playerRef.current;
-    const dur = durationRef.current;
+    const dur = getActiveDuration();
     if (p && dur > 0) {
       try { p.currentTime = ratio * dur; } catch {}
     }
-  }, []);
+  }, [getActiveDuration, getSeekRatioFromX]);
 
   const handleSeekEnd = useCallback(() => {
     const finalRatio = seekProgressRef.current;
     const p = playerRef.current;
-    const dur = durationRef.current;
+    const dur = getActiveDuration();
     if (p && dur > 0) {
       try { p.currentTime = finalRatio * dur; } catch {}
     }
@@ -573,12 +604,14 @@ function ReelCardBase<T extends ReelCardItem>({
     if (wasPlayingBeforeSeekRef.current && p) {
       try { p.play(); } catch {}
     }
-  }, []);
+  }, [getActiveDuration]);
 
   const seekGesture = useMemo(
     () =>
       Gesture.Pan()
         .minDistance(0)
+        .shouldCancelWhenOutside(false)
+        .hitSlop({ top: 12, bottom: 8 })
         .onBegin((e) => {
           runOnJS(handleSeekBegin)(e.x);
         })
@@ -596,7 +629,7 @@ function ReelCardBase<T extends ReelCardItem>({
   const scrubberBottom = dockedSeekBar ? Math.max(insets.bottom, Spacing.two) + Spacing.two : 0;
   const lowerContentBottom = dockedSeekBar
     ? scrubberBottom + REEL_SEEK_DOCK_HEIGHT + Spacing.two
-    : Spacing.three;
+    : 46;
 
   const displayAuthorName = item.is_repost
     ? item.original_author?.display_name || item.original_author?.name || 'Original creator'
@@ -1109,10 +1142,11 @@ function ReelCardBase<T extends ReelCardItem>({
               { width: `${Math.min(100, Math.max(0, activeProgress * 100))}%` },
             ]}
           />
-          {isSeeking && (
+          {(duration > 0 || isSeeking) && (
             <View
               style={[
                 reelProgressStyles.thumb,
+                isSeeking && reelProgressStyles.thumbActive,
                 { left: `${Math.min(100, Math.max(0, activeProgress * 100))}%` },
               ]}
             />
@@ -1183,20 +1217,23 @@ const styles = StyleSheet.create({
     bottom: 0,
     left: 0,
     right: 0,
-    height: 32,
+    height: 44,
+    paddingHorizontal: 12,
+    paddingBottom: 10,
     justifyContent: 'flex-end',
-    zIndex: 30,
+    zIndex: 40,
   },
   progressDock: {
     position: 'absolute',
     left: 0,
     right: 0,
     height: REEL_SEEK_DOCK_HEIGHT,
+    paddingHorizontal: 12,
     justifyContent: 'center',
     backgroundColor: 'rgba(0, 0, 0, 0.28)',
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: 'rgba(255, 255, 255, 0.18)',
-    zIndex: 30,
+    zIndex: 40,
   },
   seekTimeBubble: {
     position: 'absolute',

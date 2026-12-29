@@ -1131,7 +1131,8 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
 
   // Reaction handler
   const handleToggleReaction = useCallback(async (file: RemoteFile, emoji: string) => {
-    const targetId = file.media_id ?? file.group_id ?? file.share_id ?? (file as any).id;
+    const isP2PGroup = String(file.group_id || '').startsWith('p2p_');
+    const targetId = file.media_id ?? (isP2PGroup ? file.group_id : undefined) ?? file.share_id ?? file.group_id ?? (file as any).id;
     if (!targetId) return;
     hapticSelection();
 
@@ -1895,7 +1896,9 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
       setMissingFileTarget(file);
       return;
     }
-    setWarmPreviewFile(file);
+    // Clear preloader immediately so Preloader and VideoPreviewPlayer never
+    // compete for the exact same Media3 cache key simultaneously.
+    setWarmPreviewFile(null);
     if (isFeedMode && postItems && postItems.length > 0) {
       setFeedPreviewItems(postItems);
       openPreview(file, postItems);
@@ -3239,7 +3242,7 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
           styles.listContent,
           {
             paddingTop: isDownloading ? Spacing.two : containerPaddingTop + Spacing.two,
-            paddingBottom: BottomTabInset + Spacing.eight,
+            paddingBottom: BottomTabInset + insets.bottom + Spacing.six,
           },
           isFeedMode && { paddingHorizontal: 0 },
           !isFeedMode && libraryViewMode === 'grid' && styles.gridListContent,
@@ -3493,7 +3496,7 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
       })()}
 
       {/* Preview Modal — Zero-Blink Gesture-First Lightbox (no arrows, no zoom buttons) */}
-      <VideoPreviewPreloader uri={warmPreviewUrl} />
+      {!previewFile && <VideoPreviewPreloader uri={warmPreviewUrl} />}
       {previewFile && (() => {
         const activeList = isFeedMode && feedPreviewItems && feedPreviewItems.length > 0 ? feedPreviewItems : previewableFiles;
         const lightboxItems: LightboxMediaItem[] = activeList.map((f, idx) => {
@@ -3524,7 +3527,7 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
             uri,
             thumbUri,
             title: name,
-            metaText: `${formatSize(f.size)} · ${formatDate(f.uploaded_time ?? f.modified_time)}`,
+            metaText: cat === 'video' || cat === 'audio' ? undefined : `${formatSize(f.size)} · ${formatDate(f.uploaded_time ?? f.modified_time)}`,
             isVideo: cat === 'video',
             isAudio: cat === 'audio',
             isUnsupported: cat === 'other',
@@ -3661,7 +3664,12 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
       {/* Comments on a feed item (shared CommentsSheet) */}
       <CommentsSheet
         visible={commentsItem !== null}
-        mediaId={commentsItem?.media_id ?? (commentsItem as any)?.group_id ?? (commentsItem as any)?.share_id}
+        mediaId={
+          commentsItem?.media_id ??
+          (String((commentsItem as any)?.group_id || '').startsWith('p2p_') ? (commentsItem as any)?.group_id : undefined) ??
+          (commentsItem as any)?.share_id ??
+          (commentsItem as any)?.group_id
+        }
         scope="post"
         isOwner={Boolean(
           commentsItem?.is_own_post ||
@@ -3669,7 +3677,11 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
         )}
         onClose={() => setCommentsItem(null)}
         onCountChange={(_count, delta) => {
-          const mid = commentsItem?.media_id ?? (commentsItem as any)?.group_id ?? (commentsItem as any)?.share_id;
+          const mid =
+            commentsItem?.media_id ??
+            (String((commentsItem as any)?.group_id || '').startsWith('p2p_') ? (commentsItem as any)?.group_id : undefined) ??
+            (commentsItem as any)?.share_id ??
+            (commentsItem as any)?.group_id;
           if (mid != null) handleCommentCountChange(mid, delta);
         }}
       />
@@ -3770,7 +3782,12 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
       {/* Reactors list on a feed item */}
       <ReactorsListSheet
         visible={reactorsItem !== null}
-        mediaId={reactorsItem?.media_id ?? (reactorsItem as any)?.group_id ?? (reactorsItem as any)?.share_id}
+        mediaId={
+          reactorsItem?.media_id ??
+          (String((reactorsItem as any)?.group_id || '').startsWith('p2p_') ? (reactorsItem as any)?.group_id : undefined) ??
+          (reactorsItem as any)?.share_id ??
+          (reactorsItem as any)?.group_id
+        }
         colors={colors}
         onClose={() => setReactorsItem(null)}
       />
@@ -3919,7 +3936,7 @@ const createStyles = (colors: AppColors) =>
       borderColor: 'transparent',
     },
     viewModeButtonText: { fontSize: TextScale.xs, fontWeight: '700' },
-    gridListContent: { paddingHorizontal: Spacing.two, paddingBottom: BottomTabInset + Spacing.eight },
+    gridListContent: { paddingHorizontal: Spacing.two },
     gridRow: { justifyContent: 'flex-start', gap: 8, paddingHorizontal: 4 },
     gridTile: { width: (SCREEN_W - 32 - 16) / 3, marginBottom: 10, borderRadius: Radius.md, borderWidth: 1, overflow: 'hidden', paddingBottom: 7 },
     gridTileMedia: { width: '100%', aspectRatio: 1, alignItems: 'center', justifyContent: 'center', position: 'relative' },

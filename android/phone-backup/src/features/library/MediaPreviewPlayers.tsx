@@ -9,7 +9,6 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { useEvent } from 'expo';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { runOnJS } from 'react-native-reanimated';
@@ -85,6 +84,8 @@ export function VideoPreviewPlayer(props: VideoPreviewPlayerProps) {
   return <NativeVideoPreviewPlayer {...props} videoModule={expoVideoModule} />;
 }
 
+const FULLSCREEN_OPTIONS = { enable: true } as const;
+
 function NativeVideoPreviewPlayer({
   previewUri,
   originalUri,
@@ -114,25 +115,88 @@ function NativeVideoPreviewPlayer({
     contentType: isLocal ? undefined : 'progressive',
   }), [previewUri, isLocal]);
 
-  const player = videoModule.useVideoPlayer(source, p => {
-    p.loop = true;
-    // High-performance streaming configuration for low-latency, zero-stutter playback over local Wi-Fi.
-    p.bufferOptions = {
-      preferredForwardBufferDuration: 10,
-      minBufferForPlayback: 0.25,
-      prioritizeTimeOverSizeThreshold: true,
-    };
-  });
+  const [player, setPlayer] = useState<import('expo-video').VideoPlayer | null>(null);
+  const [status, setStatus] = useState<string>('idle');
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [isMuted, setIsMuted] = useState(false);
+  const releaseTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
 
-  const { status } = useEvent(player, 'statusChange', { status: player.status });
-  const { isPlaying } = useEvent(player, 'playingChange', { isPlaying: player.playing });
-  const { muted } = useEvent(player, 'mutedChange', { muted: player.muted });
-  const isMuted = muted ?? false;
+  useEffect(() => {
+    let alive = true;
+    let instance: import('expo-video').VideoPlayer | null = null;
+    try {
+      instance = videoModule.createVideoPlayer(source);
+      instance.loop = true;
+      // High-performance streaming configuration for low-latency, zero-pulse playback over LAN.
+      instance.bufferOptions = {
+        preferredForwardBufferDuration: 15,
+        minBufferForPlayback: 1.0,
+        prioritizeTimeOverSizeThreshold: true,
+      };
+    } catch {
+      if (instance) {
+        try { instance.release(); } catch {}
+      }
+      if (alive) {
+        initialLoadDoneRef.current = true;
+        setShowBuffering(false);
+      }
+      return;
+    }
+
+    const active = instance;
+    const statusSub = (active as any)?.addListener?.('statusChange', (p: { status?: string }) => {
+      if (alive && p?.status) setStatus(p.status);
+    });
+    const playingSub = (active as any)?.addListener?.('playingChange', (p: { isPlaying?: boolean }) => {
+      if (alive && typeof p?.isPlaying === 'boolean') setIsPlaying(p.isPlaying);
+    });
+    const mutedSub = (active as any)?.addListener?.('mutedChange', (p: { muted?: boolean }) => {
+      if (alive && typeof p?.muted === 'boolean') setIsMuted(p.muted);
+    });
+
+    setPlayer(active);
+    safeMediaCall(() => {
+      setStatus(active.status ?? 'idle');
+      setIsPlaying(Boolean(active.playing));
+      setIsMuted(Boolean(active.muted));
+    });
+
+    return () => {
+      alive = false;
+      try { statusSub?.remove?.(); } catch {}
+      try { playingSub?.remove?.(); } catch {}
+      try { mutedSub?.remove?.(); } catch {}
+      safeMediaCall(() => {
+        active.muted = true;
+        active.pause();
+      });
+      const timer = setTimeout(() => {
+        try { active.release(); } catch {}
+      }, 450);
+      releaseTimersRef.current.push(timer);
+    };
+  }, [source, videoModule]);
+
+  useEffect(() => () => {
+    releaseTimersRef.current = [];
+  }, []);
   const initialLoadDoneRef = useRef(false);
   const isUpgradingRef = useRef(false);
   const previewFallbackAttemptedRef = useRef(false);
   const pendingSeekRef = useRef<number | null>(null);
   const [showBuffering, setShowBuffering] = useState(true);
+
+  const prevPreviewUriRef = useRef(previewUri);
+  useEffect(() => {
+    if (prevPreviewUriRef.current === previewUri) return;
+    prevPreviewUriRef.current = previewUri;
+    initialLoadDoneRef.current = false;
+    isUpgradingRef.current = false;
+    previewFallbackAttemptedRef.current = false;
+    pendingSeekRef.current = null;
+    setShowBuffering(true);
+  }, [previewUri]);
 
   // Keep a ref so the statusChange effect always reads the latest isActive
   // without needing isActive in its deps (adding it would restart the effect
@@ -146,6 +210,7 @@ function NativeVideoPreviewPlayer({
   // decoder never starts rendering before the buffer gate is satisfied —
   // that race is what causes the one-second play-then-stall splash.
   useEffect(() => {
+    if (!player) return;
     if (status === 'readyToPlay') {
       if (pendingSeekRef.current != null) {
         const seekTo = pendingSeekRef.current;
@@ -196,14 +261,6 @@ function NativeVideoPreviewPlayer({
     }
   }, [status, previewUri, originalUri, player]);
 
-  useEffect(() => {
-    initialLoadDoneRef.current = false;
-    isUpgradingRef.current = false;
-    previewFallbackAttemptedRef.current = false;
-    pendingSeekRef.current = null;
-    setShowBuffering(true);
-  }, [previewUri]);
-
   const insets = useSafeAreaInsets();
   const [positionSec, setPositionSec] = useState(0);
   const [durationSec, setDurationSec] = useState(0);
@@ -217,31 +274,38 @@ function NativeVideoPreviewPlayer({
   const wasPlayingBeforeSeekRef = useRef(false);
 
   useEffect(() => {
-    if (isSeeking || !isPlaying) return;
+    if (!player || isSeeking || !isPlaying || !isActive) return;
     const interval = setInterval(() => {
       safeMediaCall(() => {
-        setPositionSec(player.currentTime || 0);
-        setDurationSec(player.duration || 0);
+        const nextPos = player.currentTime || 0;
+        const nextDur = player.duration || 0;
+        setPositionSec((prev) => (Math.abs(prev - nextPos) > 0.05 ? nextPos : prev));
+        setDurationSec((prev) => (Math.abs(prev - nextDur) > 0.05 ? nextDur : prev));
       });
     }, 250);
     return () => clearInterval(interval);
-  }, [player, isPlaying, isSeeking]);
+  }, [player, isPlaying, isSeeking, isActive]);
 
   const togglePlay = useCallback(() => {
-    if (player.playing) {
-      safeMediaCall(() => player.pause());
-    } else {
-      safeMediaCall(() => player.play());
-    }
+    if (!player) return;
+    safeMediaCall(() => {
+      if (player.playing) {
+        player.pause();
+      } else {
+        player.play();
+      }
+    });
   }, [player]);
 
   const toggleMute = useCallback(() => {
+    if (!player) return;
     safeMediaCall(() => {
       player.muted = !player.muted;
     });
   }, [player]);
 
   const skipBackward = useCallback(() => {
+    if (!player) return;
     safeMediaCall(() => {
       const next = Math.max(0, (player.currentTime || 0) - 10);
       player.currentTime = next;
@@ -250,6 +314,7 @@ function NativeVideoPreviewPlayer({
   }, [player]);
 
   const skipForward = useCallback(() => {
+    if (!player) return;
     safeMediaCall(() => {
       const dur = player.duration || 0;
       if (dur <= 0) return;
@@ -261,8 +326,14 @@ function NativeVideoPreviewPlayer({
 
   const handleSeekBegin = useCallback((x: number) => {
     onSeekingChange?.(true);
-    wasPlayingBeforeSeekRef.current = player.playing;
-    safeMediaCall(() => player.pause());
+    let wasPlaying = false;
+    if (player) {
+      safeMediaCall(() => {
+        wasPlaying = Boolean(player.playing);
+        player.pause();
+      });
+    }
+    wasPlayingBeforeSeekRef.current = wasPlaying;
     setIsSeeking(true);
     const width = Math.max(1, seekBarWidthRef.current);
     const ratio = Math.max(0, Math.min(1, x / width));
@@ -279,15 +350,18 @@ function NativeVideoPreviewPlayer({
 
   const handleSeekEnd = useCallback(() => {
     const finalRatio = seekProgressRef.current;
-    const dur = player.duration || 0;
-    if (dur > 0) {
-      const newTime = finalRatio * dur;
-      safeMediaCall(() => { player.currentTime = newTime; });
-      setPositionSec(newTime);
+    if (player) {
+      let dur = 0;
+      safeMediaCall(() => { dur = Number(player.duration || 0); });
+      if (dur > 0) {
+        const newTime = finalRatio * dur;
+        safeMediaCall(() => { player.currentTime = newTime; });
+        setPositionSec(newTime);
+      }
     }
     setIsSeeking(false);
     onSeekingChange?.(false);
-    if (wasPlayingBeforeSeekRef.current) {
+    if (wasPlayingBeforeSeekRef.current && player) {
       safeMediaCall(() => player.play());
     }
   }, [onSeekingChange, player]);
@@ -296,6 +370,8 @@ function NativeVideoPreviewPlayer({
     () =>
       Gesture.Pan()
         .minDistance(0)
+        .shouldCancelWhenOutside(false)
+        .hitSlop({ top: 10, bottom: 8 })
         .onBegin((e) => {
           runOnJS(handleSeekBegin)(e.x);
         })
@@ -309,8 +385,7 @@ function NativeVideoPreviewPlayer({
   );
 
   useEffect(() => {
-    // Never call pause/play from an unmount cleanup — tearing down the native
-    // player while invoking controls races and can kill the whole app.
+    if (!player) return;
     if (isActive) {
       if (initialLoadDoneRef.current) {
         safeMediaCall(() => player.play());
@@ -327,22 +402,28 @@ function NativeVideoPreviewPlayer({
   // Displayed position/progress: while dragging show the seek thumb position
   const displayProgress = isSeeking ? seekProgress : (durationSec > 0 ? positionSec / durationSec : 0);
   // While seeking, use the freshest duration (player.duration falls back if state hasn't ticked yet)
-  const liveDuration = durationSec > 0 ? durationSec : (player.duration || 0);
+  let playerDuration = 0;
+  if (player && durationSec <= 0) {
+    safeMediaCall(() => { playerDuration = Number(player.duration || 0); });
+  }
+  const liveDuration = durationSec > 0 ? durationSec : playerDuration;
   const displayPosition = isSeeking ? seekProgress * liveDuration : positionSec;
   const remaining = Math.max(0, liveDuration - displayPosition);
 
   return (
-    <View style={pvStyles.videoContainer}>
-      <videoModule.VideoView
-        ref={videoViewRef}
-        player={player}
-        style={pvStyles.videoFull}
-        contentFit="contain"
-        nativeControls={false}
-        surfaceType="textureView"
-        fullscreenOptions={{ enable: true }}
-      />
-      {showBuffering && (
+    <View style={pvStyles.videoContainer} collapsable={false}>
+      {player ? (
+        <videoModule.VideoView
+          ref={videoViewRef}
+          player={player}
+          style={pvStyles.videoFull}
+          contentFit="contain"
+          nativeControls={false}
+          surfaceType="textureView"
+          fullscreenOptions={FULLSCREEN_OPTIONS}
+        />
+      ) : null}
+      {showBuffering && isActive && (
         <View style={pvStyles.imgLoadingOverlay} pointerEvents="none">
           <ActivityIndicator size="large" color={Colors.onMedia} />
           <Text style={pvStyles.videoLoadingText}>Buffering video…</Text>
@@ -700,8 +781,8 @@ export const pvStyles = StyleSheet.create({
 
   imageFull: { width: SCREEN_W, height: SCREEN_H },
 
-  videoContainer: { width: SCREEN_W, height: SCREEN_H },
-  videoFull: { width: '100%', height: '100%' },
+  videoContainer: { width: '100%', height: '100%', backgroundColor: Colors.mediaBg },
+  videoFull: { width: '100%', height: '100%', backgroundColor: Colors.mediaBg },
   videoLoadingText: { color: Colors.onMedia, fontSize: TextScale.sm, fontWeight: '600' },
   // Legacy single-row bar — kept so any remaining references compile
   videoControlsBar: {

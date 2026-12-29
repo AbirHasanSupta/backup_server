@@ -907,6 +907,10 @@ function NativePendingVideoPreview({
     instance.play();
   });
 
+  useEffect(() => () => {
+    try { player.pause(); } catch {}
+  }, [player]);
+
   return (
     <videoModule.VideoView
       style={stylesShared.previewMedia}

@@ -93,6 +93,11 @@ export function CommentsSheet({
     };
   }, [visible, mediaId, scope]);
 
+  const commentsRef = React.useRef<UnifiedComment[]>(comments);
+  useEffect(() => {
+    commentsRef.current = comments;
+  }, [comments]);
+
   const sendCommentText = useCallback(async (textToSend: string, targetMediaId: number | string, targetScope: 'post' | 'reel') => {
     const trimmed = textToSend.trim();
     if (!trimmed || sending) return;
@@ -102,25 +107,26 @@ export function CommentsSheet({
       if (activeMediaIdRef.current !== targetMediaId) return;
       setDraft('');
       if (created && created.id != null) {
-        setComments((prev) => {
-          const next = [...prev, created];
-          onCountChange?.(next.length, 1);
-          return next;
-        });
+        const next = [...commentsRef.current, created];
+        commentsRef.current = next;
+        setComments(next);
+        onCountChange?.(next.length, 1);
       } else {
         const res = await getComments(targetMediaId, targetScope);
         if (activeMediaIdRef.current !== targetMediaId) return;
         const next = Array.isArray(res?.comments) ? res.comments : [];
+        commentsRef.current = next;
         setComments(next);
         onCountChange?.(next.length, 1);
       }
       hapticSuccess();
-    } catch {
+    } catch (err: any) {
       if (activeMediaIdRef.current !== targetMediaId) return;
+      console.warn('[CommentsSheet] Failed to post comment:', err);
       hapticError();
       showToast({
         type: 'error',
-        message: 'Could not post comment. Check your connection.',
+        message: err?.message ? `Could not post comment: ${err.message}` : 'Could not post comment. Check your connection.',
         actionLabel: 'Retry',
         onAction: () => {
           void sendCommentText(trimmed, targetMediaId, targetScope);
@@ -139,11 +145,10 @@ export function CommentsSheet({
   const performDelete = useCallback(async (commentId: number | string) => {
     try {
       await deleteComment(commentId);
-      setComments((prev) => {
-        const next = prev.filter((c) => c.id !== commentId);
-        onCountChange?.(next.length, -1);
-        return next;
-      });
+      const next = commentsRef.current.filter((c) => c.id !== commentId);
+      commentsRef.current = next;
+      setComments(next);
+      onCountChange?.(next.length, -1);
       hapticLight();
       showToast({ type: 'info', message: 'Comment deleted' });
     } catch {

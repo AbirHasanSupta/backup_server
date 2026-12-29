@@ -130,6 +130,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     alignSelf: 'flex-start',
+    flexShrink: 1,
     gap: 5,
     paddingHorizontal: 9,
     paddingVertical: 4,
@@ -140,5 +141,6 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     lineHeight: TextScale.sm,
     includeFontPadding: false,
+    flexShrink: 1,
   },
 });
