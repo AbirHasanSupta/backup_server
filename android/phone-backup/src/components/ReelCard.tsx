@@ -109,6 +109,7 @@ export type ReelCardProps<T extends ReelCardItem> = {
   onOpenSettings: (item: T) => void;
   onToggleMute: () => void;
   onReact: (item: T, emoji: string) => void;
+  onShowReactors?: (item: T) => void;
   onOpenComments: (item: T) => void;
   onOpenRepost?: (item: T) => void;
   onOpenShare?: (item: T) => void;
@@ -140,6 +141,7 @@ function ReelCardBase<T extends ReelCardItem>({
   onOpenSettings,
   onToggleMute,
   onReact,
+  onShowReactors,
   onOpenComments,
   onOpenRepost,
   onOpenShare,
@@ -770,6 +772,13 @@ function ReelCardBase<T extends ReelCardItem>({
           <TouchableOpacity
             style={styles.actionBtn}
             onPress={toggleHeartLike}
+            onLongPress={() => {
+              if (totalReactions > 0 && onShowReactors) {
+                hapticLight();
+                onShowReactors(item);
+              }
+            }}
+            delayLongPress={350}
             activeOpacity={0.75}
             accessibilityRole="button"
             accessibilityState={{ selected: isLiked }}

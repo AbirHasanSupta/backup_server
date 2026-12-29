@@ -119,10 +119,12 @@ export default function PendingBackupScreen() {
   const [files, setFiles] = useState<PendingFile[]>([]);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [searchQuery, setSearchQuery] = useState('');
+  const [filterTab, setFilterTab] = useState<'all' | 'image' | 'video'>('all');
   const [sortOption, setSortOption] = useState<PendingSort>('newest');
   const [sortSheetVisible, setSortSheetVisible] = useState(false);
   const [scanning, setScanning] = useState(false);
   const [backingUp, setBackingUp] = useState(false);
+  const [cancelingUpload, setCancelingUpload] = useState(false);
   const [backupProgress, setBackupProgress] = useState({ done: 0, total: 0 });
   const [lastScannedAt, setLastScannedAt] = useState<number | null>(null);
   const [hasSnapshot, setHasSnapshot] = useState(false);
@@ -132,6 +134,7 @@ export default function PendingBackupScreen() {
   const [previewLoading, setPreviewLoading] = useState(false);
 
   const abortRef = useRef(false);
+  const cancelUploadRef = useRef(false);
   const genRef = useRef(0);
   const previewUriRef = useRef<string | null>(null);
   const previewFileRef = useRef<PendingFile | null>(null);
@@ -271,12 +274,15 @@ export default function PendingBackupScreen() {
       return;
     }
 
+    cancelUploadRef.current = false;
+    setCancelingUpload(false);
     setBackingUp(true);
     setBackupProgress({ done: 0, total: targets.length });
 
     try {
       const result = await uploadPendingFiles(targets, {
         onProgress: (done: number, total: number) => setBackupProgress({ done, total }),
+        shouldStop: () => cancelUploadRef.current,
       });
 
       const uploadedKeys = new Set(result.uploaded.map(fileKey));
@@ -287,23 +293,41 @@ export default function PendingBackupScreen() {
         return next;
       });
 
-      if (result.uploaded.length > 0) hapticSuccess();
-      if (result.errors.length > 0) {
+      if (cancelUploadRef.current) {
+        showToast({
+          type: 'info',
+          message:
+            result.uploaded.length > 0
+              ? `Canceled · ${result.uploaded.length} backed up before stopping.`
+              : 'Upload canceled.',
+        });
+      } else if (result.uploaded.length > 0) {
+        hapticSuccess();
+        if (result.errors.length > 0) {
+          hapticError();
+          showToast({
+            type: 'warning',
+            message: `${result.uploaded.length} backed up, ${result.errors.length} failed.`,
+          });
+        } else {
+          showToast({
+            type: 'success',
+            message: `${result.uploaded.length} file${result.uploaded.length === 1 ? '' : 's'} backed up.`,
+          });
+        }
+      } else if (result.errors.length > 0) {
         hapticError();
         showToast({
           type: 'warning',
-          message: `${result.uploaded.length} backed up, ${result.errors.length} failed.`,
-        });
-      } else if (result.uploaded.length > 0) {
-        showToast({
-          type: 'success',
-          message: `${result.uploaded.length} file${result.uploaded.length === 1 ? '' : 's'} backed up.`,
+          message: `${result.errors.length} file${result.errors.length === 1 ? '' : 's'} failed to upload.`,
         });
       }
     } catch {
       hapticError();
       showToast({ type: 'error', message: 'Could not upload selected files.' });
     } finally {
+      cancelUploadRef.current = false;
+      setCancelingUpload(false);
       setBackingUp(false);
       setBackupProgress({ done: 0, total: 0 });
     }
@@ -355,15 +379,29 @@ export default function PendingBackupScreen() {
     closePreviewRef.current = closePreview;
   }, [closePreview]);
 
+  const categoryCounts = useMemo(() => {
+    let image = 0;
+    let video = 0;
+    for (const f of files) {
+      const cat = getFileCategory(getDisplayName(f));
+      if (cat === 'image') image += 1;
+      else if (cat === 'video') video += 1;
+    }
+    return { all: files.length, image, video };
+  }, [files]);
+
   const filteredFiles = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    const list = q
-      ? files.filter(
-          (f) =>
-            getDisplayName(f).toLowerCase().includes(q) ||
-            getFolderLabel(f.relativePath).toLowerCase().includes(q)
-        )
-      : files.slice();
+    const list = files.filter((f) => {
+      if (filterTab !== 'all' && getFileCategory(getDisplayName(f)) !== filterTab) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        getDisplayName(f).toLowerCase().includes(q) ||
+        getFolderLabel(f.relativePath).toLowerCase().includes(q)
+      );
+    });
     list.sort((a, b) => {
       switch (sortOption) {
         case 'oldest':
@@ -380,7 +418,7 @@ export default function PendingBackupScreen() {
       }
     });
     return list;
-  }, [files, searchQuery, sortOption]);
+  }, [files, searchQuery, filterTab, sortOption]);
 
   const previewableFiles = useMemo(
     () => filteredFiles.filter((file) => getFileCategory(getDisplayName(file)) !== 'other'),
@@ -466,6 +504,43 @@ export default function PendingBackupScreen() {
             >
               <AppIcon androidName="sort" iosName="arrow.up.arrow.down" color={colors.textSecondary} size={18} />
             </TouchableOpacity>
+          </View>
+          <View style={styles.filterChipRow}>
+            {([
+              { id: 'all', label: `All (${categoryCounts.all})` },
+              { id: 'image', label: `Photos (${categoryCounts.image})` },
+              { id: 'video', label: `Videos (${categoryCounts.video})` },
+            ] as const).map((chip) => {
+              const active = filterTab === chip.id;
+              return (
+                <TouchableOpacity
+                  key={chip.id}
+                  onPress={() => {
+                    hapticSelection();
+                    setFilterTab(chip.id);
+                  }}
+                  style={[
+                    styles.filterChip,
+                    {
+                      backgroundColor: active ? colors.primarySoft : colors.surface,
+                      borderColor: active ? colors.primary : colors.surfaceBorder,
+                    },
+                  ]}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: active }}
+                  accessibilityLabel={`Filter ${chip.label}`}
+                >
+                  <Text
+                    style={[
+                      styles.filterChipText,
+                      { color: active ? colors.primary : colors.textSecondary },
+                    ]}
+                  >
+                    {chip.label}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
           </View>
           <View style={styles.toolbar}>
             <TouchableOpacity
@@ -706,6 +781,24 @@ export default function PendingBackupScreen() {
             <Text style={styles.uploadPct}>
               {Math.min(100, Math.round((backupProgress.done / Math.max(1, backupProgress.total)) * 100))}%
             </Text>
+            <TouchableOpacity
+              style={[
+                styles.cancelUploadBtn,
+                { borderColor: colors.surfaceBorder, backgroundColor: colors.surfaceSoft },
+              ]}
+              disabled={cancelingUpload}
+              onPress={() => {
+                hapticLight();
+                cancelUploadRef.current = true;
+                setCancelingUpload(true);
+              }}
+              accessibilityRole="button"
+              accessibilityLabel="Cancel pending file uploads"
+            >
+              <Text style={[styles.cancelUploadText, { color: colors.textSecondary }]}>
+                {cancelingUpload ? 'Stopping…' : 'Cancel'}
+              </Text>
+            </TouchableOpacity>
           </View>
         </View>
       )}
@@ -1001,6 +1094,33 @@ const createStyles = (colors: AppColors) => StyleSheet.create({
     fontSize: TextScale.xs,
     fontWeight: '800',
     color: colors.primary,
+  },
+  filterChipRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.two,
+    marginTop: Spacing.two,
+  },
+  filterChip: {
+    paddingHorizontal: Spacing.three,
+    paddingVertical: 6,
+    borderRadius: Radius.full,
+    borderWidth: 1,
+  },
+  filterChipText: {
+    fontSize: TextScale.xs,
+    fontWeight: '700',
+  },
+  cancelUploadBtn: {
+    marginTop: Spacing.two,
+    paddingHorizontal: Spacing.five,
+    paddingVertical: Spacing.two,
+    borderRadius: Radius.full,
+    borderWidth: 1,
+  },
+  cancelUploadText: {
+    fontSize: TextScale.xs,
+    fontWeight: '800',
   },
   previewOverlay: {
     flex: 1,

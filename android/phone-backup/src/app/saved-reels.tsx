@@ -21,7 +21,9 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Spacing, Radius, TextScale, Shadows } from '@/constants/theme';
 import { AppIcon } from '@/components/AppIcon';
 import { ReelCard } from '@/components/ReelCard';
+import { formatReelTime } from '@/components/ReelVideoPlayer';
 import { CommentsSheet } from '@/components/CommentsSheet';
+import { ReactorsListSheet } from '@/components/ReactorsListSheet';
 import { ReelSettingsSheet } from '@/components/ReelSettingsSheet';
 import { ConfirmDialog, GradientScrim, useToast } from '@/components/ui';
 import { formatRelativeOrLocal } from '@/utils/dateFormat';
@@ -111,10 +113,19 @@ export default function SavedReelsScreen() {
   const { colors, isDark } = useAppTheme();
   const { showToast } = useToast();
   const [confirmClearHistory, setConfirmClearHistory] = useState(false);
+  const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [reactorsTarget, setReactorsTarget] = useState<SavedReelItem | null>(null);
   const insets = useSafeAreaInsets();
   const router = useRouter();
 
   const [activeSegment, setActiveSegment] = useState<LibrarySegment>('saved');
+  const bulkSelectSupported = activeSegment === 'saved' || activeSegment === 'history';
+  const selectionMode = bulkSelectSupported && selectedIds.size > 0;
+
+  useEffect(() => {
+    setSelectedIds(new Set());
+  }, [activeSegment]);
 
   const [savedReels, setSavedReels] = useState<SavedReelItem[]>([]);
   const [likedReels, setLikedReels] = useState<SavedReelItem[]>([]);
@@ -403,12 +414,55 @@ export default function SavedReelsScreen() {
     setConfirmClearHistory(false);
     const snapshot = historyReels;
     setHistoryReels([]);
+    setSelectedIds(new Set());
     hapticLight();
     await Promise.allSettled(
       snapshot.map((it) => deleteWatchHistoryItem(it.share_id, it.reel_id || String(it.share_id))),
     );
     showToast({ type: 'info', message: 'Watch history cleared' });
   }, [historyReels, showToast]);
+
+  const toggleSelectItem = useCallback((item: SavedReelItem) => {
+    const key = `${item.reel_id}_${item.share_id}`;
+    hapticSelection();
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  }, []);
+
+  const executeBulkAction = useCallback(async () => {
+    setConfirmBulkDelete(false);
+    const source = activeSegment === 'saved' ? savedReels : historyReels;
+    const targets = source.filter((it) => selectedIds.has(`${it.reel_id}_${it.share_id}`));
+    setSelectedIds(new Set());
+    if (targets.length === 0) return;
+
+    hapticLight();
+    if (activeSegment === 'history') {
+      const targetKeys = new Set(targets.map((it) => `${it.reel_id}_${it.share_id}`));
+      setHistoryReels((prev) => prev.filter((it) => !targetKeys.has(`${it.reel_id}_${it.share_id}`)));
+      await Promise.allSettled(
+        targets.map((it) => deleteWatchHistoryItem(it.share_id, it.reel_id || String(it.share_id))),
+      );
+      showToast({
+        type: 'info',
+        message: `Removed ${targets.length} item${targets.length === 1 ? '' : 's'} from history`,
+      });
+    } else if (activeSegment === 'saved') {
+      const targetKeys = new Set(targets.map((it) => `${it.reel_id}_${it.share_id}`));
+      setSavedReels((prev) => prev.filter((it) => !targetKeys.has(`${it.reel_id}_${it.share_id}`)));
+      await Promise.allSettled(
+        targets.map((it) => toggleSaveReel(it.reel_id, it.share_id, it.media_id ?? undefined)),
+      );
+      showToast({
+        type: 'info',
+        message: `Unsaved ${targets.length} reel${targets.length === 1 ? '' : 's'}`,
+      });
+    }
+  }, [activeSegment, savedReels, historyReels, selectedIds, showToast]);
 
   const handleToggleSave = useCallback(async (item: SavedReelItem) => {
     hapticSelection();
@@ -680,12 +734,23 @@ export default function SavedReelsScreen() {
       ? (item.original_author?.display_name || item.shared_by)
       : item.shared_by;
     const initial = (authorName || '').trim().charAt(0).toUpperCase();
+    const itemKey = `${item.reel_id}_${item.share_id}`;
+    const isSelected = selectedIds.has(itemKey);
+    const durationSec = Number(item.duration_sec || 0);
 
     return (
       <TouchableOpacity
-        style={s.gridCard}
-        onPress={() => openViewerAt(index)}
+        style={[
+          s.gridCard,
+          isSelected && { borderWidth: 2, borderColor: colors.primary },
+        ]}
+        onPress={() => (selectionMode ? toggleSelectItem(item) : openViewerAt(index))}
+        onLongPress={bulkSelectSupported ? () => toggleSelectItem(item) : undefined}
+        delayLongPress={320}
         activeOpacity={0.85}
+        accessibilityRole="button"
+        accessibilityState={selectionMode ? { selected: isSelected } : undefined}
+        accessibilityLabel={`${authorName || 'Reel'}${durationSec > 0 ? `, ${formatReelTime(durationSec)}` : ''}`}
       >
         {thumbUrl ? (
           <Image source={{ uri: thumbUrl }} style={StyleSheet.absoluteFill} contentFit="cover" />
@@ -697,7 +762,20 @@ export default function SavedReelsScreen() {
 
         {/* Top Badges per active segment */}
         <View style={s.gridTopRow} pointerEvents="box-none">
-          {item.is_repost ? (
+          {selectionMode ? (
+            <View
+              style={[
+                s.gridSelectCircle,
+                isSelected
+                  ? { backgroundColor: colors.primary, borderColor: colors.primary }
+                  : { backgroundColor: 'rgba(0,0,0,0.45)', borderColor: '#FFFFFF' },
+              ]}
+            >
+              {isSelected ? (
+                <AppIcon androidName="check" iosName="checkmark" color="#FFFFFF" size={13} />
+              ) : null}
+            </View>
+          ) : item.is_repost ? (
             <View style={s.gridPillBadge}>
               <AppIcon androidName="repeat" iosName="arrow.2.squarepath" color="#38BDF8" size={12} />
             </View>
@@ -707,19 +785,19 @@ export default function SavedReelsScreen() {
             </View>
           ) : <View />}
 
-          {activeSegment === 'saved' ? (
+          {!selectionMode && activeSegment === 'saved' ? (
             <View style={s.gridSavedBadge}>
               <AppIcon androidName="bookmark" iosName="bookmark.fill" color="#FBBF24" size={13} />
             </View>
-          ) : activeSegment === 'liked' ? (
+          ) : !selectionMode && activeSegment === 'liked' ? (
             <View style={s.gridLikedBadge}>
               <AppIcon androidName="favorite" iosName="heart.fill" color="#FF2D55" size={13} />
             </View>
-          ) : activeSegment === 'reposts' ? (
+          ) : !selectionMode && activeSegment === 'reposts' ? (
             <View style={s.gridRepostBadge}>
               <AppIcon androidName="repeat" iosName="arrow.2.squarepath" color="#38BDF8" size={13} />
             </View>
-          ) : (
+          ) : !selectionMode ? (
             <TouchableOpacity
               style={s.gridRemoveBtn}
               onPress={(e) => {
@@ -731,8 +809,14 @@ export default function SavedReelsScreen() {
             >
               <AppIcon androidName="close" iosName="xmark" color="#FFFFFF" size={13} />
             </TouchableOpacity>
-          )}
+          ) : null}
         </View>
+
+        {durationSec > 0 && (
+          <View style={s.gridDurationPill} pointerEvents="none">
+            <Text style={s.gridDurationText}>{formatReelTime(durationSec)}</Text>
+          </View>
+        )}
 
         {/* Bottom Card Overlay with smooth gradient scrim */}
         <GradientScrim direction="bottom" height={90} maxOpacity={0.82} />
@@ -759,7 +843,17 @@ export default function SavedReelsScreen() {
         </View>
       </TouchableOpacity>
     );
-  }, [serverConfig, activeSegment, openViewerAt, handleRemoveFromHistory]);
+  }, [
+    serverConfig,
+    activeSegment,
+    openViewerAt,
+    handleRemoveFromHistory,
+    selectedIds,
+    selectionMode,
+    bulkSelectSupported,
+    toggleSelectItem,
+    colors.primary,
+  ]);
 
   const segmentTitle = useMemo(() => {
     if (activeSegment === 'saved') return 'Saved Reels';
@@ -796,7 +890,17 @@ export default function SavedReelsScreen() {
           )}
         </View>
 
-        {activeSegment === 'history' && historyReels.length > 0 ? (
+        {selectionMode ? (
+          <TouchableOpacity
+            onPress={() => setSelectedIds(new Set())}
+            hitSlop={10}
+            style={[s.clearHistoryBtn, { backgroundColor: colors.surfaceSoft }]}
+            accessibilityRole="button"
+            accessibilityLabel="Cancel selection"
+          >
+            <Text style={[s.clearHistoryText, { color: colors.textSecondary }]}>Cancel</Text>
+          </TouchableOpacity>
+        ) : activeSegment === 'history' && historyReels.length > 0 ? (
           <TouchableOpacity
             onPress={handleClearHistory}
             hitSlop={10}
@@ -1012,6 +1116,7 @@ export default function SavedReelsScreen() {
                   segmentTitle={segmentTitle}
                   segmentIndexText={`${index + 1} / ${currentReels.length}`}
                   onReact={handleReact}
+                  onShowReactors={setReactorsTarget}
                   onOpenComments={setCommentsTarget}
                   onOpenRepost={handleOpenRepost}
                   onToggleSave={handleToggleSave}
@@ -1085,6 +1190,83 @@ export default function SavedReelsScreen() {
         iosIcon="trash.fill"
         onCancel={() => setConfirmClearHistory(false)}
         onConfirm={() => { void executeClearHistory(); }}
+      />
+
+      <ConfirmDialog
+        visible={confirmBulkDelete}
+        title={activeSegment === 'history' ? `Remove ${selectedIds.size} from history?` : `Unsave ${selectedIds.size} reel${selectedIds.size === 1 ? '' : 's'}?`}
+        message={
+          activeSegment === 'history'
+            ? 'Selected reels will be removed from your local watch history.'
+            : 'Selected reels will be removed from your Saved collection.'
+        }
+        confirmLabel={activeSegment === 'history' ? 'Remove' : 'Unsave'}
+        tone="danger"
+        icon={activeSegment === 'history' ? 'delete_sweep' : 'bookmark_remove'}
+        iosIcon={activeSegment === 'history' ? 'trash.fill' : 'bookmark.slash'}
+        onCancel={() => setConfirmBulkDelete(false)}
+        onConfirm={() => { void executeBulkAction(); }}
+      />
+
+      {selectionMode && (
+        <View
+          style={[
+            s.bulkBar,
+            {
+              backgroundColor: colors.surface,
+              borderTopColor: colors.surfaceBorder,
+              paddingBottom: Math.max(insets.bottom, Spacing.three),
+            },
+          ]}
+        >
+          <TouchableOpacity
+            onPress={() => {
+              hapticSelection();
+              if (selectedIds.size === currentReels.length) {
+                setSelectedIds(new Set());
+              } else {
+                setSelectedIds(new Set(currentReels.map((it) => `${it.reel_id}_${it.share_id}`)));
+              }
+            }}
+            style={[s.bulkSecondaryBtn, { backgroundColor: colors.surfaceSoft }]}
+            accessibilityRole="button"
+            accessibilityLabel={selectedIds.size === currentReels.length ? 'Clear all selected' : 'Select all reels'}
+          >
+            <Text style={[s.bulkSecondaryText, { color: colors.text }]}>
+              {selectedIds.size === currentReels.length ? 'Clear' : 'Select all'}
+            </Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            onPress={() => setConfirmBulkDelete(true)}
+            style={[s.bulkPrimaryBtn, { backgroundColor: colors.error }]}
+            accessibilityRole="button"
+            accessibilityLabel={
+              activeSegment === 'history'
+                ? `Remove ${selectedIds.size} selected from history`
+                : `Unsave ${selectedIds.size} selected reels`
+            }
+          >
+            <AppIcon
+              androidName={activeSegment === 'history' ? 'delete_outline' : 'bookmark_remove'}
+              iosName={activeSegment === 'history' ? 'trash' : 'bookmark.slash'}
+              color="#FFFFFF"
+              size={17}
+            />
+            <Text style={s.bulkPrimaryText}>
+              {activeSegment === 'history'
+                ? `Remove (${selectedIds.size})`
+                : `Unsave (${selectedIds.size})`}
+            </Text>
+          </TouchableOpacity>
+        </View>
+      )}
+
+      <ReactorsListSheet
+        visible={reactorsTarget != null}
+        mediaId={reactorsTarget?.media_id ?? reactorsTarget?.share_id ?? reactorsTarget?.reel_id}
+        scope="reel"
+        colors={colors}
+        onClose={() => setReactorsTarget(null)}
       />
     </View>
   );
@@ -1353,6 +1535,65 @@ const s = StyleSheet.create({
   modalContainer: {
     flex: 1,
     backgroundColor: '#000000',
+  },
+  gridSelectCircle: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    borderWidth: 2,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  gridDurationPill: {
+    position: 'absolute',
+    right: Spacing.two,
+    bottom: 52,
+    backgroundColor: 'rgba(0,0,0,0.72)',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: Radius.sm,
+    zIndex: 6,
+  },
+  gridDurationText: {
+    color: '#FFFFFF',
+    fontSize: 10,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
+  bulkBar: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.three,
+    paddingHorizontal: Spacing.four,
+    paddingTop: Spacing.three,
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
+  bulkSecondaryBtn: {
+    paddingHorizontal: Spacing.four,
+    paddingVertical: Spacing.three,
+    borderRadius: Radius.full,
+  },
+  bulkSecondaryText: {
+    fontSize: TextScale.sm,
+    fontWeight: '700',
+  },
+  bulkPrimaryBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: Spacing.two,
+    paddingVertical: Spacing.three,
+    borderRadius: Radius.full,
+  },
+  bulkPrimaryText: {
+    color: '#FFFFFF',
+    fontSize: TextScale.sm,
+    fontWeight: '800',
   },
 });
 

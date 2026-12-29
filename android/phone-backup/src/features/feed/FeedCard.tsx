@@ -29,6 +29,15 @@ function registerDoubleTap(ref: { current: number }): boolean {
   return isDouble;
 }
 
+function formatVideoDuration(sec: number): string {
+  const total = Math.max(0, Math.round(sec));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  if (h > 0) return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  return `${m}:${String(s).padStart(2, '0')}`;
+}
+
 export type FeedCardServerConfig = {
   ip: string;
   port: string;
@@ -59,6 +68,8 @@ export type FeedCardItem = {
   user_reactions?: string[];
   uri?: string | null;
   thumb_uri?: string | null;
+  duration?: number | null;
+  duration_sec?: number | null;
 };
 
 export type FeedCardProps<T extends FeedCardItem> = {
@@ -250,6 +261,13 @@ export function FeedCard<T extends FeedCardItem>({
                 {isVideo && (
                   <View style={styles.videoBadge}>
                     <AppIcon androidName="play_arrow" iosName="play.fill" color="#fff" size={24} />
+                  </View>
+                )}
+                {isVideo && Number(subItem.duration_sec ?? subItem.duration ?? 0) > 0 && (
+                  <View style={styles.durationBadge} pointerEvents="none">
+                    <Text style={styles.durationBadgeText}>
+                      {formatVideoDuration(Number(subItem.duration_sec ?? subItem.duration))}
+                    </Text>
                   </View>
                 )}
                 {showHeart && slideIndex === activeIndex && (
@@ -444,6 +462,21 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(0,0,0,0.65)',
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  durationBadge: {
+    position: 'absolute',
+    bottom: Spacing.two,
+    right: Spacing.two,
+    backgroundColor: 'rgba(0,0,0,0.72)',
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: Radius.sm,
+  },
+  durationBadgeText: {
+    color: '#fff',
+    fontSize: 11,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
   },
   heartOverlay: {
     position: 'absolute',

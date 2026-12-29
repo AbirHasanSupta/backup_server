@@ -7,11 +7,13 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import * as FileSystem from 'expo-file-system/legacy';
+import * as Sharing from 'expo-sharing';
 import { AppIcon } from '@/components/AppIcon';
 import { AppBottomSheet, useToast } from '@/components/ui';
 import { AppColors, Radius, Spacing, TextScale } from '@/constants/theme';
 import { hapticError, hapticSelection, hapticSuccess } from '@/utils/haptics';
-import { saveReelToDevice } from '../../downloader';
+import { buildShareDownloadUrl, getConfig, saveReelToDevice } from '../../downloader';
 
 export type ReelSettingsTarget = {
   share_id: number;
@@ -61,14 +63,57 @@ export function ReelSettingsSheet({
   const [saving, setSaving] = useState(false);
   const [saveProgress, setSaveProgress] = useState(0);
   const [saveSuccess, setSaveSuccess] = useState(false);
+  const [sharing, setSharing] = useState(false);
 
   useEffect(() => {
     if (!visible) {
       setSaving(false);
       setSaveProgress(0);
       setSaveSuccess(false);
+      setSharing(false);
     }
   }, [visible]);
+
+  const handleShareExternal = async () => {
+    if (!item || sharing) return;
+    const available = await Sharing.isAvailableAsync().catch(() => false);
+    if (!available) {
+      showToast({ type: 'warning', message: 'External sharing is not available on this device.' });
+      return;
+    }
+    setSharing(true);
+    try {
+      let localUri = item.uri && !item.uri.startsWith('http') ? item.uri : '';
+      let tempPath = '';
+      if (!localUri) {
+        const ext = (item.path?.split('.').pop() || 'mp4').toLowerCase().replace(/[^a-z0-9]/g, '') || 'mp4';
+        tempPath = `${FileSystem.cacheDirectory}share_reel_${Date.now()}.${ext}`;
+        let sourceUrl = item.download_url || (item.is_local_drive ? item.uri || '' : '');
+        if (!sourceUrl && item.share_id != null) {
+          const cfg = await getConfig();
+          if (cfg) sourceUrl = buildShareDownloadUrl(cfg, item.share_id);
+        }
+        if (!sourceUrl) throw new Error('No downloadable source for this reel.');
+        const dl = await FileSystem.downloadAsync(sourceUrl, tempPath);
+        if (dl.status < 200 || dl.status >= 300) {
+          throw new Error('Could not download video for sharing.');
+        }
+        localUri = dl.uri;
+      }
+      await Sharing.shareAsync(localUri, {
+        mimeType: 'video/mp4',
+        dialogTitle: 'Share reel',
+      });
+      if (tempPath) {
+        FileSystem.deleteAsync(tempPath, { idempotent: true }).catch(() => {});
+      }
+    } catch (err: any) {
+      hapticError();
+      showToast({ type: 'error', message: err?.message || 'Could not share this reel.' });
+    } finally {
+      setSharing(false);
+    }
+  };
 
   const handleSaveToDevice = async () => {
     if (!item || saving) return;
@@ -126,6 +171,33 @@ export function ReelSettingsSheet({
             </Text>
           </View>
           {!saving && !saveSuccess && (
+            <AppIcon androidName="chevron_right" iosName="chevron.right" color={colors.textMuted} size={18} />
+          )}
+        </TouchableOpacity>
+
+        {/* Share to another app */}
+        <TouchableOpacity
+          style={[styles.optionRow, { borderBottomColor: colors.surfaceBorder }]}
+          onPress={() => { void handleShareExternal(); }}
+          disabled={sharing}
+          activeOpacity={0.7}
+          accessibilityRole="button"
+          accessibilityLabel="Share reel to another app"
+        >
+          <View style={[styles.iconCircle, { backgroundColor: colors.surfaceSoft }]}>
+            {sharing ? (
+              <ActivityIndicator size="small" color={colors.primary} />
+            ) : (
+              <AppIcon androidName="ios_share" iosName="square.and.arrow.up" color={colors.text} size={19} />
+            )}
+          </View>
+          <View style={styles.optionTextWrap}>
+            <Text style={[styles.optionTitle, { color: colors.text }]}>Share to app</Text>
+            <Text style={[styles.optionSubtitle, { color: colors.textMuted }]}>
+              {sharing ? 'Preparing video…' : 'Send via WhatsApp, Telegram, or system sheet'}
+            </Text>
+          </View>
+          {!sharing && (
             <AppIcon androidName="chevron_right" iosName="chevron.right" color={colors.textMuted} size={18} />
           )}
         </TouchableOpacity>

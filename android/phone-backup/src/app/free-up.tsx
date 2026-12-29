@@ -1034,7 +1034,7 @@ export default function FreeUpScreen() {
       <ConfirmDialog
         visible={confirmVisible}
         title={`Delete ${selectedFiles.length} backed-up file${selectedFiles.length === 1 ? '' : 's'}?`}
-        message={`This will permanently remove ${selectedFiles.length === 1 ? 'this file' : `these ${selectedFiles.length} files`} from your phone to free ${formatFreeUpBytes(selectedBytes)}.\n\nSafe to delete: Your backup copies on the server remain 100% intact.`}
+        message={`This will permanently remove ${selectedFiles.length === 1 ? 'this file' : `these ${selectedFiles.length} files`} from your phone to free ${formatFreeUpBytes(selectedBytes)}.${hiddenSelectedCount > 0 ? `\n\nNote: ${hiddenSelectedCount} selected file${hiddenSelectedCount === 1 ? ' is' : 's are'} currently hidden by your active filter or search.` : ''}\n\nSafe to delete: Your backup copies on the server remain 100% intact.`}
         confirmLabel={`Free up ${formatFreeUpBytes(selectedBytes)}`}
         tone="danger"
         icon="delete_forever"
@@ -1783,14 +1783,6 @@ const createStyles = (colors: AppColors) => StyleSheet.create({
     paddingHorizontal: Spacing.five,
     paddingTop: Spacing.three,
     backgroundColor: 'rgba(0,0,0,0.5)',
-  },
-  previewNavBtn: {
-    width: 44,
-    height: 44,
-    borderRadius: Radius.full,
-    backgroundColor: 'rgba(255,255,255,0.15)',
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   previewSelectToggle: {
     flexDirection: 'row',

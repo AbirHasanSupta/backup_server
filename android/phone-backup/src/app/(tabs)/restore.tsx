@@ -168,6 +168,8 @@ type RemoteFile = {
   uri?: string | null;
   thumb_uri?: string | null;
   is_p2p?: boolean;
+  duration?: number | null;
+  duration_sec?: number | null;
   targets?: { target_device_id?: string; device_id?: string; device_name?: string; device_model?: string }[];
   target_device_ids?: string[];
 };
@@ -544,6 +546,8 @@ function mapFeedItem(f: any): RemoteFile {
     uri: it.uri || f.uri || null,
     thumb_uri: it.thumb_uri || it.thumbUri || it.uri || f.thumb_uri || f.thumbUri || f.uri || null,
     is_p2p: it.is_p2p ?? f.is_p2p,
+    duration: it.duration ?? f.duration ?? null,
+    duration_sec: it.duration_sec ?? f.duration_sec ?? null,
   }));
   const firstItem = items[0] || {};
   return {
@@ -573,6 +577,8 @@ function mapFeedItem(f: any): RemoteFile {
     uri: firstItem.uri || f.uri || null,
     thumb_uri: firstItem.thumb_uri || f.thumb_uri || f.thumbUri || firstItem.uri || f.uri || null,
     is_p2p: f.is_p2p ?? firstItem.is_p2p,
+    duration: firstItem.duration ?? f.duration ?? null,
+    duration_sec: firstItem.duration_sec ?? f.duration_sec ?? null,
     targets: f.targets,
     target_device_ids: f.target_device_ids,
   };

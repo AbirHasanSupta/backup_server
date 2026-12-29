@@ -23,6 +23,7 @@ import { Spacing, Radius, TextScale, Shadows } from '@/constants/theme';
 import { AppIcon } from '@/components/AppIcon';
 import { ReelCard } from '@/components/ReelCard';
 import { CommentsSheet } from '@/components/CommentsSheet';
+import { ReactorsListSheet } from '@/components/ReactorsListSheet';
 import { ReelSettingsSheet } from '@/components/ReelSettingsSheet';
 import { AppBottomSheet, useToast } from '@/components/ui';
 import { ShareModal } from '@/components/ShareModal';
@@ -127,6 +128,7 @@ export default function ReelsScreen() {
   const [screenFocused, setScreenFocused] = useState(false);
   const [serverConfig, setServerConfig] = useState<ServerConfig>(null);
   const [commentsTarget, setCommentsTarget] = useState<ReelItem | null>(null);
+  const [reactorsTarget, setReactorsTarget] = useState<ReelItem | null>(null);
   const [repostTarget, setRepostTarget] = useState<ReelItem | null>(null);
   const [shareTarget, setShareTarget] = useState<ReelItem | null>(null);
   const [authorFilter, setAuthorFilter] = useState<{ id: string; name: string } | null>(null);
@@ -999,6 +1001,7 @@ export default function ReelsScreen() {
         onOpenSettings={setSettingsTarget}
         onToggleMute={handleToggleMute}
         onReact={handleReact}
+        onShowReactors={isCustomSelection ? undefined : setReactorsTarget}
         onOpenComments={setCommentsTarget}
         onOpenRepost={isLibrary || isCustomSelection ? undefined : handleOpenRepost}
         onOpenShare={isLibrary || isCustomSelection ? handleOpenShare : undefined}
@@ -1248,6 +1251,14 @@ export default function ReelsScreen() {
         onPlaybackSpeedChange={setPlaybackSpeed}
         colors={colors}
         onClose={() => setSettingsTarget(null)}
+      />
+
+      <ReactorsListSheet
+        visible={reactorsTarget != null}
+        mediaId={reactorsTarget?.media_id ?? reactorsTarget?.share_id ?? reactorsTarget?.reel_id}
+        scope="reel"
+        colors={colors}
+        onClose={() => setReactorsTarget(null)}
       />
 
       <AppBottomSheet

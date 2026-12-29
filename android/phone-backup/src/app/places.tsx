@@ -1369,12 +1369,6 @@ const createStyles = (colors: AppColors) => StyleSheet.create({
   viewerSubText: { color: 'rgba(255,255,255,0.7)', fontSize: TextScale.xs, fontWeight: '500', marginTop: 2 },
   viewerCloseBtn: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(0,0,0,0.4)', borderRadius: 20 },
   viewerImage: { width: '100%', height: '100%' },
-  navChevronBtn: {
-    position: 'absolute', top: '50%', marginTop: -24, width: 48, height: 48, borderRadius: 24,
-    backgroundColor: 'rgba(0,0,0,0.45)', alignItems: 'center', justifyContent: 'center', zIndex: 15,
-  },
-  navChevronLeft: { left: Spacing.three },
-  navChevronRight: { right: Spacing.three },
   viewerActions: { position: 'absolute', flexDirection: 'row', gap: Spacing.four, alignSelf: 'center', zIndex: 20 },
   viewerActionBtn: {
     width: 48, height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center',
