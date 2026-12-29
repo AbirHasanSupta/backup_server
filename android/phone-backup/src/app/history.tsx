@@ -75,7 +75,12 @@ function ListHeader({ styles, colors, summary, filter, counts, onFilterChange }:
   return (
     <>
       {summary && (
-        <Animated.View entering={FadeInDown.duration(350).delay(100)} style={styles.summaryBanner}>
+        <Animated.View
+          entering={FadeInDown.duration(350).delay(100)}
+          style={styles.summaryBanner}
+          accessible
+          accessibilityLabel={`Summary: ${summary.totalUploaded.toLocaleString()} total uploaded, ${formatDuration(summary.totalDurationMs)} total time, ${summary.totalErrors.toLocaleString()} errors`}
+        >
           <SummaryChip
             icon="cloud_done"
             iosIcon="checkmark.icloud"
@@ -269,7 +274,7 @@ export default function HistoryScreen() {
           <AppIcon androidName="arrow_back" iosName="chevron.left" color={colors.text} size={22} />
         </TouchableOpacity>
         <View style={styles.pageHeaderMain}>
-          <Text style={styles.pageTitle}>Sync History</Text>
+          <Text style={styles.pageTitle} accessibilityRole="header">Sync History</Text>
           <Text style={styles.pageSubtitle}>
             {sessions.length > 0
               ? `${sessions.length} session${sessions.length === 1 ? '' : 's'} recorded`
@@ -281,6 +286,7 @@ export default function HistoryScreen() {
             onPress={handleClear}
             style={styles.clearBtn}
             scaleDown={0.9}
+            accessibilityRole="button"
             accessibilityLabel="Clear sync history"
           >
             <AppIcon androidName="delete_sweep" iosName="trash" color={colors.error} size={16} fallback="X" />

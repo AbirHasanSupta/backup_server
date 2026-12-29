@@ -109,7 +109,11 @@ export default function WrappedScreen() {
   const videoPct = stats && stats.total > 0 ? 100 - photoPct : 0;
 
   const handleShare = async () => {
-    if (!shotRef.current || sharing) return;
+    if (!stats || sharing) return;
+    if (!shotRef.current) {
+      showToast({ type: 'warning', message: 'Poster is still preparing. Please try again in a moment.' });
+      return;
+    }
     setSharing(true);
     try {
       const uri = await captureRef(shotRef, { format: 'png', quality: 1 });
@@ -124,6 +128,47 @@ export default function WrappedScreen() {
     } finally {
       setSharing(false);
     }
+  };
+
+  const renderPosterCard = () => {
+    if (!stats) return null;
+    return (
+      <LinearGradient
+        collapsable={false}
+        colors={[colors.primary, colors.accentPurple, colors.accentPink]}
+        start={{ x: 0, y: 0 }}
+        end={{ x: 1, y: 1 }}
+        style={styles.posterCard}
+      >
+        <Text style={styles.posterKicker}>PHONE BACKUP WRAPPED</Text>
+        <Text style={styles.posterYear}>{year}</Text>
+        <Text style={styles.heroTotal}>{stats.total.toLocaleString()}</Text>
+        <Text style={styles.heroTotalLabel}>memories captured</Text>
+
+        <View style={styles.posterStatsRow}>
+          <View style={styles.posterStatBox}>
+            <Text style={styles.posterStatVal}>{stats.photos.toLocaleString()}</Text>
+            <Text style={styles.posterStatLbl}>Photos</Text>
+          </View>
+          <View style={styles.posterStatBox}>
+            <Text style={styles.posterStatVal}>{stats.videos.toLocaleString()}</Text>
+            <Text style={styles.posterStatLbl}>Videos</Text>
+          </View>
+          <View style={styles.posterStatBox}>
+            <Text style={styles.posterStatVal}>{formatBytes(stats.total_size)}</Text>
+            <Text style={styles.posterStatLbl}>Saved</Text>
+          </View>
+        </View>
+
+        {stats.busiest_month ? (
+          <View style={styles.heroGlassPill}>
+            <Text style={styles.heroGlassPillText}>
+              Busiest month: {MONTH_NAMES[stats.busiest_month - 1]} ({stats.busiest_month_count.toLocaleString()})
+            </Text>
+          </View>
+        ) : null}
+      </LinearGradient>
+    );
   };
 
   return (
@@ -197,7 +242,12 @@ export default function WrappedScreen() {
           <AppIcon androidName="cloud_off" iosName="wifi.slash" color={colors.error} size={48} />
           <Text style={styles.errorText}>Server Unreachable</Text>
           <Text style={styles.errorSubtext}>{error}</Text>
-          <TouchableOpacity style={styles.retryBtn} onPress={() => fetchWrapped(year)}>
+          <TouchableOpacity
+            style={styles.retryBtn}
+            onPress={() => fetchWrapped(year)}
+            accessibilityRole="button"
+            accessibilityLabel={`Retry loading ${year} wrapped`}
+          >
             <Text style={styles.retryBtnText}>Retry</Text>
           </TouchableOpacity>
         </View>
@@ -284,12 +334,12 @@ export default function WrappedScreen() {
                         <Text style={styles.heroTotalLabel}>photos &amp; videos saved</Text>
                         <View style={styles.heroPillRow}>
                           <View style={styles.heroGlassPill}>
-                            <AppIcon androidName="sd_storage" iosName="externaldrive.fill" color="#fff" size={14} />
+                            <AppIcon androidName="sd_storage" iosName="externaldrive.fill" color={colors.white} size={14} />
                             <Text style={styles.heroGlassPillText}>{formatBytes(stats.total_size)}</Text>
                           </View>
                           {stats.busiest_month ? (
                             <View style={styles.heroGlassPill}>
-                              <AppIcon androidName="calendar_month" iosName="calendar" color="#fff" size={14} />
+                              <AppIcon androidName="calendar_month" iosName="calendar" color={colors.white} size={14} />
                               <Text style={styles.heroGlassPillText}>Peak: {MONTH_NAMES[stats.busiest_month - 1]}</Text>
                             </View>
                           ) : null}
@@ -409,43 +459,9 @@ export default function WrappedScreen() {
 
                     {slide.key === 'poster' && (
                       <>
-                        <ViewShot ref={shotRef} options={{ format: 'png', quality: 1 }} style={{ borderRadius: Radius.xxl, overflow: 'hidden' }}>
-                          <LinearGradient
-                            collapsable={false}
-                            colors={[colors.primary, colors.accentPurple, colors.accentPink]}
-                            start={{ x: 0, y: 0 }}
-                            end={{ x: 1, y: 1 }}
-                            style={styles.posterCard}
-                          >
-                            <Text style={styles.posterKicker}>PHONE BACKUP WRAPPED</Text>
-                            <Text style={styles.posterYear}>{year}</Text>
-                            <Text style={styles.heroTotal}>{stats.total.toLocaleString()}</Text>
-                            <Text style={styles.heroTotalLabel}>memories captured</Text>
-
-                            <View style={styles.posterStatsRow}>
-                              <View style={styles.posterStatBox}>
-                                <Text style={styles.posterStatVal}>{stats.photos.toLocaleString()}</Text>
-                                <Text style={styles.posterStatLbl}>Photos</Text>
-                              </View>
-                              <View style={styles.posterStatBox}>
-                                <Text style={styles.posterStatVal}>{stats.videos.toLocaleString()}</Text>
-                                <Text style={styles.posterStatLbl}>Videos</Text>
-                              </View>
-                              <View style={styles.posterStatBox}>
-                                <Text style={styles.posterStatVal}>{formatBytes(stats.total_size)}</Text>
-                                <Text style={styles.posterStatLbl}>Saved</Text>
-                              </View>
-                            </View>
-
-                            {stats.busiest_month ? (
-                              <View style={styles.heroGlassPill}>
-                                <Text style={styles.heroGlassPillText}>
-                                  Busiest month: {MONTH_NAMES[stats.busiest_month - 1]} ({stats.busiest_month_count.toLocaleString()})
-                                </Text>
-                              </View>
-                            ) : null}
-                          </LinearGradient>
-                        </ViewShot>
+                        <View style={{ borderRadius: Radius.xxl, overflow: 'hidden' }}>
+                          {renderPosterCard()}
+                        </View>
 
                         <TouchableOpacity
                           style={[styles.sharePosterBtn, { backgroundColor: colors.primary }]}
@@ -458,10 +474,10 @@ export default function WrappedScreen() {
                           accessibilityLabel={`Share ${year} wrapped poster`}
                         >
                           {sharing ? (
-                            <ActivityIndicator color="#FFFFFF" size="small" />
+                            <ActivityIndicator color={colors.white} size="small" />
                           ) : (
                             <>
-                              <AppIcon androidName="share" iosName="square.and.arrow.up" color="#FFFFFF" size={18} />
+                              <AppIcon androidName="share" iosName="square.and.arrow.up" color={colors.white} size={18} />
                               <Text style={styles.sharePosterBtnText}>Share Poster</Text>
                             </>
                           )}
@@ -473,6 +489,13 @@ export default function WrappedScreen() {
               );
             }}
           />
+
+          {/* Always-mounted offscreen poster capture so Share works from any slide */}
+          <View pointerEvents="none" accessible={false} importantForAccessibility="no-hide-descendants" style={styles.offscreenCapture}>
+            <ViewShot ref={shotRef} options={{ format: 'png', quality: 1 }} style={{ width: Math.max(300, windowWidth - Spacing.five * 2), borderRadius: Radius.xxl, overflow: 'hidden' }}>
+              {renderPosterCard()}
+            </ViewShot>
+          </View>
         </View>
       )}
     </View>
@@ -532,7 +555,7 @@ const createStyles = (colors: AppColors, insets: any) =>
       backgroundColor: colors.primary,
       borderRadius: Radius.md,
     },
-    retryBtnText: { color: '#fff', fontWeight: '700', fontSize: TextScale.sm },
+    retryBtnText: { color: colors.white, fontWeight: '700', fontSize: TextScale.sm },
 
     emptyIconBg: {
       width: 80, height: 80, borderRadius: 40,
@@ -580,13 +603,13 @@ const createStyles = (colors: AppColors, insets: any) =>
       marginBottom: Spacing.two,
     },
     posterYear: {
-      color: '#FFFFFF',
+      color: colors.white,
       fontSize: 44,
       fontWeight: '900',
       letterSpacing: -1,
     },
     heroTotal: {
-      color: '#FFFFFF',
+      color: colors.white,
       fontSize: 64,
       fontWeight: '900',
       letterSpacing: -1.5,
@@ -617,7 +640,7 @@ const createStyles = (colors: AppColors, insets: any) =>
       borderRadius: Radius.full,
     },
     heroGlassPillText: {
-      color: '#FFFFFF',
+      color: colors.white,
       fontSize: TextScale.xs,
       fontWeight: '800',
     },
@@ -640,7 +663,7 @@ const createStyles = (colors: AppColors, insets: any) =>
       paddingVertical: Spacing.three,
       alignItems: 'center',
     },
-    posterStatVal: { color: '#FFFFFF', fontSize: TextScale.base, fontWeight: '900' },
+    posterStatVal: { color: colors.white, fontSize: TextScale.base, fontWeight: '900' },
     posterStatLbl: { color: 'rgba(255,255,255,0.78)', fontSize: 11, fontWeight: '600', marginTop: 2 },
     sharePosterBtn: {
       flexDirection: 'row',
@@ -651,7 +674,12 @@ const createStyles = (colors: AppColors, insets: any) =>
       paddingVertical: Spacing.three + 2,
       borderRadius: Radius.full,
     },
-    sharePosterBtnText: { color: '#FFFFFF', fontSize: TextScale.base, fontWeight: '800' },
+    sharePosterBtnText: { color: colors.white, fontSize: TextScale.base, fontWeight: '800' },
+    offscreenCapture: {
+      position: 'absolute',
+      left: -10000,
+      top: 0,
+    },
     slideHeading: { fontSize: TextScale.xxl, fontWeight: '900', color: colors.text, marginBottom: 4 },
 
     card: {

@@ -74,6 +74,23 @@ export function ReelSettingsSheet({
     }
   }, [visible]);
 
+  const videoMimeFromExt = (ext: string): string => {
+    switch (ext) {
+      case 'mov':
+        return 'video/quicktime';
+      case 'webm':
+        return 'video/webm';
+      case 'mkv':
+        return 'video/x-matroska';
+      case '3gp':
+        return 'video/3gpp';
+      case 'm4v':
+        return 'video/x-m4v';
+      default:
+        return 'video/mp4';
+    }
+  };
+
   const handleShareExternal = async () => {
     if (!item || sharing) return;
     const available = await Sharing.isAvailableAsync().catch(() => false);
@@ -82,11 +99,11 @@ export function ReelSettingsSheet({
       return;
     }
     setSharing(true);
+    let tempPath = '';
     try {
       let localUri = item.uri && !item.uri.startsWith('http') ? item.uri : '';
-      let tempPath = '';
+      const ext = (item.path?.split('.').pop() || 'mp4').toLowerCase().replace(/[^a-z0-9]/g, '') || 'mp4';
       if (!localUri) {
-        const ext = (item.path?.split('.').pop() || 'mp4').toLowerCase().replace(/[^a-z0-9]/g, '') || 'mp4';
         tempPath = `${FileSystem.cacheDirectory}share_reel_${Date.now()}.${ext}`;
         let sourceUrl = item.download_url || (item.is_local_drive ? item.uri || '' : '');
         if (!sourceUrl && item.share_id != null) {
@@ -101,16 +118,16 @@ export function ReelSettingsSheet({
         localUri = dl.uri;
       }
       await Sharing.shareAsync(localUri, {
-        mimeType: 'video/mp4',
+        mimeType: videoMimeFromExt(ext),
         dialogTitle: 'Share reel',
       });
-      if (tempPath) {
-        FileSystem.deleteAsync(tempPath, { idempotent: true }).catch(() => {});
-      }
     } catch (err: any) {
       hapticError();
       showToast({ type: 'error', message: err?.message || 'Could not share this reel.' });
     } finally {
+      if (tempPath) {
+        FileSystem.deleteAsync(tempPath, { idempotent: true }).catch(() => {});
+      }
       setSharing(false);
     }
   };

@@ -1289,14 +1289,6 @@ export default function MemoriesScreen() {
               </View>
             )}
 
-            {/* Visual pause badge when holding center to pause */}
-            {isPaused && (
-              <View style={styles.pausedPill} pointerEvents="none">
-                <AppIcon androidName="pause" iosName="pause.fill" color="#FFFFFF" size={14} />
-                <Text style={styles.pausedPillText}>Paused</Text>
-              </View>
-            )}
-
             {/* Top Bar: Progress Segments + Close Button */}
             <View style={[styles.storyTopBar, { paddingTop: Math.max(insets.top, 16) }]}>
               <GradientScrim direction="top" height={Math.max(insets.top, 16) + 112} maxOpacity={0.78} />

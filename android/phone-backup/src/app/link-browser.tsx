@@ -115,7 +115,7 @@ export default function LinkBrowserScreen() {
           <AppIcon androidName="arrow_back" iosName="chevron.left" color={colors.text} size={22} />
         </Pressable>
         <View style={styles.headerText}>
-          <Text style={[styles.title, { color: colors.text }]}>Link a browser</Text>
+          <Text style={[styles.title, { color: colors.text }]} accessibilityRole="header">Link a browser</Text>
           <Text style={[styles.subtitle, { color: colors.textSecondary }]}>Approve a secure web session</Text>
         </View>
       </View>
@@ -145,7 +145,7 @@ export default function LinkBrowserScreen() {
                   accessibilityRole="button"
                   accessibilityLabel={permission.canAskAgain ? 'Allow camera access' : 'Open app settings'}
                 >
-                  <Text style={styles.permissionText}>
+                  <Text style={[styles.permissionText, { color: colors.white }]}>
                     {permission.canAskAgain ? 'Allow camera access' : 'Open app settings'}
                   </Text>
                 </Pressable>
@@ -195,9 +195,10 @@ export default function LinkBrowserScreen() {
                 { backgroundColor: colors.primary, opacity: busy || code.length !== 8 ? 0.5 : 1 },
               ]}
               accessibilityRole="button"
+              accessibilityState={{ disabled: busy || code.length !== 8, busy }}
               accessibilityLabel="Link browser using entered code"
             >
-              <Text style={styles.linkButtonText}>{busy ? 'Linking…' : 'Link browser'}</Text>
+              <Text style={[styles.linkButtonText, { color: colors.white }]}>{busy ? 'Linking…' : 'Link browser'}</Text>
             </Pressable>
           </View>
         </ScrollView>
@@ -263,7 +264,7 @@ const styles = StyleSheet.create({
   scanGuide: { width: 204, height: 204, borderWidth: 3, borderRadius: Radius.xl },
   helper: { fontSize: TextScale.xs, lineHeight: 18 },
   permissionButton: { minHeight: 48, alignItems: 'center', justifyContent: 'center', borderRadius: Radius.lg },
-  permissionText: { color: '#FFFFFF', fontWeight: '800', fontSize: TextScale.sm },
+  permissionText: { fontWeight: '800', fontSize: TextScale.sm },
   input: {
     minHeight: 50,
     borderWidth: 1,
@@ -274,5 +275,5 @@ const styles = StyleSheet.create({
     letterSpacing: 2.5,
   },
   linkButton: { minHeight: 48, alignItems: 'center', justifyContent: 'center', borderRadius: Radius.lg },
-  linkButtonText: { color: '#FFFFFF', fontWeight: '800', fontSize: TextScale.sm },
+  linkButtonText: { fontWeight: '800', fontSize: TextScale.sm },
 });

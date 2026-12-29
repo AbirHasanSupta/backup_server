@@ -19,7 +19,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect, useNavigation, useRouter, useLocalSearchParams } from 'expo-router';
 import { getCustomReelsSession, clearCustomReelsSession } from '@/utils/customReelsQueue';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Spacing, Radius, TextScale, Shadows } from '@/constants/theme';
+import { Colors, Spacing, Radius, TextScale, Shadows } from '@/constants/theme';
 import { AppIcon } from '@/components/AppIcon';
 import { ReelCard } from '@/components/ReelCard';
 import { CommentsSheet } from '@/components/CommentsSheet';
@@ -1065,9 +1065,10 @@ export default function ReelsScreen() {
               style={s.headerBackBtn}
               onPress={exitCustomMode}
               hitSlop={10}
+              accessibilityRole="button"
               accessibilityLabel="Back to library"
             >
-              <AppIcon androidName="arrow_back" iosName="chevron.left" color="#fff" size={22} />
+              <AppIcon androidName="arrow_back" iosName="chevron.left" color={Colors.onMedia} size={22} />
             </TouchableOpacity>
             <Text style={s.headerTitle} numberOfLines={1}>
               {reels.length > 0 ? `Videos (${activeIndex + 1}/${reels.length})` : 'Videos'}
@@ -1079,9 +1080,10 @@ export default function ReelsScreen() {
               style={s.headerBackBtn}
               onPress={closeAuthorFilter}
               hitSlop={10}
+              accessibilityRole="button"
               accessibilityLabel="Back to all reels"
             >
-              <AppIcon androidName="arrow_back" iosName="chevron.left" color="#fff" size={22} />
+              <AppIcon androidName="arrow_back" iosName="chevron.left" color={Colors.onMedia} size={22} />
             </TouchableOpacity>
             <Text style={s.headerTitle} numberOfLines={1}>{authorFilter.name}</Text>
           </View>
@@ -1090,11 +1092,12 @@ export default function ReelsScreen() {
             style={s.headerTitleButton}
             onPress={() => { hapticLight(); setSectionPickerVisible(true); }}
             hitSlop={10}
+            accessibilityRole="button"
             accessibilityLabel="Choose reels section"
             accessibilityHint="Opens the Reels, Backup Folders, and Shared Folders selector"
           >
             <Text style={s.headerTitle}>{reelSectionTitle(reelSection)}</Text>
-            <AppIcon androidName="arrow_drop_down" iosName="chevron.down" color="#fff" size={20} />
+            <AppIcon androidName="arrow_drop_down" iosName="chevron.down" color={Colors.onMedia} size={20} />
           </TouchableOpacity>
         )}
 
@@ -1105,9 +1108,10 @@ export default function ReelsScreen() {
             style={s.headerBtn}
             onPress={() => { hapticLight(); router.push('/saved-reels'); }}
             hitSlop={12}
+            accessibilityRole="button"
             accessibilityLabel="Reels Library"
           >
-            <AppIcon androidName="video_library" iosName="play.square.stack.fill" color="#fff" size={18} />
+            <AppIcon androidName="video_library" iosName="play.square.stack.fill" color={Colors.onMedia} size={18} />
           </TouchableOpacity>
 
           {/* Shuffle Reels */}
@@ -1115,9 +1119,10 @@ export default function ReelsScreen() {
             style={s.headerBtn}
             onPress={() => { hapticSelection(); loadReels(true); }}
             hitSlop={12}
+            accessibilityRole="button"
             accessibilityLabel="Shuffle Reels"
           >
-            <AppIcon androidName="shuffle" iosName="shuffle" color="#fff" size={18} />
+            <AppIcon androidName="shuffle" iosName="shuffle" color={Colors.onMedia} size={18} />
           </TouchableOpacity>
         </View>
         )}
@@ -1127,7 +1132,7 @@ export default function ReelsScreen() {
       <View style={s.listContainer} onLayout={handleContainerLayout}>
         {loading ? (
           <View style={s.center}>
-            <ActivityIndicator color="#fff" size="large" />
+            <ActivityIndicator color={Colors.onMedia} size="large" />
             <Text style={s.loadingText}>Loading Reels…</Text>
           </View>
         ) : displayedReels.length === 0 ? (
@@ -1153,6 +1158,8 @@ export default function ReelsScreen() {
             <TouchableOpacity
               style={s.retryBtn}
               onPress={isCustomMode ? exitCustomMode : authorFilter ? closeAuthorFilter : () => loadReels(true)}
+              accessibilityRole="button"
+              accessibilityLabel={isCustomMode ? "Back to Library" : authorFilter ? "Show All Reels" : "Retry loading reels"}
             >
               <Text style={s.retryText}>{isCustomMode ? "Back to Library" : authorFilter ? "Show All Reels" : "Retry"}</Text>
             </TouchableOpacity>
@@ -1192,8 +1199,8 @@ export default function ReelsScreen() {
               <RefreshControl
                 refreshing={refreshing}
                 onRefresh={onRefreshReels}
-                tintColor="#fff"
-                colors={['#fff']}
+                tintColor={Colors.onMedia}
+                colors={[Colors.onMedia]}
               />
             }
           />
@@ -1287,7 +1294,7 @@ export default function ReelsScreen() {
                 accessibilityLabel={opt.title}
               >
                 <View style={[s.sectionPickerOptionIcon, { backgroundColor: active ? colors.primary : colors.surfaceElevated }]}>
-                  <AppIcon androidName={opt.icon} iosName={opt.ios} color={active ? '#FFFFFF' : colors.textSecondary} size={19} />
+                  <AppIcon androidName={opt.icon} iosName={opt.ios} color={active ? colors.white : colors.textSecondary} size={19} />
                 </View>
                 <View style={s.sectionPickerOptionText}>
                   <Text style={[s.sectionPickerOptionTitle, { color: active ? colors.primary : colors.text }]}>{opt.title}</Text>
@@ -1308,11 +1315,11 @@ export default function ReelsScreen() {
 const s = StyleSheet.create({
   screen: {
     flex: 1,
-    backgroundColor: '#000000',
+    backgroundColor: Colors.mediaBg,
   },
   listContainer: {
     flex: 1,
-    backgroundColor: '#000000',
+    backgroundColor: Colors.mediaBg,
     overflow: 'hidden',
   },
   center: {
@@ -1320,16 +1327,16 @@ const s = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
     gap: Spacing.three,
-    backgroundColor: '#000000',
+    backgroundColor: Colors.mediaBg,
   },
   loadingText: {
-    color: 'rgba(255,255,255,0.7)',
+    color: Colors.onMediaMuted,
     fontSize: TextScale.sm,
     marginTop: Spacing.two,
     fontWeight: '600',
   },
   emptyTitle: {
-    color: '#fff',
+    color: Colors.onMedia,
     fontSize: TextScale.lg,
     fontWeight: '800',
     marginTop: Spacing.two,
@@ -1351,7 +1358,7 @@ const s = StyleSheet.create({
     borderColor: 'rgba(255,255,255,0.3)',
   },
   retryText: {
-    color: '#fff',
+    color: Colors.onMedia,
     fontWeight: '700',
     fontSize: TextScale.sm,
   },
@@ -1383,7 +1390,7 @@ const s = StyleSheet.create({
     alignItems: 'center',
   },
   headerTitle: {
-    color: '#FFFFFF',
+    color: Colors.onMedia,
     fontSize: TextScale.xl,
     fontWeight: '900',
     letterSpacing: -0.5,
@@ -1401,9 +1408,9 @@ const s = StyleSheet.create({
   sectionPickerSheet: {
     borderRadius: Radius.xl,
     padding: Spacing.three,
-    backgroundColor: '#202020',
+    backgroundColor: Colors.dark.backgroundElement,
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.15)',
+    borderColor: Colors.mediaBorder,
     ...Shadows.card,
   },
   sectionPickerTitle: {
@@ -1440,7 +1447,7 @@ const s = StyleSheet.create({
     gap: 2,
   },
   sectionPickerOptionTitle: {
-    color: '#fff',
+    color: Colors.onMedia,
     fontSize: TextScale.sm,
     fontWeight: '800',
   },

@@ -17,7 +17,7 @@ import * as FileSystem from 'expo-file-system/legacy';
 import { useRouter, useFocusEffect } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Animated, { FadeInDown } from 'react-native-reanimated';
-import { AppColors, Spacing, Radius, TextScale, Shadows } from '@/constants/theme';
+import { AppColors, Colors, Spacing, Radius, TextScale, Shadows } from '@/constants/theme';
 import { AppIcon } from '@/components/AppIcon';
 import { AppBottomSheet, ConfirmDialog, useToast } from '@/components/ui';
 import { MediaLightbox, LightboxMediaItem } from '@/components/MediaLightbox';
@@ -704,9 +704,15 @@ export default function FreeUpScreen() {
             value={searchQuery}
             onChangeText={setSearchQuery}
             clearButtonMode="while-editing"
+            accessibilityLabel="Search backed-up files by name or folder"
           />
           {searchQuery.length > 0 && (
-            <TouchableOpacity onPress={() => setSearchQuery('')} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+            <TouchableOpacity
+              onPress={() => setSearchQuery('')}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              accessibilityRole="button"
+              accessibilityLabel="Clear search"
+            >
               <AppIcon androidName="close" iosName="xmark.circle.fill" color={colors.textMuted} size={16} fallback="✕" />
             </TouchableOpacity>
           )}
@@ -717,6 +723,9 @@ export default function FreeUpScreen() {
           <TouchableOpacity
             style={[styles.filterChip, activeTab === 'all' && [styles.filterChipActive, { backgroundColor: colors.primary }]]}
             onPress={() => { hapticSelection(); setActiveTab('all'); }}
+            accessibilityRole="button"
+            accessibilityState={{ selected: activeTab === 'all' }}
+            accessibilityLabel={`All files, ${countsAndSizes.totalCount}`}
           >
             <Text style={[styles.filterChipText, activeTab === 'all' && styles.filterChipTextActive]}>
               All ({countsAndSizes.totalCount})
@@ -727,6 +736,9 @@ export default function FreeUpScreen() {
             <TouchableOpacity
               style={[styles.filterChip, activeTab === 'image' && [styles.filterChipActive, { backgroundColor: colors.primary }]]}
               onPress={() => { hapticSelection(); setActiveTab('image'); }}
+              accessibilityRole="button"
+              accessibilityState={{ selected: activeTab === 'image' }}
+              accessibilityLabel={`Photos, ${countsAndSizes.photoCount}`}
             >
               <Text style={[styles.filterChipText, activeTab === 'image' && styles.filterChipTextActive]}>
                 Photos ({countsAndSizes.photoCount})
@@ -738,6 +750,9 @@ export default function FreeUpScreen() {
             <TouchableOpacity
               style={[styles.filterChip, activeTab === 'video' && [styles.filterChipActive, { backgroundColor: colors.primary }]]}
               onPress={() => { hapticSelection(); setActiveTab('video'); }}
+              accessibilityRole="button"
+              accessibilityState={{ selected: activeTab === 'video' }}
+              accessibilityLabel={`Videos, ${countsAndSizes.videoCount}`}
             >
               <Text style={[styles.filterChipText, activeTab === 'video' && styles.filterChipTextActive]}>
                 Videos ({countsAndSizes.videoCount})
@@ -749,6 +764,9 @@ export default function FreeUpScreen() {
             <TouchableOpacity
               style={[styles.filterChip, activeTab === 'large' && [styles.filterChipActive, { backgroundColor: colors.primary }]]}
               onPress={() => { hapticSelection(); setActiveTab('large'); }}
+              accessibilityRole="button"
+              accessibilityState={{ selected: activeTab === 'large' }}
+              accessibilityLabel={`Large files over 50 MB, ${countsAndSizes.largeCount}`}
             >
               <Text style={[styles.filterChipText, activeTab === 'large' && styles.filterChipTextActive]}>
                 Large &gt;50MB ({countsAndSizes.largeCount})
@@ -760,6 +778,9 @@ export default function FreeUpScreen() {
             <TouchableOpacity
               style={[styles.filterChip, activeTab === 'older' && [styles.filterChipActive, { backgroundColor: colors.primary }]]}
               onPress={() => { hapticSelection(); setActiveTab('older'); }}
+              accessibilityRole="button"
+              accessibilityState={{ selected: activeTab === 'older' }}
+              accessibilityLabel={`Older files over 30 days, ${countsAndSizes.olderCount}`}
             >
               <Text style={[styles.filterChipText, activeTab === 'older' && styles.filterChipTextActive]}>
                 Older &gt;30d ({countsAndSizes.olderCount})
@@ -818,7 +839,12 @@ export default function FreeUpScreen() {
 
         {/* Toolbar: Selection & Sorting */}
         <View style={styles.listToolbar}>
-          <TouchableOpacity onPress={toggleSelectAllVisible} style={styles.toolbarSelectBtn}>
+          <TouchableOpacity
+            onPress={toggleSelectAllVisible}
+            style={styles.toolbarSelectBtn}
+            accessibilityRole="button"
+            accessibilityLabel={allVisibleSelected ? 'Deselect all visible files' : `Select all ${filteredAndSortedFiles.length} visible files`}
+          >
             <Text style={[styles.toolbarSelectText, { color: colors.primary }]}>
               {allVisibleSelected ? 'Deselect all' : `Select all (${filteredAndSortedFiles.length})`}
             </Text>
@@ -827,6 +853,8 @@ export default function FreeUpScreen() {
           <TouchableOpacity
             style={[styles.sortBtn, { backgroundColor: colors.surfaceSoft }]}
             onPress={() => { hapticLight(); setSortModalVisible(true); }}
+            accessibilityRole="button"
+            accessibilityLabel={`Sort files, currently ${sortOption}`}
           >
             <AppIcon androidName="sort" iosName="arrow.up.arrow.down" color={colors.textSecondary} size={14} fallback="⇅" />
             <Text style={[styles.sortBtnText, { color: colors.textSecondary }]}>
@@ -863,6 +891,8 @@ export default function FreeUpScreen() {
             style={[styles.rescanBtn, { backgroundColor: colors.primary }]}
             onPress={() => { hapticMedium(); scan(false); }}
             scaleDown={0.96}
+            accessibilityRole="button"
+            accessibilityLabel="Scan now for backed-up files"
           >
             <AppIcon androidName="search" iosName="magnifyingglass" color={colors.white} size={16} fallback="⌕" />
             <Text style={[styles.rescanBtnText, { color: colors.white }]}>Scan now</Text>
@@ -881,7 +911,13 @@ export default function FreeUpScreen() {
           <Text style={styles.emptyBody}>
             No backed-up files are currently taking up space on your phone, or all eligible files have already been cleaned.
           </Text>
-          <AnimatedPressable style={[styles.rescanBtn, { backgroundColor: colors.primarySoft }]} onPress={onRefresh} scaleDown={0.96}>
+          <AnimatedPressable
+            style={[styles.rescanBtn, { backgroundColor: colors.primarySoft }]}
+            onPress={onRefresh}
+            scaleDown={0.96}
+            accessibilityRole="button"
+            accessibilityLabel="Re-scan folders"
+          >
             <AppIcon androidName="refresh" iosName="arrow.clockwise" color={colors.primary} size={16} fallback="↺" />
             <Text style={[styles.rescanBtnText, { color: colors.primary }]}>Re-scan folders</Text>
           </AnimatedPressable>
@@ -903,6 +939,8 @@ export default function FreeUpScreen() {
           style={[styles.rescanBtn, { backgroundColor: colors.surfaceSoft }]}
           onPress={() => { setSearchQuery(''); setActiveTab('all'); }}
           scaleDown={0.96}
+          accessibilityRole="button"
+          accessibilityLabel="Clear search and filter"
         >
           <Text style={[styles.rescanBtnText, { color: colors.primary }]}>Clear filters</Text>
         </AnimatedPressable>
@@ -916,11 +954,17 @@ export default function FreeUpScreen() {
 
       {/* Header */}
       <View style={[styles.header, { paddingTop: insets.top + Spacing.two }]}>
-        <AnimatedPressable onPress={() => router.back()} style={styles.backBtn} scaleDown={0.9}>
+        <AnimatedPressable
+          onPress={() => router.back()}
+          style={styles.backBtn}
+          scaleDown={0.9}
+          accessibilityRole="button"
+          accessibilityLabel="Go back"
+        >
           <AppIcon androidName="arrow_back" iosName="chevron.left" color={colors.text} size={22} fallback="←" />
         </AnimatedPressable>
         <View style={styles.headerTitles}>
-          <Text style={styles.headerTitle}>Free up storage</Text>
+          <Text style={styles.headerTitle} accessibilityRole="header">Free up storage</Text>
           <Text style={styles.headerSubtitle}>
             {scanning
               ? statusMsg || 'Scanning folders…'
@@ -933,6 +977,9 @@ export default function FreeUpScreen() {
           style={styles.refreshHeaderBtn}
           onPress={() => { hapticMedium(); onRefresh(); }}
           disabled={scanning || deleting}
+          accessibilityRole="button"
+          accessibilityState={{ disabled: scanning || deleting, busy: scanning }}
+          accessibilityLabel="Rescan folders for backed-up files"
         >
           {scanning ? (
             <ActivityIndicator size="small" color={colors.primary} />
@@ -1150,7 +1197,7 @@ export default function FreeUpScreen() {
                 accessibilityRole="button"
                 accessibilityLabel="Delete this file from phone"
               >
-                <AppIcon androidName="delete" iosName="trash.fill" color="#fff" size={19} fallback="🗑" />
+                <AppIcon androidName="delete" iosName="trash.fill" color={colors.white} size={19} fallback="🗑" />
               </TouchableOpacity>
             )}
             renderFooterExtra={(item) => {
@@ -1165,11 +1212,12 @@ export default function FreeUpScreen() {
                   onPress={() => toggleFile(f)}
                   accessibilityRole="checkbox"
                   accessibilityState={{ checked: isSel }}
+                  accessibilityLabel={isSel ? 'Selected for cleanup' : 'Select to clean'}
                 >
                   <AppIcon
                     androidName={isSel ? 'check' : 'add'}
                     iosName={isSel ? 'checkmark' : 'plus'}
-                    color="#fff"
+                    color={colors.white}
                     size={16}
                     fallback="✓"
                   />
@@ -1184,14 +1232,14 @@ export default function FreeUpScreen() {
               if (item.isUnsupported) {
                 return (
                   <View style={styles.previewUnsupported}>
-                    <AppIcon androidName="description" iosName="doc.fill" color="#fff" size={48} fallback="📄" />
+                    <AppIcon androidName="description" iosName="doc.fill" color={colors.onMedia} size={48} fallback="📄" />
                     <Text style={styles.previewUnsupportedTitle}>{item.title}</Text>
                     <Text style={styles.previewUnsupportedBody}>This file type cannot be visually previewed.</Text>
                   </View>
                 );
               }
               if (isActive && previewLoading) {
-                return <ActivityIndicator size="large" color="#fff" />;
+                return <ActivityIndicator size="large" color={colors.onMedia} />;
               }
               if (isActive && previewUri && fileKey(f) === fileKey(previewFile)) {
                 return <PreviewVideo uri={previewUri} />;
@@ -1243,7 +1291,7 @@ const stylesShared = StyleSheet.create({
     height: '75%',
   },
   previewFallback: {
-    color: '#fff',
+    color: Colors.onMedia,
     fontSize: TextScale.sm,
     fontWeight: '600',
   },
@@ -1591,7 +1639,7 @@ const createStyles = (colors: AppColors) => StyleSheet.create({
   deleteBtnText: {
     fontSize: TextScale.sm,
     fontWeight: '800',
-    color: '#fff',
+    color: colors.white,
   },
   deletingOverlay: {
     position: 'absolute',
@@ -1712,7 +1760,7 @@ const createStyles = (colors: AppColors) => StyleSheet.create({
   },
   previewOverlay: {
     flex: 1,
-    backgroundColor: '#000',
+    backgroundColor: colors.mediaBg,
     justifyContent: 'space-between',
   },
   previewHeader: {
@@ -1743,7 +1791,7 @@ const createStyles = (colors: AppColors) => StyleSheet.create({
   previewName: {
     fontSize: TextScale.sm,
     fontWeight: '700',
-    color: '#fff',
+    color: colors.onMedia,
   },
   previewDetails: {
     fontSize: TextScale.xs,
@@ -1768,7 +1816,7 @@ const createStyles = (colors: AppColors) => StyleSheet.create({
   previewUnsupportedTitle: {
     fontSize: TextScale.md,
     fontWeight: '800',
-    color: '#fff',
+    color: colors.onMedia,
     textAlign: 'center',
   },
   previewUnsupportedBody: {
@@ -1796,6 +1844,6 @@ const createStyles = (colors: AppColors) => StyleSheet.create({
   previewSelectToggleText: {
     fontSize: TextScale.xs,
     fontWeight: '800',
-    color: '#fff',
+    color: colors.onMedia,
   },
 });

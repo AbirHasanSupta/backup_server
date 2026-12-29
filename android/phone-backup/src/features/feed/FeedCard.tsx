@@ -1,6 +1,5 @@
 import React, { useRef, useState } from 'react';
 import {
-  Animated,
   Dimensions,
   FlatList,
   StyleSheet,
@@ -8,6 +7,16 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import Animated, {
+  runOnJS,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withDelay,
+  withSequence,
+  withSpring,
+  withTiming,
+} from 'react-native-reanimated';
 import { Image } from 'expo-image';
 import { AppColors, Radius, Spacing, TextScale } from '@/constants/theme';
 import { AppIcon } from '@/components/AppIcon';
@@ -121,7 +130,12 @@ export function FeedCard<T extends FeedCardItem>({
   const [showHeart, setShowHeart] = useState(false);
   const [allItemsVisible, setAllItemsVisible] = useState(false);
   const [captionExpanded, setCaptionExpanded] = useState(false);
-  const heartScale = useRef(new Animated.Value(0)).current;
+  const reducedMotion = useReducedMotion();
+  const heartScale = useSharedValue(0);
+  const heartAnimStyle = useAnimatedStyle(() => ({
+    opacity: heartScale.value,
+    transform: [{ scale: heartScale.value }],
+  }));
   const sharerDisplayName = item.shared_by || item.shared_by_device_id || '';
   const initial = sharerDisplayName.trim().charAt(0).toUpperCase();
   const videoItems = items.filter((entry) => Boolean(entry.is_video || getFileCategory(entry.path) === 'video'));
@@ -157,11 +171,23 @@ export function FeedCard<T extends FeedCardItem>({
         onReact(item, '❤️');
       }
       setShowHeart(true);
-      heartScale.setValue(0);
-      Animated.sequence([
-        Animated.spring(heartScale, { toValue: 1, friction: 4, useNativeDriver: true }),
-        Animated.timing(heartScale, { toValue: 0, duration: 200, delay: 450, useNativeDriver: true }),
-      ]).start(() => setShowHeart(false));
+      heartScale.value = 0;
+      const hideHeart = () => setShowHeart(false);
+      if (reducedMotion) {
+        heartScale.value = withSequence(
+          withTiming(1, { duration: 120 }),
+          withDelay(400, withTiming(0, { duration: 120 }, (finished) => {
+            if (finished) runOnJS(hideHeart)();
+          })),
+        );
+      } else {
+        heartScale.value = withSequence(
+          withSpring(1, { damping: 10, stiffness: 260 }),
+          withDelay(450, withTiming(0, { duration: 200 }, (finished) => {
+            if (finished) runOnJS(hideHeart)();
+          })),
+        );
+      }
     } else {
       onPreview(subItem, items);
     }
@@ -273,10 +299,7 @@ export function FeedCard<T extends FeedCardItem>({
                 {showHeart && slideIndex === activeIndex && (
                   <Animated.View
                     pointerEvents="none"
-                    style={[
-                      styles.heartOverlay,
-                      { transform: [{ scale: heartScale }], opacity: heartScale },
-                    ]}
+                    style={[styles.heartOverlay, heartAnimStyle]}
                   >
                     <AppIcon androidName="favorite" iosName="heart.fill" color="#FF2D55" size={76} />
                   </Animated.View>

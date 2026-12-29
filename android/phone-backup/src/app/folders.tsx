@@ -233,7 +233,7 @@ export default function FoldersScreen() {
         </TouchableOpacity>
         <View style={styles.titleBlock}>
           <Text style={styles.kicker}>Backup sources</Text>
-          <Text style={styles.title}>Folders</Text>
+          <Text style={styles.title} accessibilityRole="header">Folders</Text>
           <Text style={styles.subtitle}>
             {folders.length > 0
               ? `${folders.length} folder${folders.length !== 1 ? 's' : ''} selected`
@@ -245,6 +245,7 @@ export default function FoldersScreen() {
           style={styles.addBtn}
           onPress={handleAddFolder}
           scaleDown={0.92}
+          accessibilityRole="button"
           accessibilityLabel="Add folder"
         >
           <AppIcon androidName="add" iosName="plus" color={colors.white} size={18} fallback="+" />
@@ -283,7 +284,10 @@ export default function FoldersScreen() {
           ListEmptyComponent={renderEmpty}
           renderItem={({ item, index }) => (
             <AnimatedListItem index={index}>
-              <View style={item.uri === refreshing ? styles.refreshingCard : undefined}>
+              <View
+                style={item.uri === refreshing ? styles.refreshingCard : undefined}
+                accessibilityState={{ busy: item.uri === refreshing }}
+              >
                 <FolderCard folder={item} onRemove={handleRemove} onRefresh={handleRefresh} refreshDisabled={isOffline} />
               </View>
             </AnimatedListItem>

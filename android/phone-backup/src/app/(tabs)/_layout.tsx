@@ -55,7 +55,11 @@ function TabIcon({
   const resolvedIosName = focused && iosNameFocused ? iosNameFocused : iosName;
 
   return (
-    <Animated.View style={[styles.iconWrapper, iconAnimStyle]}>
+    <Animated.View
+      style={[styles.iconWrapper, iconAnimStyle]}
+      importantForAccessibility="no-hide-descendants"
+      accessibilityElementsHidden
+    >
       <AppIcon
         androidName={resolvedAndroidName}
         iosName={resolvedIosName}
