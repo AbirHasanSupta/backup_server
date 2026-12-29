@@ -761,6 +761,7 @@ export default function PlacesScreen() {
           <FlatList
             key="places-empty"
             data={[]}
+            keyboardShouldPersistTaps="handled"
             renderItem={null}
             refreshControl={
               <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.primary} colors={[colors.primary]} />
@@ -783,6 +784,7 @@ export default function PlacesScreen() {
             key="places-grid-3"
             data={filteredPlaces}
             keyExtractor={(item) => item.cluster_key}
+            keyboardShouldPersistTaps="handled"
             numColumns={3}
             refreshControl={
               <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.primary} colors={[colors.primary]} />
@@ -862,6 +864,7 @@ export default function PlacesScreen() {
             key="trips-list-1"
             data={filteredTrips}
             keyExtractor={(item) => `trip_${item.id}`}
+            keyboardShouldPersistTaps="handled"
             renderItem={null}
             refreshControl={
               <RefreshControl refreshing={tripsLoading} onRefresh={refreshTrips} tintColor={colors.primary} colors={[colors.primary]} />
@@ -900,6 +903,7 @@ export default function PlacesScreen() {
             key="trips-list-1"
             data={filteredTrips}
             keyExtractor={(item) => `trip_${item.id}`}
+            keyboardShouldPersistTaps="handled"
             refreshControl={
               <RefreshControl refreshing={tripsLoading} onRefresh={refreshTrips} tintColor={colors.primary} colors={[colors.primary]} />
             }

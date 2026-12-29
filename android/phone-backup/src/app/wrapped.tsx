@@ -145,20 +145,20 @@ export default function WrappedScreen() {
       >
         <Text style={styles.posterKicker}>PHONE BACKUP WRAPPED</Text>
         <Text style={styles.posterYear}>{year}</Text>
-        <Text style={styles.heroTotal}>{stats.total.toLocaleString()}</Text>
+        <Text style={styles.heroTotal}>{(stats.total ?? 0).toLocaleString()}</Text>
         <Text style={styles.heroTotalLabel}>memories captured</Text>
 
         <View style={styles.posterStatsRow}>
           <View style={styles.posterStatBox}>
-            <Text style={styles.posterStatVal}>{stats.photos.toLocaleString()}</Text>
+            <Text style={styles.posterStatVal}>{(stats.photos ?? 0).toLocaleString()}</Text>
             <Text style={styles.posterStatLbl}>Photos</Text>
           </View>
           <View style={styles.posterStatBox}>
-            <Text style={styles.posterStatVal}>{stats.videos.toLocaleString()}</Text>
+            <Text style={styles.posterStatVal}>{(stats.videos ?? 0).toLocaleString()}</Text>
             <Text style={styles.posterStatLbl}>Videos</Text>
           </View>
           <View style={styles.posterStatBox}>
-            <Text style={styles.posterStatVal}>{formatBytes(stats.total_size)}</Text>
+            <Text style={styles.posterStatVal}>{formatBytes(stats.total_size ?? 0)}</Text>
             <Text style={styles.posterStatLbl}>Saved</Text>
           </View>
         </View>
@@ -166,7 +166,7 @@ export default function WrappedScreen() {
         {stats.busiest_month ? (
           <View style={styles.heroGlassPill}>
             <Text style={styles.heroGlassPillText}>
-              Busiest month: {MONTH_NAMES[stats.busiest_month - 1]} ({stats.busiest_month_count.toLocaleString()})
+              Busiest month: {MONTH_NAMES[stats.busiest_month - 1]} ({(stats.busiest_month_count ?? 0).toLocaleString()})
             </Text>
           </View>
         ) : null}
@@ -402,8 +402,8 @@ export default function WrappedScreen() {
                           </View>
                         </View>
                         <View style={styles.statsGrid}>
-                          <StatCard icon="photo_camera" iosIcon="camera.fill" label="Photos" value={stats.photos.toLocaleString()} />
-                          <StatCard icon="videocam" iosIcon="video.fill" label="Videos" value={stats.videos.toLocaleString()} />
+                          <StatCard icon="photo_camera" iosIcon="camera.fill" label="Photos" value={(stats.photos ?? 0).toLocaleString()} />
+                          <StatCard icon="videocam" iosIcon="video.fill" label="Videos" value={(stats.videos ?? 0).toLocaleString()} />
                         </View>
                       </View>
                     )}
@@ -414,8 +414,8 @@ export default function WrappedScreen() {
                           {stats.busiest_month ? MONTH_NAMES[stats.busiest_month - 1] : 'All Months'}
                         </Text>
                         <Text style={styles.cardTagline}>
-                          {stats.busiest_month_count > 0
-                            ? `Your busiest month with ${stats.busiest_month_count.toLocaleString()} memories`
+                          {(stats.busiest_month_count ?? 0) > 0
+                            ? `Your busiest month with ${(stats.busiest_month_count ?? 0).toLocaleString()} memories`
                             : 'Memories captured across the year'}
                         </Text>
                         <View style={[styles.monthChart, { marginTop: Spacing.five }]}>

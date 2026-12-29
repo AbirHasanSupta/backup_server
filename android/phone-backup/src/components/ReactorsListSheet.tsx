@@ -49,6 +49,8 @@ export function ReactorsListSheet({
     let active = true;
     setLoading(true);
     setFilter('all');
+    setReactions([]);
+    setCounts({});
 
     getMediaReactions(mediaId, scope)
       .then((res) => {

@@ -617,6 +617,7 @@ export default function PendingBackupScreen() {
         <FlatList
           data={filteredFiles}
           keyExtractor={(item) => fileKey(item)}
+          keyboardShouldPersistTaps="handled"
           contentContainerStyle={[styles.listContent, { paddingBottom: insets.bottom + 96 }]}
           ListEmptyComponent={
             <EmptyState

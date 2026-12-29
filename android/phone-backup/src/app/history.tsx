@@ -420,6 +420,7 @@ export default function HistoryScreen() {
           style={{ flex: 1 }}
           data={filteredSessions}
           keyExtractor={(item) => item.id}
+          keyboardShouldPersistTaps="handled"
           renderItem={({ item, index }) => (
             <AnimatedListItem index={index}>
               <HistorySessionCard session={item} />
