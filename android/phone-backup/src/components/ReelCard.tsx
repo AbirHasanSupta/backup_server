@@ -1,15 +1,16 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  PanResponder,
   Pressable,
   StyleSheet,
   Text,
   TouchableOpacity,
   View,
 } from 'react-native';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   Easing,
+  runOnJS,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
@@ -293,8 +294,6 @@ function ReelCardBase<T extends ReelCardItem>({
   const isSeekingRef = useRef(false);
   const seekProgressRef = useRef(0);
   const wasPlayingBeforeSeekRef = useRef(false);
-  const grantPageXRef = useRef(0);
-  const grantLocationXRef = useRef(0);
   const seekBarWidthRef = useRef(cardWidth);
   const isPlayingRef = useRef(isPlaying);
 
@@ -520,76 +519,71 @@ function ReelCardBase<T extends ReelCardItem>({
     onReact(item, '❤️');
   }, [item, onReact]);
 
-  const [seekPanResponder] = useState(() =>
-    PanResponder.create({
-      onStartShouldSetPanResponder: () => true,
-      onMoveShouldSetPanResponder: () => true,
-      onStartShouldSetPanResponderCapture: () => true,
-      onMoveShouldSetPanResponderCapture: () => true,
-      onPanResponderTerminationRequest: () => false,
-      onPanResponderGrant: (evt) => {
-        isSeekingRef.current = true;
-        setIsSeeking(true);
-        hapticLight();
-        const p = playerRef.current;
-        if (p) {
-          wasPlayingBeforeSeekRef.current = p.playing ?? isPlayingRef.current;
-          try { p.pause(); } catch {}
-        } else {
-          wasPlayingBeforeSeekRef.current = isPlayingRef.current;
-        }
-        const width = Math.max(1, seekBarWidthRef.current || 1);
-        const locX = evt.nativeEvent.locationX;
-        grantLocationXRef.current = locX;
-        grantPageXRef.current = evt.nativeEvent.pageX;
-        const ratio = Math.max(0, Math.min(1, locX / width));
-        seekProgressRef.current = ratio;
-        setSeekProgress(ratio);
-        const dur = durationRef.current;
-        if (p && dur > 0) {
-          try { p.currentTime = ratio * dur; } catch {}
-        }
-      },
-      onPanResponderMove: (evt) => {
-        const width = Math.max(1, seekBarWidthRef.current || 1);
-        const currentX = grantLocationXRef.current + (evt.nativeEvent.pageX - grantPageXRef.current);
-        const ratio = Math.max(0, Math.min(1, currentX / width));
-        seekProgressRef.current = ratio;
-        setSeekProgress(ratio);
-        const p = playerRef.current;
-        const dur = durationRef.current;
-        if (p && dur > 0) {
-          try { p.currentTime = ratio * dur; } catch {}
-        }
-      },
-      onPanResponderRelease: () => {
-        const finalRatio = seekProgressRef.current;
-        const p = playerRef.current;
-        const dur = durationRef.current;
-        if (p && dur > 0) {
-          try { p.currentTime = finalRatio * dur; } catch {}
-        }
-        isSeekingRef.current = false;
-        setIsSeeking(false);
-        setProgress(finalRatio);
-        setCurrentTime(finalRatio * dur);
-        lastCurTimeRef.current = finalRatio * dur;
-        hapticSelection();
-        if (wasPlayingBeforeSeekRef.current && p) {
-          try { p.play(); } catch {}
-        }
-      },
-      onPanResponderTerminate: () => {
-        isSeekingRef.current = false;
-        setIsSeeking(false);
-        const dur = durationRef.current;
-        lastCurTimeRef.current = seekProgressRef.current * dur;
-        const p = playerRef.current;
-        if (wasPlayingBeforeSeekRef.current && p) {
-          try { p.play(); } catch {}
-        }
-      },
-    }),
+  const handleSeekBegin = useCallback((x: number) => {
+    isSeekingRef.current = true;
+    setIsSeeking(true);
+    hapticLight();
+    const p = playerRef.current;
+    if (p) {
+      wasPlayingBeforeSeekRef.current = p.playing ?? isPlayingRef.current;
+      try { p.pause(); } catch {}
+    } else {
+      wasPlayingBeforeSeekRef.current = isPlayingRef.current;
+    }
+    const width = Math.max(1, seekBarWidthRef.current || 1);
+    const ratio = Math.max(0, Math.min(1, x / width));
+    seekProgressRef.current = ratio;
+    setSeekProgress(ratio);
+    const dur = durationRef.current;
+    if (p && dur > 0) {
+      try { p.currentTime = ratio * dur; } catch {}
+    }
+  }, []);
+
+  const handleSeekUpdate = useCallback((x: number) => {
+    const width = Math.max(1, seekBarWidthRef.current || 1);
+    const ratio = Math.max(0, Math.min(1, x / width));
+    seekProgressRef.current = ratio;
+    setSeekProgress(ratio);
+    const p = playerRef.current;
+    const dur = durationRef.current;
+    if (p && dur > 0) {
+      try { p.currentTime = ratio * dur; } catch {}
+    }
+  }, []);
+
+  const handleSeekEnd = useCallback(() => {
+    const finalRatio = seekProgressRef.current;
+    const p = playerRef.current;
+    const dur = durationRef.current;
+    if (p && dur > 0) {
+      try { p.currentTime = finalRatio * dur; } catch {}
+    }
+    isSeekingRef.current = false;
+    setIsSeeking(false);
+    setProgress(finalRatio);
+    setCurrentTime(finalRatio * dur);
+    lastCurTimeRef.current = finalRatio * dur;
+    hapticSelection();
+    if (wasPlayingBeforeSeekRef.current && p) {
+      try { p.play(); } catch {}
+    }
+  }, []);
+
+  const seekGesture = useMemo(
+    () =>
+      Gesture.Pan()
+        .minDistance(0)
+        .onBegin((e) => {
+          runOnJS(handleSeekBegin)(e.x);
+        })
+        .onUpdate((e) => {
+          runOnJS(handleSeekUpdate)(e.x);
+        })
+        .onFinalize(() => {
+          runOnJS(handleSeekEnd)();
+        }),
+    [handleSeekBegin, handleSeekEnd, handleSeekUpdate],
   );
 
   const activeProgress = isSeeking ? seekProgress : progress;
@@ -1072,6 +1066,7 @@ function ReelCardBase<T extends ReelCardItem>({
       </View>
 
       {/* Draggable Progress / Seek Bar */}
+      <GestureDetector gesture={seekGesture}>
       <View
         style={[
           dockedSeekBar ? styles.progressDock : styles.progressWrap,
@@ -1084,7 +1079,6 @@ function ReelCardBase<T extends ReelCardItem>({
           const w = e.nativeEvent.layout.width;
           if (w > 0) seekBarWidthRef.current = w;
         }}
-        {...seekPanResponder.panHandlers}
       >
         {isSeeking && (
           <View
@@ -1120,6 +1114,7 @@ function ReelCardBase<T extends ReelCardItem>({
           )}
         </View>
       </View>
+      </GestureDetector>
     </View>
   );
 }

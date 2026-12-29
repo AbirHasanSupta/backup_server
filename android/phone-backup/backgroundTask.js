@@ -1,5 +1,6 @@
 import { DeviceEventEmitter, Platform, NativeModules } from 'react-native';
 import * as Network from 'expo-network';
+import * as Battery from 'expo-battery';
 import { enrichFileMetadata, scanIncrementalBackup } from './scanner';
 import { checkDeviceConnection, checkServerFiles, fetchServerUploadCache, postSyncSession, uploadFile } from './uploader';
 import { acquireSyncWakeLock, releaseSyncWakeLock } from './wakeLock';
@@ -10,6 +11,7 @@ import {
   getSyncPaused,
   getSyncInterval,
   getWifiOnlySync,
+  getChargingOnlySync,
   getWakeLockEnabled,
   getSyncRuntimeState,
   setLastSyncTime,
@@ -1252,6 +1254,22 @@ export async function runSync(onProgress, runOptions = {}) {
         }
       }
 
+      const chargingOnly = await getChargingOnlySync().catch(() => false);
+      if (chargingOnly) {
+        try {
+          const state = await Battery.getBatteryStateAsync();
+          const isPlugged =
+            state === Battery.BatteryState.CHARGING ||
+            state === Battery.BatteryState.FULL;
+          if (!isPlugged) {
+            console.log('[BackgroundTask] Sync skipped: Charging-only mode enabled.');
+            return emptySyncResult('charging_only');
+          }
+        } catch {
+          // Fail open if battery probe is unavailable on this device.
+        }
+      }
+
       const ip = await getServerIp();
       if (!ip) {
         console.log('[BackgroundTask] Sync skipped: No server IP configured.');
@@ -1501,7 +1519,23 @@ async function persistentSyncLoop(taskDataArguments) {
           await updateIdleNotification();
           nextSleepMs = Math.max(baseDelay, 60000);
         } else if (schedule.due) {
-          const ip = await getServerIp();
+          const chargingOnly = await getChargingOnlySync().catch(() => false);
+      if (chargingOnly) {
+        try {
+          const state = await Battery.getBatteryStateAsync();
+          const isPlugged =
+            state === Battery.BatteryState.CHARGING ||
+            state === Battery.BatteryState.FULL;
+          if (!isPlugged) {
+            console.log('[BackgroundTask] Sync skipped: Charging-only mode enabled.');
+            return emptySyncResult('charging_only');
+          }
+        } catch {
+          // Fail open if battery probe is unavailable on this device.
+        }
+      }
+
+      const ip = await getServerIp();
           if (ip) {
             await runSync(null, { isBackgroundFetch: true }).catch((err) =>
               console.warn('[BackgroundTask] Auto sync failed:', err?.message)

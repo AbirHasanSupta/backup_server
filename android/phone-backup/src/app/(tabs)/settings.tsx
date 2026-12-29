@@ -55,6 +55,8 @@ import {
   setNotificationPref,
   getWifiOnlySync,
   setWifiOnlySync,
+  getChargingOnlySync,
+  setChargingOnlySync,
   getWakeLockEnabled,
   setWakeLockEnabled,
 } from '../../../settings';
@@ -139,6 +141,7 @@ export default function SettingsScreen() {
   const [savingDriveKey, setSavingDriveKey] = useState(false);
   const [notifPrefs, setNotifPrefs] = useState(DEFAULT_NOTIFICATION_PREFS);
   const [wifiOnlySync, setWifiOnlySyncState] = useState(false);
+  const [chargingOnlySync, setChargingOnlySyncState] = useState(false);
   const [wakeLockEnabled, setWakeLockEnabledState] = useState(true);
   const [certFingerprint, setCertFingerprintState] = useState('');
 
@@ -271,6 +274,9 @@ export default function SettingsScreen() {
       .catch(() => {});
     getWifiOnlySync()
       .then((v) => setWifiOnlySyncState(v))
+      .catch(() => {});
+    getChargingOnlySync()
+      .then((v) => setChargingOnlySyncState(v))
       .catch(() => {});
     getWakeLockEnabled()
       .then((v) => setWakeLockEnabledState(v))
@@ -1227,6 +1233,27 @@ export default function SettingsScreen() {
                 trackColor={{ false: colors.surfaceBorder, true: colors.primary }}
                 thumbColor={colors.white}
                 accessibilityLabel="Toggle Wi-Fi only auto backup"
+              />
+            </View>
+            <View style={styles.divider} />
+            <View style={styles.toggleRow}>
+              <View style={styles.toggleIcon}>
+                <AppIcon androidName="battery_charging_full" iosName="battery.100.bolt" color={colors.primary} size={18} />
+              </View>
+              <View style={styles.toggleInfo}>
+                <Text style={styles.toggleLabel}>Charging only auto backup</Text>
+                <Text style={styles.toggleSub}>Run background sync only when plugged in.</Text>
+              </View>
+              <Switch
+                value={chargingOnlySync}
+                onValueChange={(val) => {
+                  hapticLight();
+                  setChargingOnlySyncState(val);
+                  void setChargingOnlySync(val);
+                }}
+                trackColor={{ false: colors.surfaceBorder, true: colors.primary }}
+                thumbColor={colors.white}
+                accessibilityLabel="Toggle charging only auto backup"
               />
             </View>
             <View style={styles.divider} />

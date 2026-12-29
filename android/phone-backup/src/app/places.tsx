@@ -23,7 +23,7 @@ import * as Sharing from 'expo-sharing';
 
 import { Colors, AppColors, Spacing, Radius, TextScale } from '@/constants/theme';
 import { AppIcon } from '@/components/AppIcon';
-import { AlbumDetailModal } from '@/features/places';
+import { AlbumDetailModal, TripMapCard } from '@/features/places';
 import { useToast } from '@/components/ui';
 import { MediaLightbox, LightboxMediaItem } from '@/components/MediaLightbox';
 import { AnimatedListItem } from '@/components/AnimatedListItem';
@@ -183,7 +183,6 @@ export default function PlacesScreen() {
   const [tripItems, setTripItems] = useState<PlaceItem[]>([]);
   const [tripLoading, setTripLoading] = useState(false);
   const [tripMediaFilter, setTripMediaFilter] = useState<'all' | 'photos' | 'videos'>('all');
-  const [tripMapFailed, setTripMapFailed] = useState(false);
 
   // Full-Screen Viewer state (shared)
   const [viewerItems, setViewerItems] = useState<PlaceItem[]>([]);
@@ -419,7 +418,6 @@ export default function PlacesScreen() {
     hapticMedium();
     setActiveTrip(trip);
     setTripMediaFilter('all');
-    setTripMapFailed(false);
     const cached = getCachedTripMedia(trip.id) as any;
     const cacheUsable = cached && Array.isArray(cached.media)
       && !(cached.media.length === 0 && (trip.media_count || 0) > 0);
@@ -791,6 +789,30 @@ export default function PlacesScreen() {
             }
             contentContainerStyle={{ padding: Spacing.four, paddingBottom: insets.bottom + Spacing.six, gap: gridGap }}
             columnWrapperStyle={{ gap: gridGap }}
+            ListHeaderComponent={
+              filteredPlaces.length > 0 ? (
+                <View style={{ marginBottom: Spacing.two }}>
+                  <TripMapCard
+                    centerLat={filteredPlaces[0].lat}
+                    centerLon={filteredPlaces[0].lon}
+                    title="Places overview"
+                    height={165}
+                    markers={filteredPlaces.map((p) => ({
+                      id: p.cluster_key,
+                      latitude: p.lat,
+                      longitude: p.lon,
+                      title: placeNames[p.cluster_key] || 'Place',
+                      subtitle: `${p.count} item${p.count === 1 ? '' : 's'}`,
+                    }))}
+                    onPressMarker={(clusterKey) => {
+                      const found = filteredPlaces.find((p) => p.cluster_key === clusterKey);
+                      if (found) openCluster(found);
+                    }}
+                    onOpenExternal={() => openInExternalMaps(filteredPlaces[0].lat, filteredPlaces[0].lon)}
+                  />
+                </View>
+              ) : null
+            }
             renderItem={({ item, index }) => {
               const thumbUrl = serverConfig && item.cover?.relative_path
                 ? buildThumbnailUrl(serverConfig, item.cover.relative_path, item.cover.source_type, item.cover.source_id)
@@ -1023,42 +1045,13 @@ export default function PlacesScreen() {
                   <Text style={[styles.openMapBtnText, { color: colors.primary }]}>Open Map</Text>
                 </TouchableOpacity>
               </View>
-              <TouchableOpacity
-                style={[styles.tripMapVisualWrap, { backgroundColor: colors.surfaceSoft }]}
-                onPress={() => openInExternalMaps(activeTrip.center_lat, activeTrip.center_lon)}
-                activeOpacity={0.9}
-                accessibilityRole="button"
-                accessibilityLabel={`Open ${activeTrip.title} map preview`}
-              >
-                {!tripMapFailed ? (
-                  <Image
-                    source={{
-                      uri: `https://staticmap.openstreetmap.de/staticmap.php?center=${activeTrip.center_lat},${activeTrip.center_lon}&zoom=11&size=600x260&markers=${activeTrip.center_lat},${activeTrip.center_lon},ol-marker`,
-                    }}
-                    style={styles.tripMapImage}
-                    contentFit="cover"
-                    transition={200}
-                    onError={() => setTripMapFailed(true)}
-                  />
-                ) : (
-                  <View style={styles.tripMapFallback}>
-                    <View style={[styles.tripMapFallbackIcon, { backgroundColor: colors.primarySoft }]}>
-                      <AppIcon androidName="map" iosName="map.fill" color={colors.primary} size={26} />
-                    </View>
-                    <Text style={[styles.tripMapFallbackTitle, { color: colors.text }]}>
-                      Tap to view in Maps
-                    </Text>
-                    <Text style={[styles.tripMapFallbackSub, { color: colors.textMuted }]}>
-                      Map preview unavailable offline
-                    </Text>
-                  </View>
-                )}
-                {!tripMapFailed && (
-                  <View style={styles.mapPinOverlay}>
-                    <AppIcon androidName="place" iosName="mappin.circle.fill" color={colors.error} size={28} />
-                  </View>
-                )}
-              </TouchableOpacity>
+              <TripMapCard
+                centerLat={activeTrip.center_lat}
+                centerLon={activeTrip.center_lon}
+                title={activeTrip.title}
+                height={155}
+                onOpenExternal={() => openInExternalMaps(activeTrip.center_lat, activeTrip.center_lon)}
+              />
             </View>
           ) : null
         }
@@ -1325,45 +1318,6 @@ const createStyles = (colors: AppColors) => StyleSheet.create({
   openMapBtnText: {
     fontSize: TextScale.xs,
     fontWeight: '700',
-  },
-  tripMapVisualWrap: {
-    width: '100%',
-    height: 140,
-    backgroundColor: '#E2E8F0',
-    position: 'relative',
-  },
-  tripMapImage: {
-    width: '100%',
-    height: '100%',
-  },
-  tripMapFallback: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 4,
-  },
-  tripMapFallbackIcon: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 4,
-  },
-  tripMapFallbackTitle: {
-    fontSize: TextScale.sm,
-    fontWeight: '700',
-  },
-  tripMapFallbackSub: {
-    fontSize: TextScale.xs,
-    fontWeight: '500',
-  },
-  mapPinOverlay: {
-    position: 'absolute',
-    top: '50%',
-    left: '50%',
-    marginTop: -14,
-    marginLeft: -14,
   },
 
   // Filter bar in Modals

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { GestureResponderHandlers, View, Text, StyleSheet, TouchableOpacity, ActivityIndicator, StatusBar, BackHandler, PanResponder } from 'react-native';
-import Animated, { FadeIn, FadeInDown } from 'react-native-reanimated';
+import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator, StatusBar, BackHandler } from 'react-native';
+import Animated, { FadeIn, FadeInDown, runOnJS } from 'react-native-reanimated';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { Image } from 'expo-image';
 import { useRouter, useFocusEffect } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -205,22 +206,24 @@ export default function QuizScreen() {
     handleNextRef.current = handleNext;
   }, [answerState, handleNext]);
 
-  // PanResponder is created once after mount (inside useEffect) so that
-  // .current is never accessed during render — satisfies react-hooks/refs.
-  // panHandlers is stored in state so it can safely be spread in JSX.
-  const [swipePanHandlers, setSwipePanHandlers] = useState<GestureResponderHandlers | null>(null);
-  useEffect(() => {
-    const responder = PanResponder.create({
-      onMoveShouldSetPanResponder: (_, g) =>
-        answerStateRef.current !== 'unanswered' && Math.abs(g.dx) > 20 && Math.abs(g.dx) > Math.abs(g.dy),
-      onPanResponderRelease: (_, g) => {
-        if (answerStateRef.current !== 'unanswered' && Math.abs(g.dx) > 50) {
-          handleNextRef.current();
-        }
-      },
-    });
-    setSwipePanHandlers(responder.panHandlers);
+  const triggerSwipeNext = useCallback(() => {
+    if (answerStateRef.current !== 'unanswered') {
+      handleNextRef.current();
+    }
   }, []);
+
+  const swipeGesture = useMemo(
+    () =>
+      Gesture.Pan()
+        .activeOffsetX([-20, 20])
+        .failOffsetY([-18, 18])
+        .onEnd((e) => {
+          if (Math.abs(e.translationX) > 50 && Math.abs(e.translationX) > Math.abs(e.translationY)) {
+            runOnJS(triggerSwipeNext)();
+          }
+        }),
+    [triggerSwipeNext],
+  );
 
   const buildCaptureSpecs = useCallback((): QuizCaptureSpec[] => {
     if (!serverConfig) return [];
@@ -432,7 +435,8 @@ export default function QuizScreen() {
           </TouchableOpacity>
         </View>
       ) : currentItem ? (
-        <View style={styles.gameArea} {...(swipePanHandlers ?? {})}>
+        <GestureDetector gesture={swipeGesture}>
+        <View style={styles.gameArea}>
           <View style={styles.progressRow}>
             {items.map((_, i) => (
               <View
@@ -524,6 +528,7 @@ export default function QuizScreen() {
             );
           })()}
         </View>
+        </GestureDetector>
       ) : null}
 
       {sharing ? (

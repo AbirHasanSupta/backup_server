@@ -8,10 +8,7 @@ import {
   TouchableOpacity,
   StatusBar,
   ActivityIndicator,
-  Modal,
   Dimensions,
-  Pressable,
-  PanResponder,
   Linking,
   RefreshControl,
   BackHandler,
@@ -20,7 +17,8 @@ import {
   DeviceEventEmitter,
 } from 'react-native';
 
-import ReAnimated from 'react-native-reanimated';
+import ReAnimated, { runOnJS } from 'react-native-reanimated';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { useEvent } from 'expo';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect, useRouter, useNavigation } from 'expo-router';
@@ -44,7 +42,7 @@ import {
   SortDir,
 } from '@/features/library';
 import { AppIcon } from '@/components/AppIcon';
-import { ConfirmDialog, FeedSkeletonCard, Skeleton, useToast } from '@/components/ui';
+import { AppBottomSheet, ConfirmDialog, FeedSkeletonCard, Skeleton, useToast } from '@/components/ui';
 import { ShareModal } from '@/components/ShareModal';
 import { CommentsSheet } from '@/components/CommentsSheet';
 import { MediaLightbox, LightboxMediaItem } from '@/components/MediaLightbox';
@@ -609,18 +607,12 @@ function MetaRow({ label, value, colors, last }: { label: string; value: string;
 }
 
 // ── Video Preview Player ──────────────────────────────────────────────────────
-type PanHandlers = ReturnType<typeof PanResponder.create>['panHandlers'];
-
 type VideoPreviewPlayerProps = {
   previewUri: string;
   originalUri: string;
   fileSize: number;
   isActive?: boolean;
-  // Outer gallery swipe-navigation PanResponder handlers, re-attached to a
-  // transparent catcher layered above the native VideoView — the native
-  // player otherwise swallows touches before RN's JS responder system on
-  // the ancestor contentArea ever sees them.
-  swipePanHandlers?: PanHandlers;
+  swipePanHandlers?: Record<string, any>;
   onSeekingChange?: (seeking: boolean) => void;
 };
 
@@ -761,8 +753,6 @@ function NativeVideoPreviewPlayer({
   // Layout width of the seekbar track, measured on layout
   const seekBarWidthRef = useRef(1);
   const wasPlayingBeforeSeekRef = useRef(false);
-  const grantPageXRef = useRef(0);
-  const grantLocationXRef = useRef(0);
 
   useEffect(() => {
     if (isSeeking || !player.playing) return;
@@ -807,52 +797,52 @@ function NativeVideoPreviewPlayer({
     });
   }, [player]);
 
-  const seekPanResponder = useMemo(() => PanResponder.create({
-    onStartShouldSetPanResponder: () => true,
-    onMoveShouldSetPanResponder: () => true,
-    onStartShouldSetPanResponderCapture: () => true,
-    onMoveShouldSetPanResponderCapture: () => true,
-    onPanResponderTerminationRequest: () => false,
-    onPanResponderGrant: (evt) => {
-      onSeekingChange?.(true);
-      wasPlayingBeforeSeekRef.current = player.playing;
-      safeMediaCall(() => player.pause());
-      setIsSeeking(true);
-      const width = Math.max(1, seekBarWidthRef.current);
-      const locX = evt.nativeEvent.locationX;
-      grantLocationXRef.current = locX;
-      grantPageXRef.current = evt.nativeEvent.pageX;
-      const ratio = Math.max(0, Math.min(1, locX / width));
-      seekProgressRef.current = ratio;
-      setSeekProgress(ratio);
-    },
-    onPanResponderMove: (evt) => {
-      const width = Math.max(1, seekBarWidthRef.current);
-      const currentX = grantLocationXRef.current + (evt.nativeEvent.pageX - grantPageXRef.current);
-      const ratio = Math.max(0, Math.min(1, currentX / width));
-      seekProgressRef.current = ratio;
-      setSeekProgress(ratio);
-    },
-    onPanResponderRelease: () => {
-      const finalRatio = seekProgressRef.current;
-      const dur = player.duration || 0;
-      const newTime = finalRatio * dur;
-      safeMediaCall(() => { player.currentTime = newTime; });
-      setPositionSec(newTime);
-      setIsSeeking(false);
-      onSeekingChange?.(false);
-      if (wasPlayingBeforeSeekRef.current) {
-        safeMediaCall(() => player.play());
-      }
-    },
-    onPanResponderTerminate: () => {
-      setIsSeeking(false);
-      onSeekingChange?.(false);
-      if (wasPlayingBeforeSeekRef.current) {
-        safeMediaCall(() => player.play());
-      }
-    },
-  }), [player, onSeekingChange]);
+  const handleSeekBegin = useCallback((x: number) => {
+    onSeekingChange?.(true);
+    wasPlayingBeforeSeekRef.current = player.playing;
+    safeMediaCall(() => player.pause());
+    setIsSeeking(true);
+    const width = Math.max(1, seekBarWidthRef.current);
+    const ratio = Math.max(0, Math.min(1, x / width));
+    seekProgressRef.current = ratio;
+    setSeekProgress(ratio);
+  }, [onSeekingChange, player]);
+
+  const handleSeekUpdate = useCallback((x: number) => {
+    const width = Math.max(1, seekBarWidthRef.current);
+    const ratio = Math.max(0, Math.min(1, x / width));
+    seekProgressRef.current = ratio;
+    setSeekProgress(ratio);
+  }, []);
+
+  const handleSeekEnd = useCallback(() => {
+    const finalRatio = seekProgressRef.current;
+    const dur = player.duration || 0;
+    const newTime = finalRatio * dur;
+    safeMediaCall(() => { player.currentTime = newTime; });
+    setPositionSec(newTime);
+    setIsSeeking(false);
+    onSeekingChange?.(false);
+    if (wasPlayingBeforeSeekRef.current) {
+      safeMediaCall(() => player.play());
+    }
+  }, [onSeekingChange, player]);
+
+  const seekGesture = useMemo(
+    () =>
+      Gesture.Pan()
+        .minDistance(0)
+        .onBegin((e) => {
+          runOnJS(handleSeekBegin)(e.x);
+        })
+        .onUpdate((e) => {
+          runOnJS(handleSeekUpdate)(e.x);
+        })
+        .onFinalize(() => {
+          runOnJS(handleSeekEnd)();
+        }),
+    [handleSeekBegin, handleSeekEnd, handleSeekUpdate],
+  );
 
   useEffect(() => {
     // Never call pause/play from an unmount cleanup — tearing down the native
@@ -914,10 +904,10 @@ function NativeVideoPreviewPlayer({
         <View style={pvStyles.videoSeekRow} pointerEvents="box-none">
           <Text style={pvStyles.videoTimeLabel}>{formatMediaTime(displayPosition)}</Text>
           {/* Seekbar track — touchable for tap+drag seeking */}
+          <GestureDetector gesture={seekGesture}>
           <View
             style={pvStyles.videoSeekTrackWrap}
             onLayout={e => { seekBarWidthRef.current = e.nativeEvent.layout.width || 1; }}
-            {...seekPanResponder.panHandlers}
           >
             {/* Background track */}
             <View style={pvStyles.videoSeekTrackBg} />
@@ -934,6 +924,7 @@ function NativeVideoPreviewPlayer({
               ]}
             />
           </View>
+          </GestureDetector>
           <Text style={pvStyles.videoTimeLabel}>-{formatMediaTime(remaining)}</Text>
         </View>
 
@@ -1356,8 +1347,6 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
   const missingOnlyRef = useRef(missingOnly);
   missingOnlyRef.current = missingOnly;
   const [manageMenuVisible, setManageMenuVisible] = useState(false);
-  const [menuAnchorTop, setMenuAnchorTop] = useState<number | null>(null);
-  const moreBtnRef = useRef<View>(null);
   const [isManagingFiles, setIsManagingFiles] = useState(false);
   const [manageFeedback, setManageFeedback] = useState<string | null>(null);
   const manageFeedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -3683,50 +3672,32 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
                 <Text style={[styles.clearSelText, { color: colors.textSecondary }]}>Clear</Text>
               </TouchableOpacity>
               {isPhoneBackupMode && (
-                <View ref={moreBtnRef} collapsable={false}>
-                  <TouchableOpacity
-                    onPress={() => {
-                      hapticLight();
-                      if (manageMenuVisible) {
-                        setManageMenuVisible(false);
-                        return;
-                      }
-                      if (moreBtnRef.current?.measureInWindow) {
-                        moreBtnRef.current.measureInWindow((_x, y, _w, h) => {
-                          if (!restoreMountedRef.current || selectedPathsRef.current.size === 0) return;
-                          const safeY = typeof y === 'number' ? y : insets.top + 130;
-                          const safeH = typeof h === 'number' ? h : 34;
-                          const computedTop = Math.min(Math.max(safeY + safeH + 6, insets.top + 56), SCREEN_H - 250);
-                          setMenuAnchorTop(computedTop);
-                          setManageMenuVisible(true);
-                        });
-                      } else {
-                        setMenuAnchorTop(insets.top + 180);
-                        setManageMenuVisible(true);
-                      }
-                    }}
-                    disabled={isOffline || isManagingFiles}
-                    activeOpacity={0.75}
-                    hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
-                    style={[
-                      styles.moreMenuBtn,
-                      {
-                        backgroundColor: manageMenuVisible ? colors.primarySoft : colors.surfaceElevated,
-                        borderColor: manageMenuVisible ? colors.primary : colors.surfaceBorder,
-                      },
-                      (isOffline || isManagingFiles) && styles.disabledBtn,
-                    ]}
-                    accessibilityRole="button"
-                    accessibilityLabel="Phone backup selection options"
-                  >
-                    <AppIcon
-                      androidName="more_vert"
-                      iosName="ellipsis"
-                      color={manageMenuVisible ? colors.primary : colors.text}
-                      size={18}
-                    />
-                  </TouchableOpacity>
-                </View>
+                <TouchableOpacity
+                  onPress={() => {
+                    hapticLight();
+                    setManageMenuVisible(true);
+                  }}
+                  disabled={isOffline || isManagingFiles}
+                  activeOpacity={0.75}
+                  hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                  style={[
+                    styles.moreMenuBtn,
+                    {
+                      backgroundColor: manageMenuVisible ? colors.primarySoft : colors.surfaceElevated,
+                      borderColor: manageMenuVisible ? colors.primary : colors.surfaceBorder,
+                    },
+                    (isOffline || isManagingFiles) && styles.disabledBtn,
+                  ]}
+                  accessibilityRole="button"
+                  accessibilityLabel="Phone backup selection options"
+                >
+                  <AppIcon
+                    androidName="more_vert"
+                    iosName="ellipsis"
+                    color={manageMenuVisible ? colors.primary : colors.text}
+                    size={18}
+                  />
+                </TouchableOpacity>
               )}
             </View>
           )}
@@ -4297,74 +4268,53 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
         onSubmit={handleDirectPostSubmit}
       />
 
-      {/* Phone Backup Selection Actions Dropdown (vertical 3-dot menu) */}
-      <Modal
+      {/* Phone Backup Selection Actions Sheet */}
+      <AppBottomSheet
         visible={manageMenuVisible && isPhoneBackupMode && selectedPaths.size > 0}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setManageMenuVisible(false)}
+        onClose={() => setManageMenuVisible(false)}
+        title={`Manage ${selectedPaths.size} ${selectedPaths.size === 1 ? 'file' : 'files'}`}
+        maxHeightRatio={0.48}
       >
-        <Pressable
-          style={styles.manageMenuOverlay}
-          onPress={() => setManageMenuVisible(false)}
-          accessibilityRole="button"
-          accessibilityLabel="Close actions menu"
-        >
-          <Pressable
-            onPress={() => {}}
-            style={[
-              styles.manageMenuCard,
-              {
-                top: menuAnchorTop ?? (insets.top + 180),
-                backgroundColor: colors.surfaceElevated,
-                borderColor: colors.surfaceBorder,
-              },
-            ]}
+        <View style={{ paddingHorizontal: Spacing.three, paddingBottom: Spacing.three }}>
+          <TouchableOpacity
+            onPress={() => handleConfirmManageFiles(false)}
+            activeOpacity={0.75}
+            style={styles.manageMenuItem}
+            accessibilityRole="menuitem"
+            accessibilityLabel="Remove selected files from backup list"
           >
-            <Text style={[styles.manageMenuHeader, { color: colors.textMuted }]}>
-              PHONE BACKUP · {selectedPaths.size} {selectedPaths.size === 1 ? 'FILE' : 'FILES'} SELECTED
-            </Text>
+            <View style={[styles.manageMenuIconWrap, { backgroundColor: colors.warningSoft }]}>
+              <AppIcon androidName="delete_sweep" iosName="minus.circle" color={colors.warning} size={20} />
+            </View>
+            <View style={styles.manageMenuTextWrap}>
+              <Text style={[styles.manageMenuTitle, { color: colors.text }]}>Remove</Text>
+              <Text style={[styles.manageMenuDesc, { color: colors.textSecondary }]}>
+                Remove from backup list (DB only). Keeps files on server disk; re-upload brings them back.
+              </Text>
+            </View>
+          </TouchableOpacity>
 
-            <TouchableOpacity
-              onPress={() => handleConfirmManageFiles(false)}
-              activeOpacity={0.75}
-              style={styles.manageMenuItem}
-              accessibilityRole="menuitem"
-              accessibilityLabel="Remove selected files from backup list"
-            >
-              <View style={[styles.manageMenuIconWrap, { backgroundColor: colors.warningSoft }]}>
-                <AppIcon androidName="delete_sweep" iosName="minus.circle" color={colors.warning} size={20} />
-              </View>
-              <View style={styles.manageMenuTextWrap}>
-                <Text style={[styles.manageMenuTitle, { color: colors.text }]}>Remove</Text>
-                <Text style={[styles.manageMenuDesc, { color: colors.textSecondary }]}>
-                  Remove from backup list (DB only). Keeps files on server disk; re-upload brings them back.
-                </Text>
-              </View>
-            </TouchableOpacity>
+          <View style={[styles.manageMenuDivider, { backgroundColor: colors.surfaceBorder }]} />
 
-            <View style={[styles.manageMenuDivider, { backgroundColor: colors.surfaceBorder }]} />
-
-            <TouchableOpacity
-              onPress={() => handleConfirmManageFiles(true)}
-              activeOpacity={0.75}
-              style={styles.manageMenuItem}
-              accessibilityRole="menuitem"
-              accessibilityLabel="Delete selected files from disk and backup list"
-            >
-              <View style={[styles.manageMenuIconWrap, { backgroundColor: colors.errorSoft }]}>
-                <AppIcon androidName="delete_forever" iosName="trash.fill" color={colors.error} size={20} />
-              </View>
-              <View style={styles.manageMenuTextWrap}>
-                <Text style={[styles.manageMenuTitle, { color: colors.error }]}>Delete from disk</Text>
-                <Text style={[styles.manageMenuDesc, { color: colors.textSecondary }]}>
-                  Permanently delete from both server disk and backup list.
-                </Text>
-              </View>
-            </TouchableOpacity>
-          </Pressable>
-        </Pressable>
-      </Modal>
+          <TouchableOpacity
+            onPress={() => handleConfirmManageFiles(true)}
+            activeOpacity={0.75}
+            style={styles.manageMenuItem}
+            accessibilityRole="menuitem"
+            accessibilityLabel="Delete selected files from disk and backup list"
+          >
+            <View style={[styles.manageMenuIconWrap, { backgroundColor: colors.errorSoft }]}>
+              <AppIcon androidName="delete_forever" iosName="trash.fill" color={colors.error} size={20} />
+            </View>
+            <View style={styles.manageMenuTextWrap}>
+              <Text style={[styles.manageMenuTitle, { color: colors.error }]}>Delete from disk</Text>
+              <Text style={[styles.manageMenuDesc, { color: colors.textSecondary }]}>
+                Permanently delete from both server disk and backup list.
+              </Text>
+            </View>
+          </TouchableOpacity>
+        </View>
+      </AppBottomSheet>
 
       {/* Floating "New posts" pill when live shares arrive while scrolled down */}
       {isFeedMode && newPostsPending && (
@@ -4651,27 +4601,6 @@ const createStyles = (colors: AppColors) =>
       borderTopWidth: StyleSheet.hairlineWidth,
     },
     manageFeedbackText: { fontSize: TextScale.xs, fontWeight: '700', flex: 1 },
-    manageMenuOverlay: {
-      flex: 1,
-      backgroundColor: 'rgba(0, 0, 0, 0.28)',
-    },
-    manageMenuCard: {
-      position: 'absolute',
-      right: Spacing.four,
-      width: Math.min(SCREEN_W - Spacing.eight, 316),
-      borderRadius: Radius.lg,
-      borderWidth: 1,
-      paddingVertical: Spacing.two,
-      ...Shadows.soft,
-    },
-    manageMenuHeader: {
-      fontSize: 10,
-      fontWeight: '800',
-      letterSpacing: 0.6,
-      paddingHorizontal: Spacing.four,
-      paddingTop: Spacing.one,
-      paddingBottom: Spacing.two,
-    },
     manageMenuItem: {
       flexDirection: 'row',
       alignItems: 'flex-start',

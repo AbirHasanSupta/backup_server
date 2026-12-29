@@ -7,7 +7,6 @@ import {
   ActivityIndicator,
   Modal,
   Pressable,
-  PanResponder,
   Alert,
   StatusBar,
   ScrollView,
@@ -16,6 +15,14 @@ import {
   BackHandler,
 } from 'react-native';
 import { Image } from 'expo-image';
+import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
+import Animated, {
+  runOnJS,
+  useAnimatedStyle,
+  useSharedValue,
+  withSpring,
+  withTiming,
+} from 'react-native-reanimated';
 import { useRouter, useLocalSearchParams, useFocusEffect } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as FileSystem from 'expo-file-system/legacy';
@@ -884,45 +891,107 @@ export default function MemoriesScreen() {
     }
   }, [shareItem, shareItems, shareKind, shareTitle, showToast]);
 
-  // PanResponder for swipe gestures in flashback:
-  // Swipe right (dx > 50) -> next surprise
-  // Swipe left (dx < -50) -> previous surprise
-  // Swipe down (dy > 50) -> dismiss flashback modal
-  const flashbackPanResponder = useMemo(
+  const storyDragY = useSharedValue(0);
+  const flashbackDragY = useSharedValue(0);
+  const flashbackDragX = useSharedValue(0);
+
+  const dismissStory = useCallback(() => {
+    hapticMedium();
+    setActiveDayIdx(null);
+    setActiveGroupIdx(null);
+    storyDragY.value = 0;
+  }, [storyDragY]);
+
+  const dismissFlashbackGesture = useCallback(() => {
+    hapticMedium();
+    closeFlashback();
+    flashbackDragY.value = 0;
+    flashbackDragX.value = 0;
+  }, [closeFlashback, flashbackDragX, flashbackDragY]);
+
+  const nextFlashbackGesture = useCallback(() => {
+    if (!flashbackLoading) handleNextSurprise();
+  }, [flashbackLoading, handleNextSurprise]);
+
+  const prevFlashbackGesture = useCallback(() => {
+    if (!flashbackLoading) handlePrevSurprise();
+  }, [flashbackLoading, handlePrevSurprise]);
+
+  // Live rubber-band swipe gestures for Flashback (left/right/down)
+  const flashbackGesture = useMemo(
     () =>
-      PanResponder.create({
-        onMoveShouldSetPanResponder: (_, g) =>
-          (Math.abs(g.dx) > 20 && Math.abs(g.dx) > Math.abs(g.dy)) ||
-          (g.dy > 30 && Math.abs(g.dy) > Math.abs(g.dx)),
-        onPanResponderRelease: (_, g) => {
-          if (g.dy > 50 && Math.abs(g.dy) > Math.abs(g.dx)) {
-            hapticMedium();
-            closeFlashback();
-          } else if (g.dx > 50 && Math.abs(g.dx) > Math.abs(g.dy) && !flashbackLoading) {
-            handleNextSurprise();
-          } else if (g.dx < -50 && Math.abs(g.dx) > Math.abs(g.dy) && !flashbackLoading) {
-            handlePrevSurprise();
+      Gesture.Pan()
+        .activeOffsetX([-20, 20])
+        .activeOffsetY([20, 9999])
+        .onUpdate((e) => {
+          if (e.translationY > 0 && Math.abs(e.translationY) > Math.abs(e.translationX)) {
+            flashbackDragY.value = e.translationY;
+            flashbackDragX.value = 0;
+          } else {
+            flashbackDragX.value = e.translationX * 0.25;
+            flashbackDragY.value = 0;
           }
-        },
-      }),
-    [flashbackLoading, handleNextSurprise, handlePrevSurprise, closeFlashback],
+        })
+        .onEnd((e) => {
+          if (e.translationY > 90 && Math.abs(e.translationY) > Math.abs(e.translationX)) {
+            flashbackDragY.value = withTiming(500, { duration: 160 });
+            runOnJS(dismissFlashbackGesture)();
+          } else if (e.translationX > 60 && Math.abs(e.translationX) > Math.abs(e.translationY)) {
+            flashbackDragX.value = withSpring(0, { damping: 18, stiffness: 220 });
+            runOnJS(nextFlashbackGesture)();
+          } else if (e.translationX < -60 && Math.abs(e.translationX) > Math.abs(e.translationY)) {
+            flashbackDragX.value = withSpring(0, { damping: 18, stiffness: 220 });
+            runOnJS(prevFlashbackGesture)();
+          } else {
+            flashbackDragY.value = withSpring(0, { damping: 18, stiffness: 220 });
+            flashbackDragX.value = withSpring(0, { damping: 18, stiffness: 220 });
+          }
+        }),
+    [dismissFlashbackGesture, flashbackDragX, flashbackDragY, nextFlashbackGesture, prevFlashbackGesture],
   );
 
-  // PanResponder for swipe down to dismiss story
-  const panResponder = useMemo(
+  // Live rubber-band swipe-down-to-dismiss for Story Viewer
+  const storyGesture = useMemo(
     () =>
-      PanResponder.create({
-        onMoveShouldSetPanResponder: (_, gestureState) => gestureState.dy > 30 && Math.abs(gestureState.dx) < 40,
-        onPanResponderRelease: (_, gestureState) => {
-          if (gestureState.dy > 50) {
-            hapticMedium();
-            setActiveDayIdx(null);
-            setActiveGroupIdx(null);
+      Gesture.Pan()
+        .activeOffsetY([24, 9999])
+        .failOffsetX([-28, 28])
+        .onUpdate((e) => {
+          storyDragY.value = Math.max(0, e.translationY);
+        })
+        .onEnd((e) => {
+          if (e.translationY > 90) {
+            storyDragY.value = withTiming(520, { duration: 160 });
+            runOnJS(dismissStory)();
+          } else {
+            storyDragY.value = withSpring(0, { damping: 18, stiffness: 240 });
           }
-        },
-      }),
-    [],
+        }),
+    [dismissStory, storyDragY],
   );
+
+  const storyDragStyle = useAnimatedStyle(() => {
+    const progress = Math.min(1, storyDragY.value / 400);
+    return {
+      transform: [
+        { translateY: storyDragY.value },
+        { scale: 1 - progress * 0.1 },
+      ],
+      opacity: 1 - progress * 0.35,
+    };
+  });
+
+  const flashbackDragStyle = useAnimatedStyle(() => {
+    const progress = Math.min(1, flashbackDragY.value / 400);
+    return {
+      transform: [
+        { translateX: flashbackDragX.value },
+        { translateY: flashbackDragY.value },
+        { scale: 1 - progress * 0.1 },
+      ],
+      opacity: 1 - progress * 0.35,
+    };
+  });
 
   const getMediaUrl = (item: MemoryItem) => {
     if (!serverConfig) return '';
@@ -1242,7 +1311,9 @@ export default function MemoriesScreen() {
           animationType="fade"
           onRequestClose={() => { setActiveDayIdx(null); setActiveGroupIdx(null); }}
         >
-          <View style={styles.storyContainer} {...panResponder.panHandlers}>
+          <GestureHandlerRootView style={{ flex: 1, backgroundColor: Colors.mediaBg }}>
+          <GestureDetector gesture={storyGesture}>
+          <Animated.View style={[styles.storyContainer, storyDragStyle]}>
             <StatusBar barStyle="light-content" />
 
             {/* Story Media Display */}
@@ -1370,7 +1441,9 @@ export default function MemoriesScreen() {
                 )}
               </TouchableOpacity>
             </View>
-          </View>
+          </Animated.View>
+          </GestureDetector>
+          </GestureHandlerRootView>
         </Modal>
       )}
 
@@ -1381,7 +1454,9 @@ export default function MemoriesScreen() {
         animationType="fade"
         onRequestClose={closeFlashback}
       >
-        <View style={styles.storyContainer} {...flashbackPanResponder.panHandlers}>
+        <GestureHandlerRootView style={{ flex: 1, backgroundColor: Colors.mediaBg }}>
+        <GestureDetector gesture={flashbackGesture}>
+        <Animated.View style={[styles.storyContainer, flashbackDragStyle]}>
           <StatusBar barStyle="light-content" />
 
           {flashbackLoading ? (
@@ -1495,7 +1570,9 @@ export default function MemoriesScreen() {
               </View>
             </>
           )}
-        </View>
+        </Animated.View>
+        </GestureDetector>
+        </GestureHandlerRootView>
       </Modal>
 
       {/* Rewind Reel Modal — server-generated year slideshow video */}
