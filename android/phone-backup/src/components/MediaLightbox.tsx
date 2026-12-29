@@ -26,7 +26,7 @@ import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-g
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppIcon } from '@/components/AppIcon';
 import { GradientScrim } from '@/components/ui/GradientScrim';
-import { Radius, Spacing, TextScale } from '@/constants/theme';
+import { Colors, Radius, Spacing, TextScale } from '@/constants/theme';
 import { hapticLight } from '@/utils/haptics';
 
 const { width: SCREEN_W, height: SCREEN_H } = Dimensions.get('window');
@@ -361,7 +361,7 @@ const ZoomableSlide = React.memo(function ZoomableSlide({
   if (loadingCurrent && isActive && !item.uri && !item.thumbUri) {
     return (
       <View style={styles.slide}>
-        <ActivityIndicator size="large" color="#FFFFFF" />
+        <ActivityIndicator size="large" color={Colors.onMedia} />
       </View>
     );
   }
@@ -581,7 +581,7 @@ export function MediaLightbox({
               accessibilityRole="button"
               accessibilityLabel="Close preview"
             >
-              <AppIcon androidName="close" iosName="xmark" color="#FFFFFF" size={22} />
+              <AppIcon androidName="close" iosName="xmark" color={Colors.onMedia} size={22} />
             </TouchableOpacity>
 
             <View style={styles.titleBlock}>
@@ -607,7 +607,7 @@ export function MediaLightbox({
                   accessibilityRole="button"
                   accessibilityLabel="Share"
                 >
-                  <AppIcon androidName="share" iosName="square.and.arrow.up" color="#FFFFFF" size={19} />
+                  <AppIcon androidName="share" iosName="square.and.arrow.up" color={Colors.onMedia} size={19} />
                 </TouchableOpacity>
               ) : null}
               {activeItem && onDownload ? (
@@ -618,7 +618,7 @@ export function MediaLightbox({
                   accessibilityRole="button"
                   accessibilityLabel="Save to device"
                 >
-                  <AppIcon androidName="download" iosName="arrow.down.circle" color="#FFFFFF" size={21} />
+                  <AppIcon androidName="download" iosName="arrow.down.circle" color={Colors.onMedia} size={21} />
                 </TouchableOpacity>
               ) : null}
             </View>
@@ -652,7 +652,7 @@ const styles = StyleSheet.create({
   },
   backdrop: {
     ...StyleSheet.absoluteFill,
-    backgroundColor: '#000000',
+    backgroundColor: Colors.mediaBg,
   },
   slide: {
     width: SCREEN_W,
@@ -718,7 +718,7 @@ const styles = StyleSheet.create({
     minWidth: 0,
   },
   titleText: {
-    color: '#FFFFFF',
+    color: Colors.onMedia,
     fontSize: TextScale.sm,
     fontWeight: '700',
     textShadowColor: 'rgba(0,0,0,0.5)',

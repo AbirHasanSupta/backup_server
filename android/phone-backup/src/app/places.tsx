@@ -21,7 +21,7 @@ import * as FileSystem from 'expo-file-system/legacy';
 import * as MediaLibrary from 'expo-media-library/legacy';
 import * as Sharing from 'expo-sharing';
 
-import { AppColors, Spacing, Radius, TextScale } from '@/constants/theme';
+import { Colors, AppColors, Spacing, Radius, TextScale } from '@/constants/theme';
 import { AppIcon } from '@/components/AppIcon';
 import { AlbumDetailModal } from '@/features/places';
 import { useToast } from '@/components/ui';
@@ -754,7 +754,7 @@ export default function PlacesScreen() {
             accessibilityRole="button"
             accessibilityLabel="Retry loading places and trips"
           >
-            <Text style={[styles.openMapBtnText, { color: '#FFFFFF' }]}>Retry</Text>
+            <Text style={[styles.openMapBtnText, { color: Colors.onMedia }]}>Retry</Text>
           </TouchableOpacity>
         </View>
       ) : activeTab === 'places' ? (
@@ -816,7 +816,7 @@ export default function PlacesScreen() {
                       />
                       {item.cover?.is_video && (
                         <View style={styles.videoBadge}>
-                          <AppIcon androidName="play_arrow" iosName="play.fill" color="#fff" size={14} />
+                          <AppIcon androidName="play_arrow" iosName="play.fill" color={Colors.onMedia} size={14} />
                         </View>
                       )}
                       <View style={styles.placeCellOverlay}>
@@ -904,11 +904,11 @@ export default function PlacesScreen() {
                       )}
                       {item.cover?.is_video && (
                         <View style={styles.videoBadge}>
-                          <AppIcon androidName="play_arrow" iosName="play.fill" color="#fff" size={12} />
+                          <AppIcon androidName="play_arrow" iosName="play.fill" color={Colors.onMedia} size={12} />
                         </View>
                       )}
                       <View style={styles.tripCountBadge}>
-                        <AppIcon androidName="perm_media" iosName="photo.on.rectangle" color="#fff" size={12} />
+                        <AppIcon androidName="perm_media" iosName="photo.on.rectangle" color={Colors.onMedia} size={12} />
                         <Text style={styles.tripCountText}>{item.media_count}</Text>
                       </View>
                     </View>
@@ -920,12 +920,14 @@ export default function PlacesScreen() {
                           {formatTripDateRange(item.start_time, item.end_time)}
                         </Text>
                       </View>
-                      <View style={styles.tripCardMetaRow}>
-                        <AppIcon androidName="place" iosName="mappin" color={colors.textMuted} size={13} />
-                        <Text style={[styles.tripCardCoords, { color: colors.textMuted }]}>
-                          {formatCoordinates(item.center_lat, item.center_lon)}
-                        </Text>
-                      </View>
+                      {(!item.title || /^trip\b/i.test(item.title)) && (
+                        <View style={styles.tripCardMetaRow}>
+                          <AppIcon androidName="place" iosName="mappin" color={colors.textMuted} size={13} />
+                          <Text style={[styles.tripCardCoords, { color: colors.textMuted }]}>
+                            {formatCoordinates(item.center_lat, item.center_lon)}
+                          </Text>
+                        </View>
+                      )}
                       {item.photo_count != null && item.video_count != null && item.photo_count > 0 && item.video_count > 0 ? (
                         <View style={styles.tripCardMetaRow}>
                           <AppIcon androidName="perm_media" iosName="photo.stack" color={colors.primary} size={13} />
@@ -1100,7 +1102,7 @@ export default function PlacesScreen() {
                 accessibilityRole="button"
                 accessibilityLabel="Share externally"
               >
-                {sharing ? <ActivityIndicator size="small" color="#fff" /> : <AppIcon androidName="ios_share" iosName="square.and.arrow.up" color="#fff" size={18} />}
+                {sharing ? <ActivityIndicator size="small" color={Colors.onMedia} /> : <AppIcon androidName="ios_share" iosName="square.and.arrow.up" color={Colors.onMedia} size={18} />}
               </TouchableOpacity>
             )}
             renderCustomMedia={(item, isActive) => (
@@ -1108,7 +1110,7 @@ export default function PlacesScreen() {
                 <PlacesVideoPlayer uri={item.uri} />
               ) : (
                 <View style={fallbackStyles.wrap}>
-                  <AppIcon androidName="videocam" iosName="video" color="#fff" size={40} />
+                  <AppIcon androidName="videocam" iosName="video" color={Colors.onMedia} size={40} />
                 </View>
               )
             )}
@@ -1141,7 +1143,7 @@ function PlacesVideoPlayer({ uri }: { uri: string }) {
   if (!expoVideoModule || !uri) {
     return (
       <View style={fallbackStyles.wrap}>
-        <AppIcon androidName="videocam" iosName="video" color="#fff" size={40} />
+        <AppIcon androidName="videocam" iosName="video" color={Colors.onMedia} size={40} />
       </View>
     );
   }
@@ -1159,7 +1161,7 @@ function NativePlacesVideoPlayer({ uri, videoModule }: { uri: string; videoModul
 }
 
 const fallbackStyles = StyleSheet.create({
-  wrap: { flex: 1, width: '100%', alignItems: 'center', justifyContent: 'center', backgroundColor: '#111' },
+  wrap: { flex: 1, width: '100%', alignItems: 'center', justifyContent: 'center', backgroundColor: Colors.mediaBg },
   videoFull: { width: '100%', height: '100%' },
 });
 
@@ -1214,7 +1216,7 @@ const createStyles = (colors: AppColors) => StyleSheet.create({
   placeCell: { borderRadius: Radius.md, overflow: 'hidden', backgroundColor: colors.surfaceSoft },
   placeCellImage: { width: '100%', height: '100%' },
   placeCellOverlay: { position: 'absolute', bottom: 4, right: 4, backgroundColor: 'rgba(0,0,0,0.6)', paddingHorizontal: 6, paddingVertical: 2, borderRadius: Radius.full },
-  placeCellCount: { color: '#fff', fontSize: TextScale.xs, fontWeight: '800' },
+  placeCellCount: { color: Colors.onMedia, fontSize: TextScale.xs, fontWeight: '800' },
   placeTileLabel: { paddingTop: 4, paddingHorizontal: 2 },
   placeTileName: { fontSize: TextScale.xs, fontWeight: '700', color: colors.text },
   videoBadge: { position: 'absolute', top: 4, right: 4, backgroundColor: 'rgba(0,0,0,0.6)', borderRadius: Radius.full, width: 22, height: 22, alignItems: 'center', justifyContent: 'center' },
@@ -1259,7 +1261,7 @@ const createStyles = (colors: AppColors) => StyleSheet.create({
     gap: 4,
   },
   tripCountText: {
-    color: '#fff',
+    color: Colors.onMedia,
     fontSize: TextScale.xs - 2,
     fontWeight: '800',
   },
@@ -1405,21 +1407,21 @@ const createStyles = (colors: AppColors) => StyleSheet.create({
   },
 
   // Viewer Styles
-  viewerOverlay: { flex: 1, backgroundColor: '#000', alignItems: 'center', justifyContent: 'center' },
+  viewerOverlay: { flex: 1, backgroundColor: Colors.mediaBg, alignItems: 'center', justifyContent: 'center' },
   viewerTopBar: {
     position: 'absolute', left: Spacing.four, right: Spacing.four, zIndex: 20,
     flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
   },
   viewerHeaderInfo: { flexDirection: 'column' },
   viewerBadgeRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  viewerIndexText: { color: '#fff', fontSize: TextScale.sm, fontWeight: '700' },
+  viewerIndexText: { color: Colors.onMedia, fontSize: TextScale.sm, fontWeight: '700' },
   viewerTypeTag: {
     paddingHorizontal: 6,
     paddingVertical: 2,
     borderRadius: 4,
   },
   viewerTypeTagText: {
-    color: '#fff',
+    color: Colors.onMedia,
     fontSize: TextScale.xs - 3,
     fontWeight: '800',
     letterSpacing: 0.5,

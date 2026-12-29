@@ -271,6 +271,20 @@ export default function FoldersScreen() {
               <View style={styles.filterSection}>
                 <FileTypeSelector selected={selectedTypes} onChange={handleTypeChange} />
               </View>
+              <View style={styles.recommendRow}>
+                {['Camera', 'DCIM', 'Screenshots', 'WhatsApp Media', 'Downloads'].map((label) => (
+                  <TouchableOpacity
+                    key={label}
+                    style={styles.recommendChip}
+                    onPress={() => { void handleAddFolder(); }}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Add ${label} folder`}
+                  >
+                    <AppIcon androidName="create_new_folder" iosName="folder.badge.plus" color={colors.primary} size={13} />
+                    <Text style={styles.recommendChipText}>{label}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
               {isOffline && folders.length > 0 && (
                 <View style={styles.offlineBanner} accessible accessibilityLabel="Server offline. Folder refresh is paused until reconnected.">
                   <AppIcon androidName="cloud_off" iosName="icloud.slash" color={colors.warning} size={16} />
@@ -376,6 +390,27 @@ const createStyles = (colors: AppColors) => StyleSheet.create({
   headerSections: {
     gap: Spacing.three,
     marginBottom: Spacing.four,
+  },
+  recommendRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: Spacing.two,
+  },
+  recommendChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: Spacing.three,
+    paddingVertical: 6,
+    borderRadius: Radius.full,
+    backgroundColor: colors.primarySoft,
+    borderWidth: 1,
+    borderColor: colors.surfaceBorder,
+  },
+  recommendChipText: {
+    fontSize: TextScale.xs,
+    fontWeight: '700',
+    color: colors.primary,
   },
   filterSection: {
     padding: Spacing.four,

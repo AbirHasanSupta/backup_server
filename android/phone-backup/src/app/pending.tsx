@@ -125,7 +125,7 @@ export default function PendingBackupScreen() {
   const [scanning, setScanning] = useState(false);
   const [backingUp, setBackingUp] = useState(false);
   const [cancelingUpload, setCancelingUpload] = useState(false);
-  const [backupProgress, setBackupProgress] = useState({ done: 0, total: 0 });
+  const [backupProgress, setBackupProgress] = useState({ done: 0, total: 0, currentName: '' });
   const [lastScannedAt, setLastScannedAt] = useState<number | null>(null);
   const [hasSnapshot, setHasSnapshot] = useState(false);
   const [scanStatus, setScanStatus] = useState('');
@@ -277,11 +277,16 @@ export default function PendingBackupScreen() {
     cancelUploadRef.current = false;
     setCancelingUpload(false);
     setBackingUp(true);
-    setBackupProgress({ done: 0, total: targets.length });
+    setBackupProgress({ done: 0, total: targets.length, currentName: getDisplayName(targets[0]) });
 
     try {
       const result = await uploadPendingFiles(targets, {
-        onProgress: (done: number, total: number) => setBackupProgress({ done, total }),
+        onProgress: (done: number, total: number, file?: PendingFile) =>
+          setBackupProgress({
+            done,
+            total,
+            currentName: file ? getDisplayName(file) : '',
+          }),
         shouldStop: () => cancelUploadRef.current,
       });
 
@@ -329,7 +334,7 @@ export default function PendingBackupScreen() {
       cancelUploadRef.current = false;
       setCancelingUpload(false);
       setBackingUp(false);
-      setBackupProgress({ done: 0, total: 0 });
+      setBackupProgress({ done: 0, total: 0, currentName: '' });
     }
   }, [showToast]);
 
@@ -767,6 +772,11 @@ export default function PendingBackupScreen() {
             <Text style={styles.uploadSubtitle}>
               {backupProgress.done} of {backupProgress.total} files
             </Text>
+            {backupProgress.currentName ? (
+              <Text style={[styles.uploadPct, { color: colors.textMuted, marginTop: -4 }]} numberOfLines={1}>
+                {backupProgress.currentName}
+              </Text>
+            ) : null}
             <View style={[styles.progressTrack, { backgroundColor: colors.surfaceSoft }]}>
               <View
                 style={[

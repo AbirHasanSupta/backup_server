@@ -18,7 +18,7 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { Image } from 'expo-image';
-import { AppColors, Radius, Spacing, TextScale } from '@/constants/theme';
+import { Colors, AppColors, Radius, Spacing, TextScale } from '@/constants/theme';
 import { AppIcon } from '@/components/AppIcon';
 import { PostKindBadge } from './PostKindBadge';
 import { ReactionEmojiBar } from './ReactionEmojiBar';
@@ -286,7 +286,7 @@ export function FeedCard<T extends FeedCardItem>({
                 />
                 {isVideo && (
                   <View style={styles.videoBadge}>
-                    <AppIcon androidName="play_arrow" iosName="play.fill" color="#fff" size={24} />
+                    <AppIcon androidName="play_arrow" iosName="play.fill" color={Colors.onMedia} size={24} />
                   </View>
                 )}
                 {isVideo && Number(subItem.duration_sec ?? subItem.duration ?? 0) > 0 && (
@@ -463,10 +463,10 @@ const styles = StyleSheet.create({
   mediaContainer: {
     position: 'relative',
     width: '100%',
-    backgroundColor: '#000',
+    backgroundColor: Colors.mediaBg,
   },
   mediaWrap: {
-    backgroundColor: '#000',
+    backgroundColor: Colors.mediaBg,
     position: 'relative',
   },
   mediaImage: {
@@ -496,7 +496,7 @@ const styles = StyleSheet.create({
     borderRadius: Radius.sm,
   },
   durationBadgeText: {
-    color: '#fff',
+    color: Colors.onMedia,
     fontSize: 11,
     fontWeight: '700',
     fontVariant: ['tabular-nums'],
@@ -520,7 +520,7 @@ const styles = StyleSheet.create({
     borderRadius: Radius.full,
   },
   indexBadgeText: {
-    color: '#fff',
+    color: Colors.onMedia,
     fontSize: TextScale.xs,
     fontWeight: '700',
   },

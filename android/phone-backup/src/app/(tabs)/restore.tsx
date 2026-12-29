@@ -30,7 +30,7 @@ import { getPairedPeers, deleteP2PFeedItem } from '../../../p2pSettings';
 import { setUIPriorityMode, getCurrentSyncState } from '../../../backgroundTask';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as MediaLibrary from 'expo-media-library/legacy';
-import { AppColors, Spacing, Radius, TextScale, BottomTabInset, Shadows } from '@/constants/theme';
+import { Colors, AppColors, Spacing, Radius, TextScale, BottomTabInset, Shadows } from '@/constants/theme';
 import { FeedCard, ManageShareSheet } from '@/features/feed';
 import {
   SourceSelector,
@@ -44,7 +44,7 @@ import {
   SortDir,
 } from '@/features/library';
 import { AppIcon } from '@/components/AppIcon';
-import { ConfirmDialog, FeedSkeletonCard, useToast } from '@/components/ui';
+import { ConfirmDialog, FeedSkeletonCard, Skeleton, useToast } from '@/components/ui';
 import { ShareModal } from '@/components/ShareModal';
 import { CommentsSheet } from '@/components/CommentsSheet';
 import { MediaLightbox, LightboxMediaItem } from '@/components/MediaLightbox';
@@ -890,7 +890,7 @@ function NativeVideoPreviewPlayer({
       />
       {showBuffering && (
         <View style={pvStyles.imgLoadingOverlay} pointerEvents="none">
-          <ActivityIndicator size="large" color="#fff" />
+          <ActivityIndicator size="large" color={Colors.onMedia} />
           <Text style={pvStyles.videoLoadingText}>Buffering video…</Text>
         </View>
       )}
@@ -949,7 +949,7 @@ function NativeVideoPreviewPlayer({
             <AppIcon
               androidName={isMuted ? 'volume_off' : 'volume_up'}
               iosName={isMuted ? 'speaker.slash.fill' : 'speaker.wave.2.fill'}
-              color="#fff"
+              color={Colors.onMedia}
               size={20}
             />
           </TouchableOpacity>
@@ -964,7 +964,7 @@ function NativeVideoPreviewPlayer({
             <AppIcon
               androidName="replay_10"
               iosName="gobackward.10"
-              color="#fff"
+              color={Colors.onMedia}
               size={22}
               fallback="↺"
             />
@@ -980,7 +980,7 @@ function NativeVideoPreviewPlayer({
             <AppIcon
               androidName={isPlaying ? 'pause' : 'play_arrow'}
               iosName={isPlaying ? 'pause.fill' : 'play.fill'}
-              color="#fff"
+              color={Colors.onMedia}
               size={26}
             />
           </TouchableOpacity>
@@ -995,7 +995,7 @@ function NativeVideoPreviewPlayer({
             <AppIcon
               androidName="forward_10"
               iosName="goforward.10"
-              color="#fff"
+              color={Colors.onMedia}
               size={22}
               fallback="↻"
             />
@@ -1012,7 +1012,7 @@ function NativeVideoPreviewPlayer({
             hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
             accessibilityLabel="Play fullscreen"
           >
-            <AppIcon androidName="fullscreen" iosName="arrow.up.left.and.arrow.down.right" color="#fff" size={20} />
+            <AppIcon androidName="fullscreen" iosName="arrow.up.left.and.arrow.down.right" color={Colors.onMedia} size={20} />
           </TouchableOpacity>
 
         </View>
@@ -1067,7 +1067,7 @@ function ExternalMediaPlayer({ uri, mediaType }: { uri: string; mediaType: 'vide
         <AppIcon
           androidName={mediaType === 'video' ? 'videocam' : 'music_note'}
           iosName={mediaType === 'video' ? 'video' : 'music.note'}
-          color="#fff"
+          color={Colors.onMedia}
           size={46}
         />
       </View>
@@ -1082,9 +1082,9 @@ function ExternalMediaPlayer({ uri, mediaType }: { uri: string; mediaType: 'vide
         activeOpacity={0.8}
       >
         {opening ? (
-          <ActivityIndicator size="small" color="#fff" />
+          <ActivityIndicator size="small" color={Colors.onMedia} />
         ) : (
-          <AppIcon androidName="open_in_new" iosName="arrow.up.forward.app" color="#fff" size={18} />
+          <AppIcon androidName="open_in_new" iosName="arrow.up.forward.app" color={Colors.onMedia} size={18} />
         )}
         <Text style={pvStyles.externalMediaButtonText}>{opening ? 'Opening…' : `Open ${mediaType}`}</Text>
       </TouchableOpacity>
@@ -1175,7 +1175,7 @@ function NativeAudioPlayer({
         <AppIcon
           androidName={status.playing ? 'pause' : 'play_arrow'}
           iosName={status.playing ? 'pause.fill' : 'play.fill'}
-          color="#fff"
+          color={Colors.onMedia}
           size={28}
         />
       </TouchableOpacity>
@@ -3992,6 +3992,18 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
                 <FeedSkeletonCard key={item} />
               ))}
             </View>
+          ) : !isFeedMode && isFetching && files.length === 0 && serverStatus !== 'disconnected' ? (
+            <View accessibilityLabel="Loading library" style={{ paddingHorizontal: Spacing.four, paddingTop: Spacing.three, gap: Spacing.three }}>
+              {[0, 1, 2, 3, 4].map((idx) => (
+                <View key={idx} style={{ flexDirection: 'row', alignItems: 'center', gap: Spacing.three }}>
+                  <Skeleton width={48} height={48} borderRadius={Radius.md} />
+                  <View style={{ flex: 1, gap: Spacing.one + 2 }}>
+                    <Skeleton width="72%" height={14} borderRadius={Radius.sm} />
+                    <Skeleton width="44%" height={11} borderRadius={Radius.sm} />
+                  </View>
+                </View>
+              ))}
+            </View>
           ) : (!isFetching || (isFeedMode && serverStatus === 'disconnected')) && !(isFiltering && isSearching) ? (
             <View style={styles.emptyContainer}>
               <View style={[styles.emptyIconWrap, { backgroundColor: (!isFeedMode && isPhoneBackupMode && missingOnly && !isFiltering) ? colors.successSoft : colors.primarySoft }]}>
@@ -4033,7 +4045,7 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
                   onPress={() => { void handleToggleMissingOnly(); }}
                   activeOpacity={0.85}
                 >
-                  <AppIcon androidName="folder_open" iosName="folder" color="#fff" size={16} />
+                  <AppIcon androidName="folder_open" iosName="folder" color={Colors.onMedia} size={16} />
                   <Text style={styles.emptyCtaBtnText}>Show all files</Text>
                 </TouchableOpacity>
               )}
@@ -4045,7 +4057,7 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
                   accessibilityRole="button"
                   accessibilityLabel="Create a new post from device files"
                 >
-                  <AppIcon androidName="post_add" iosName="square.and.arrow.up.on.square" color="#fff" size={16} />
+                  <AppIcon androidName="post_add" iosName="square.and.arrow.up.on.square" color={Colors.onMedia} size={16} />
                   <Text style={styles.emptyCtaBtnText}>Share something</Text>
                 </TouchableOpacity>
               )}
@@ -4815,7 +4827,7 @@ const createStyles = (colors: AppColors) =>
       paddingVertical: Spacing.three,
       borderRadius: Radius.full,
     },
-    emptyCtaBtnText: { fontSize: TextScale.sm, fontWeight: '800', color: '#fff' },
+    emptyCtaBtnText: { fontSize: TextScale.sm, fontWeight: '800', color: Colors.onMedia },
 
     progressContainer: {
       backgroundColor: colors.surface, paddingHorizontal: Spacing.five,
@@ -4844,7 +4856,7 @@ const pvStyles = StyleSheet.create({
   },
   topBarCenter: { flex: 1, alignItems: 'center' },
   topBarTitle: {
-    color: '#fff', fontSize: TextScale.sm, fontWeight: '600',
+    color: Colors.onMedia, fontSize: TextScale.sm, fontWeight: '600',
     textAlign: 'center',
   },
   topBarCounter: {
@@ -4858,7 +4870,7 @@ const pvStyles = StyleSheet.create({
     backgroundColor: 'rgba(255,255,255,0.12)',
   },
   downloadBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: Spacing.three },
-  downloadBtnText: { color: '#fff', fontSize: TextScale.sm, fontWeight: '600' },
+  downloadBtnText: { color: Colors.onMedia, fontSize: TextScale.sm, fontWeight: '600' },
 
   contentArea: {
     position: 'absolute', top: 0, left: 0, right: 0, bottom: 0,
@@ -4898,7 +4910,7 @@ const pvStyles = StyleSheet.create({
 
   videoContainer: { width: SCREEN_W, height: SCREEN_H },
   videoFull: { width: '100%', height: '100%' },
-  videoLoadingText: { color: '#fff', fontSize: TextScale.sm, fontWeight: '600' },
+  videoLoadingText: { color: Colors.onMedia, fontSize: TextScale.sm, fontWeight: '600' },
   // Legacy single-row bar — kept so any remaining references compile
   videoControlsBar: {
     position: 'absolute',
@@ -4921,7 +4933,7 @@ const pvStyles = StyleSheet.create({
     borderRadius: Radius.full,
     overflow: 'hidden',
   },
-  videoProgressFill: { height: '100%', backgroundColor: '#fff', borderRadius: Radius.full },
+  videoProgressFill: { height: '100%', backgroundColor: Colors.white, borderRadius: Radius.full },
   videoTimeText: { color: 'rgba(255,255,255,0.85)', fontSize: TextScale.xs, fontWeight: '600' },
 
   // ── Full-featured controls panel ──────────────────────────────────────────
@@ -4971,7 +4983,7 @@ const pvStyles = StyleSheet.create({
     left: 0,
     height: 3,
     borderRadius: Radius.full,
-    backgroundColor: '#fff',
+    backgroundColor: Colors.white,
     top: '50%',
     marginTop: -1.5,
   },
@@ -4980,7 +4992,7 @@ const pvStyles = StyleSheet.create({
     width: 14,
     height: 14,
     borderRadius: 7,
-    backgroundColor: '#fff',
+    backgroundColor: Colors.white,
     top: '50%',
     marginTop: -7,
     marginLeft: -7,
@@ -5041,7 +5053,7 @@ const pvStyles = StyleSheet.create({
     justifyContent: 'center',
     backgroundColor: 'rgba(255,255,255,0.14)',
   },
-  externalMediaTitle: { color: '#fff', fontSize: TextScale.md, fontWeight: '800' },
+  externalMediaTitle: { color: Colors.onMedia, fontSize: TextScale.md, fontWeight: '800' },
   externalMediaBody: { color: 'rgba(255,255,255,0.7)', fontSize: TextScale.sm, textAlign: 'center' },
   externalMediaButton: {
     flexDirection: 'row',
@@ -5053,11 +5065,11 @@ const pvStyles = StyleSheet.create({
     borderRadius: Radius.full,
     backgroundColor: '#2678E8',
   },
-  externalMediaButtonText: { color: '#fff', fontSize: TextScale.sm, fontWeight: '800' },
+  externalMediaButtonText: { color: Colors.onMedia, fontSize: TextScale.sm, fontWeight: '800' },
 
   audioPlayer: { alignItems: 'center', padding: Spacing.six, gap: Spacing.four, width: SCREEN_W },
   audioIconWrap: { width: 100, height: 100, borderRadius: 50, alignItems: 'center', justifyContent: 'center' },
-  audioFileName: { color: '#fff', fontSize: TextScale.base, fontWeight: '600', textAlign: 'center', paddingHorizontal: Spacing.six },
+  audioFileName: { color: Colors.onMedia, fontSize: TextScale.base, fontWeight: '600', textAlign: 'center', paddingHorizontal: Spacing.six },
   audioProgressBg: { width: SCREEN_W * 0.8, height: 4, backgroundColor: 'rgba(255,255,255,0.2)', borderRadius: Radius.full, overflow: 'hidden' },
   audioProgressFill: { height: '100%', borderRadius: Radius.full },
   audioTimings: { flexDirection: 'row', justifyContent: 'space-between', width: SCREEN_W * 0.8 },
@@ -5066,10 +5078,10 @@ const pvStyles = StyleSheet.create({
 
   metaCard: { alignItems: 'center', padding: Spacing.six, gap: Spacing.four, width: SCREEN_W * 0.9 },
   metaIconWrap: { width: 96, height: 96, borderRadius: Radius.xxl, alignItems: 'center', justifyContent: 'center' },
-  metaFileName: { fontSize: TextScale.base, fontWeight: '700', textAlign: 'center', color: '#fff' },
+  metaFileName: { fontSize: TextScale.base, fontWeight: '700', textAlign: 'center', color: Colors.onMedia },
   metaTable: { width: '100%', borderRadius: Radius.lg, borderWidth: 1, overflow: 'hidden', backgroundColor: 'rgba(255,255,255,0.07)' },
   metaRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: Spacing.four, paddingVertical: Spacing.three },
   metaLabel: { fontSize: TextScale.sm, color: 'rgba(255,255,255,0.5)' },
-  metaValue: { fontSize: TextScale.sm, fontWeight: '600', color: '#fff' },
+  metaValue: { fontSize: TextScale.sm, fontWeight: '600', color: Colors.onMedia },
   metaNote: { fontSize: TextScale.xs, textAlign: 'center', color: 'rgba(255,255,255,0.45)', lineHeight: 18 },
 });

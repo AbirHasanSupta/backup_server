@@ -1,8 +1,10 @@
-import React from 'react';
-import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import { AppColors, Radius, Spacing, TextScale } from '@/constants/theme';
+import React, { useState } from 'react';
+import { Modal, Pressable, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import Animated, { FadeIn, FadeOut, ZoomIn } from 'react-native-reanimated';
+import { AppColors, Radius, Shadows, Spacing, TextScale } from '@/constants/theme';
 import { FEED_REACTIONS, getOrderedReactionCounts } from '@/constants/reactions';
-import { hapticLight } from '@/utils/haptics';
+import { AppIcon } from '@/components/AppIcon';
+import { hapticLight, hapticSelection } from '@/utils/haptics';
 
 export type ReactionEmojiBarProps = {
   reactionCounts?: Record<string, number>;
@@ -13,8 +15,11 @@ export type ReactionEmojiBarProps = {
 };
 
 /**
- * Canonical 6-reaction feed bar (Like, Heart, Cry, Angry, Wow, Celebrate)
- * with overlapping mini-emoji summary stack and full accessibility labels.
+ * Canonical 6-reaction feed bar (Like, Heart, Cry, Angry, Wow, Celebrate):
+ * - Quick tap any emoji pill directly (zero hidden discovery cost).
+ * - Long-press any emoji (or the React tray button) to pop a spring-animated
+ *   floating magnifying reaction tray with haptic feedback.
+ * - Overlapping mini-emoji summary stack opens ReactorsListSheet.
  */
 export function ReactionEmojiBar({
   reactionCounts,
@@ -23,8 +28,23 @@ export function ReactionEmojiBar({
   onShowReactors,
   colors,
 }: ReactionEmojiBarProps) {
+  const [trayVisible, setTrayVisible] = useState(false);
+  const [hoveredEmoji, setHoveredEmoji] = useState<string | null>(null);
   const orderedTotals = getOrderedReactionCounts(reactionCounts);
   const total = orderedTotals.reduce((a, b) => a + b.count, 0);
+
+  const openTray = () => {
+    hapticSelection();
+    setHoveredEmoji(null);
+    setTrayVisible(true);
+  };
+
+  const pickFromTray = (emoji: string) => {
+    hapticLight();
+    setTrayVisible(false);
+    setHoveredEmoji(null);
+    onReact(emoji);
+  };
 
   return (
     <View style={styles.wrapper}>
@@ -39,7 +59,8 @@ export function ReactionEmojiBar({
                 hapticLight();
                 onReact(emoji);
               }}
-              onLongPress={total > 0 ? onShowReactors : undefined}
+              onLongPress={openTray}
+              delayLongPress={220}
               style={[
                 styles.emojiBtn,
                 {
@@ -51,6 +72,7 @@ export function ReactionEmojiBar({
               accessibilityRole="button"
               accessibilityState={{ selected: active }}
               accessibilityLabel={`${label} reaction${count > 0 ? `, ${count}` : ''}`}
+              accessibilityHint="Tap to react, or hold to open enlarged reaction tray"
             >
               <Text style={styles.emojiText}>{emoji}</Text>
               {count > 0 && (
@@ -66,6 +88,18 @@ export function ReactionEmojiBar({
             </TouchableOpacity>
           );
         })}
+        <TouchableOpacity
+          onPress={openTray}
+          style={[
+            styles.trayTrigger,
+            { backgroundColor: colors.surfaceSoft, borderColor: colors.surfaceBorder },
+          ]}
+          hitSlop={6}
+          accessibilityRole="button"
+          accessibilityLabel="Open reaction picker"
+        >
+          <AppIcon androidName="add_reaction" iosName="face.smiling" color={colors.textSecondary} size={15} />
+        </TouchableOpacity>
       </View>
 
       {total > 0 && onShowReactors && (
@@ -92,6 +126,69 @@ export function ReactionEmojiBar({
           </Text>
         </TouchableOpacity>
       )}
+
+      <Modal
+        visible={trayVisible}
+        transparent
+        animationType="none"
+        statusBarTranslucent
+        onRequestClose={() => setTrayVisible(false)}
+      >
+        <Pressable style={styles.trayBackdrop} onPress={() => setTrayVisible(false)}>
+          <Animated.View
+            entering={ZoomIn.springify().damping(16).stiffness(280)}
+            exiting={FadeOut.duration(120)}
+            style={[
+              styles.floatingTray,
+              {
+                backgroundColor: colors.surfaceElevated,
+                borderColor: colors.surfaceBorder,
+              },
+            ]}
+          >
+            {FEED_REACTIONS.map(({ emoji, label }, idx) => {
+              const active = userReactions?.includes(emoji) || false;
+              const magnified = hoveredEmoji === emoji;
+              return (
+                <Animated.View
+                  key={emoji}
+                  entering={FadeIn.delay(idx * 25).duration(120)}
+                >
+                  <TouchableOpacity
+                    onPress={() => pickFromTray(emoji)}
+                    onPressIn={() => {
+                      hapticSelection();
+                      setHoveredEmoji(emoji);
+                    }}
+                    onPressOut={() => setHoveredEmoji(null)}
+                    style={[
+                      styles.trayItem,
+                      active && { backgroundColor: colors.primarySoft },
+                      magnified && styles.trayItemMagnified,
+                    ]}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: active }}
+                    accessibilityLabel={`React with ${label}`}
+                  >
+                    <Text style={[styles.trayEmoji, magnified && styles.trayEmojiMagnified]}>
+                      {emoji}
+                    </Text>
+                    <Text
+                      style={[
+                        styles.trayLabel,
+                        { color: active ? colors.primary : colors.textSecondary },
+                      ]}
+                      numberOfLines={1}
+                    >
+                      {label}
+                    </Text>
+                  </TouchableOpacity>
+                </Animated.View>
+              );
+            })}
+          </Animated.View>
+        </Pressable>
+      </Modal>
     </View>
   );
 }
@@ -113,10 +210,18 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 3,
-    paddingHorizontal: 4,
+    paddingHorizontal: 3,
     paddingVertical: 5,
     borderRadius: Radius.full,
     borderWidth: 1,
+  },
+  trayTrigger: {
+    width: 32,
+    height: 34,
+    borderRadius: Radius.full,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   emojiText: {
     fontSize: 15,
@@ -132,8 +237,8 @@ const styles = StyleSheet.create({
   summaryRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    gap: Spacing.two,
     alignSelf: 'flex-start',
-    gap: 6,
     paddingVertical: 2,
   },
   miniStack: {
@@ -142,11 +247,51 @@ const styles = StyleSheet.create({
   },
   miniEmoji: {
     fontSize: 13,
-    includeFontPadding: false,
+    lineHeight: 16,
   },
   totalText: {
     fontSize: TextScale.xs,
     fontWeight: '700',
-    includeFontPadding: false,
+  },
+  trayBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.32)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: Spacing.four,
+  },
+  floatingTray: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.one,
+    paddingHorizontal: Spacing.three,
+    paddingVertical: Spacing.two + 2,
+    borderRadius: Radius.full,
+    borderWidth: 1,
+    ...Shadows.card,
+  },
+  trayItem: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 7,
+    paddingVertical: 6,
+    borderRadius: Radius.lg,
+    minWidth: 46,
+  },
+  trayItemMagnified: {
+    transform: [{ translateY: -10 }, { scale: 1.25 }],
+  },
+  trayEmoji: {
+    fontSize: 24,
+    lineHeight: 28,
+  },
+  trayEmojiMagnified: {
+    fontSize: 28,
+    lineHeight: 32,
+  },
+  trayLabel: {
+    fontSize: 10,
+    fontWeight: '700',
+    marginTop: 2,
   },
 });

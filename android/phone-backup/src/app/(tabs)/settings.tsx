@@ -11,6 +11,7 @@ import {
   RefreshControl,
   Platform,
   Linking,
+  Share,
   DeviceEventEmitter,
 } from 'react-native';
 import Constants from 'expo-constants';
@@ -40,6 +41,7 @@ import {
   clearScanSnapshot,
   SYNC_INTERVAL_PRESETS,
   setDeviceToken,
+  getServerCertFingerprint,
   setServerCertFingerprint,
   getSavedServers,
   saveServerProfile,
@@ -51,7 +53,12 @@ import {
   DEFAULT_NOTIFICATION_PREFS,
   getNotificationPrefs,
   setNotificationPref,
+  getWifiOnlySync,
+  setWifiOnlySync,
+  getWakeLockEnabled,
+  setWakeLockEnabled,
 } from '../../../settings';
+import { getSyncHistory } from '../../../syncHistory';
 import { hapticMedium, hapticLight, hapticSuccess, hapticError } from '@/utils/haptics';
 import { registerBackgroundTask, runSync, getCurrentSyncState } from '../../../backgroundTask';
 import { connectToServer } from '../../../connectToServer';
@@ -131,6 +138,9 @@ export default function SettingsScreen() {
   const [showDriveKey, setShowDriveKey] = useState(false);
   const [savingDriveKey, setSavingDriveKey] = useState(false);
   const [notifPrefs, setNotifPrefs] = useState(DEFAULT_NOTIFICATION_PREFS);
+  const [wifiOnlySync, setWifiOnlySyncState] = useState(false);
+  const [wakeLockEnabled, setWakeLockEnabledState] = useState(true);
+  const [certFingerprint, setCertFingerprintState] = useState('');
 
   type ServerStatus = 'connected' | 'disconnected' | 'unknown' | 'checking';
   const [serverStatus, setServerStatus] = useState<ServerStatus>('unknown');
@@ -258,6 +268,15 @@ export default function SettingsScreen() {
       .catch(() => {});
     getNotificationPrefs()
       .then((prefs) => setNotifPrefs(prefs))
+      .catch(() => {});
+    getWifiOnlySync()
+      .then((v) => setWifiOnlySyncState(v))
+      .catch(() => {});
+    getWakeLockEnabled()
+      .then((v) => setWakeLockEnabledState(v))
+      .catch(() => {});
+    getServerCertFingerprint()
+      .then((fp) => setCertFingerprintState(typeof fp === 'string' ? fp : ''))
       .catch(() => {});
     getPreviewCacheStats()
       .then((stats) => setCacheSizeLabel(stats.formattedSize))
@@ -965,6 +984,11 @@ export default function SettingsScreen() {
               autoCorrect={false}
               returnKeyType="next"
             />
+            {serverIp.trim().length > 0 && !parseServerAddress(serverIp.trim(), Number(serverPort) || 8000)?.host && (
+              <Text style={[styles.hintText, { color: colors.error, marginTop: 4 }]}>
+                Enter a valid hostname, IPv4, or IPv6 address.
+              </Text>
+            )}
 
             <FieldLabel text="Port" styles={styles} />
             <TextInput
@@ -977,6 +1001,16 @@ export default function SettingsScreen() {
               keyboardType="numeric"
               returnKeyType="next"
             />
+            {serverPort.trim().length > 0 && (Number.isNaN(Number(serverPort)) || Number(serverPort) < 1 || Number(serverPort) > 65535) && (
+              <Text style={[styles.hintText, { color: colors.error, marginTop: 4 }]}>
+                Port must be between 1 and 65535.
+              </Text>
+            )}
+            {certFingerprint ? (
+              <Text style={[styles.hintText, { marginTop: 6 }]} selectable>
+                TLS fingerprint: {certFingerprint.slice(0, 24)}{certFingerprint.length > 24 ? '…' : ''}
+              </Text>
+            ) : null}
 
             <FieldLabel text="API key" styles={styles} />
             <View style={styles.inputWithIconRow}>
@@ -1078,6 +1112,9 @@ export default function SettingsScreen() {
                   </AnimatedPressable>
                 </View>
 
+                <Text style={styles.hintText}>
+                  If nearby phones do not appear, ensure both are on the same Wi-Fi network with AP/client isolation disabled.
+                </Text>
                 {pairedPeers.length > 0 && (
                   <>
                     <View style={styles.divider} />
@@ -1170,6 +1207,49 @@ export default function SettingsScreen() {
                 </Text>
               </>
             )}
+
+            <View style={styles.divider} />
+            <View style={styles.toggleRow}>
+              <View style={styles.toggleIcon}>
+                <AppIcon androidName="wifi" iosName="wifi" color={colors.primary} size={18} />
+              </View>
+              <View style={styles.toggleInfo}>
+                <Text style={styles.toggleLabel}>Wi-Fi only auto backup</Text>
+                <Text style={styles.toggleSub}>Skip background sync on cellular data.</Text>
+              </View>
+              <Switch
+                value={wifiOnlySync}
+                onValueChange={(val) => {
+                  hapticLight();
+                  setWifiOnlySyncState(val);
+                  void setWifiOnlySync(val);
+                }}
+                trackColor={{ false: colors.surfaceBorder, true: colors.primary }}
+                thumbColor={colors.white}
+                accessibilityLabel="Toggle Wi-Fi only auto backup"
+              />
+            </View>
+            <View style={styles.divider} />
+            <View style={styles.toggleRow}>
+              <View style={styles.toggleIcon}>
+                <AppIcon androidName="bolt" iosName="bolt.fill" color={colors.primary} size={18} />
+              </View>
+              <View style={styles.toggleInfo}>
+                <Text style={styles.toggleLabel}>Keep CPU awake during sync</Text>
+                <Text style={styles.toggleSub}>Prevents long uploads from stalling on screen off.</Text>
+              </View>
+              <Switch
+                value={wakeLockEnabled}
+                onValueChange={(val) => {
+                  hapticLight();
+                  setWakeLockEnabledState(val);
+                  void setWakeLockEnabled(val);
+                }}
+                trackColor={{ false: colors.surfaceBorder, true: colors.primary }}
+                thumbColor={colors.white}
+                accessibilityLabel="Toggle keep CPU awake during sync"
+              />
+            </View>
           </SettingsCard>
         </Animated.View>
 
@@ -1465,6 +1545,44 @@ export default function SettingsScreen() {
             <Text style={styles.hintText}>
               To keep auto-backup reliable on Samsung, Xiaomi, or OnePlus phones, set Battery to Unrestricted and allow notifications.
             </Text>
+            <View style={styles.divider} />
+            <AnimatedPressable
+              style={styles.outlineBtn}
+              onPress={() => {
+                hapticLight();
+                void (async () => {
+                  try {
+                    const hist = await getSyncHistory();
+                    const recent = (hist || []).slice(0, 10).map((s: any) =>
+                      `• ${new Date(s.startedAt).toISOString()} [${s.outcome || 'completed'}] up=${s.uploaded || 0} err=${s.errors || 0}`,
+                    );
+                    const report = [
+                      `Phone Backup Diagnostics`,
+                      `App Version: ${Constants.expoConfig?.version ?? 'Unknown'}`,
+                      `Platform: ${Platform.OS} ${Platform.Version}`,
+                      `Mode: ${connectionMode}`,
+                      `Server: ${serverIp ? `${serverIp}:${serverPort}` : '(not set)'}`,
+                      `Status: ${serverStatus}${serverLatencyMs != null ? ` (${serverLatencyMs} ms)` : ''}`,
+                      `Server Version: ${serverVersion || 'unknown'}`,
+                      `TLS Fingerprint: ${certFingerprint ? 'set' : 'none'}`,
+                      `Wi-Fi Only: ${wifiOnlySync} | WakeLock: ${wakeLockEnabled}`,
+                      `P2P Enabled: ${p2pEnabled} | Paired Peers: ${pairedPeers.length}`,
+                      `Recent Syncs:`,
+                      ...(recent.length > 0 ? recent : ['• (none)']),
+                    ].join('\n');
+                    await Share.share({ message: report, title: 'Phone Backup Diagnostics' });
+                  } catch {
+                    showToast({ type: 'error', message: 'Could not export diagnostics.' });
+                  }
+                })();
+              }}
+              scaleDown={0.96}
+              accessibilityRole="button"
+              accessibilityLabel="Share diagnostic report and recent sync log"
+            >
+              <AppIcon androidName="bug_report" iosName="doc.text.magnifyingglass" color={colors.primary} size={18} />
+              <Text style={styles.outlineBtnText}>Share diagnostics</Text>
+            </AnimatedPressable>
           </SettingsCard>
         </Animated.View>
 

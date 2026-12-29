@@ -18,7 +18,7 @@ import { Image } from 'expo-image';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Spacing, Radius, TextScale, Shadows } from '@/constants/theme';
+import { Colors, Spacing, Radius, TextScale, Shadows } from '@/constants/theme';
 import { AppIcon } from '@/components/AppIcon';
 import { ReelCard } from '@/components/ReelCard';
 import { formatReelTime } from '@/components/ReelVideoPlayer';
@@ -772,7 +772,7 @@ export default function SavedReelsScreen() {
               ]}
             >
               {isSelected ? (
-                <AppIcon androidName="check" iosName="checkmark" color="#FFFFFF" size={13} />
+                <AppIcon androidName="check" iosName="checkmark" color={Colors.onMedia} size={13} />
               ) : null}
             </View>
           ) : item.is_repost ? (
@@ -807,7 +807,7 @@ export default function SavedReelsScreen() {
               hitSlop={8}
               accessibilityLabel="Remove from watch history"
             >
-              <AppIcon androidName="close" iosName="xmark" color="#FFFFFF" size={13} />
+              <AppIcon androidName="close" iosName="xmark" color={Colors.onMedia} size={13} />
             </TouchableOpacity>
           ) : null}
         </View>
@@ -826,7 +826,7 @@ export default function SavedReelsScreen() {
               {initial ? (
                 <Text style={s.gridAvatarText}>{initial}</Text>
               ) : (
-                <AppIcon androidName="person" iosName="person.fill" color="#fff" size={10} />
+                <AppIcon androidName="person" iosName="person.fill" color={Colors.onMedia} size={10} />
               )}
             </View>
             <Text style={s.gridAuthorName} numberOfLines={1}>
@@ -1249,7 +1249,7 @@ export default function SavedReelsScreen() {
             <AppIcon
               androidName={activeSegment === 'history' ? 'delete_outline' : 'bookmark_remove'}
               iosName={activeSegment === 'history' ? 'trash' : 'bookmark.slash'}
-              color="#FFFFFF"
+              color={Colors.onMedia}
               size={17}
             />
             <Text style={s.bulkPrimaryText}>
@@ -1403,7 +1403,7 @@ const s = StyleSheet.create({
     ...Shadows.card,
   },
   exploreBtnText: {
-    color: '#FFFFFF',
+    color: Colors.onMedia,
     fontWeight: '800',
     fontSize: TextScale.sm,
   },
@@ -1414,7 +1414,7 @@ const s = StyleSheet.create({
     borderRadius: Radius.full,
   },
   retryText: {
-    color: '#fff',
+    color: Colors.onMedia,
     fontWeight: '700',
     fontSize: TextScale.sm,
   },
@@ -1516,12 +1516,12 @@ const s = StyleSheet.create({
     justifyContent: 'center',
   },
   gridAvatarText: {
-    color: '#fff',
+    color: Colors.onMedia,
     fontSize: 10,
     fontWeight: '800',
   },
   gridAuthorName: {
-    color: '#FFFFFF',
+    color: Colors.onMedia,
     fontSize: TextScale.xs,
     fontWeight: '700',
     flex: 1,
@@ -1534,7 +1534,7 @@ const s = StyleSheet.create({
   // ─── Full-screen viewer modal ───
   modalContainer: {
     flex: 1,
-    backgroundColor: '#000000',
+    backgroundColor: Colors.mediaBg,
   },
   gridSelectCircle: {
     width: 24,
@@ -1555,7 +1555,7 @@ const s = StyleSheet.create({
     zIndex: 6,
   },
   gridDurationText: {
-    color: '#FFFFFF',
+    color: Colors.onMedia,
     fontSize: 10,
     fontWeight: '700',
     fontVariant: ['tabular-nums'],
@@ -1591,7 +1591,7 @@ const s = StyleSheet.create({
     borderRadius: Radius.full,
   },
   bulkPrimaryText: {
-    color: '#FFFFFF',
+    color: Colors.onMedia,
     fontSize: TextScale.sm,
     fontWeight: '800',
   },

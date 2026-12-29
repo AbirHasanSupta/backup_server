@@ -28,7 +28,7 @@ import {
   reelProgressStyles,
 } from '@/components/ReelVideoPlayer';
 import { GradientScrim } from '@/components/ui';
-import { Radius, Spacing, TextScale } from '@/constants/theme';
+import { Colors, Radius, Spacing, TextScale } from '@/constants/theme';
 import {
   hapticLight,
   hapticLongPress,
@@ -663,7 +663,7 @@ function ReelCardBase<T extends ReelCardItem>({
             accessibilityRole="button"
             accessibilityLabel="Close viewer"
           >
-            <AppIcon androidName="close" iosName="xmark" color="#FFFFFF" size={20} />
+            <AppIcon androidName="close" iosName="xmark" color={Colors.onMedia} size={20} />
           </TouchableOpacity>
 
           {segmentTitle ? (
@@ -688,7 +688,7 @@ function ReelCardBase<T extends ReelCardItem>({
             <AppIcon
               androidName={muted ? 'volume_off' : 'volume_up'}
               iosName={muted ? 'speaker.slash.fill' : 'speaker.wave.2.fill'}
-              color="#FFFFFF"
+              color={Colors.onMedia}
               size={19}
             />
           </TouchableOpacity>
@@ -730,10 +730,15 @@ function ReelCardBase<T extends ReelCardItem>({
         </Animated.View>
       )}
 
-      {/* Loading spinner */}
+      {/* Loading / mid-playback network buffering indicator */}
       {!show2x && isLoading && !hasPlaybackError && isActive && isMounted && (
         <View style={styles.loadingOverlay} pointerEvents="none">
-          <ActivityIndicator color="#FFFFFF" size="large" />
+          <ActivityIndicator color={Colors.onMedia} size="large" />
+          {currentTime > 0.25 && (
+            <Text style={{ color: Colors.onMedia, fontSize: TextScale.xs, fontWeight: '700', marginTop: Spacing.two }}>
+              Buffering…
+            </Text>
+          )}
         </View>
       )}
 
@@ -743,7 +748,7 @@ function ReelCardBase<T extends ReelCardItem>({
           <AppIcon
             androidName="error_outline"
             iosName="exclamationmark.triangle"
-            color="#FFFFFF"
+            color={Colors.onMedia}
             size={38}
           />
           <Text style={styles.errorOverlayText}>Couldn&apos;t play this video</Text>
@@ -815,7 +820,7 @@ function ReelCardBase<T extends ReelCardItem>({
               <AppIcon
                 androidName="chat_bubble_outline"
                 iosName="bubble.right.fill"
-                color="#FFFFFF"
+                color={Colors.onMedia}
                 size={23}
               />
             </View>
@@ -841,7 +846,7 @@ function ReelCardBase<T extends ReelCardItem>({
                 <AppIcon
                   androidName="share"
                   iosName="square.and.arrow.up"
-                  color="#FFFFFF"
+                  color={Colors.onMedia}
                   size={23}
                 />
               </View>
@@ -914,7 +919,7 @@ function ReelCardBase<T extends ReelCardItem>({
               <AppIcon
                 androidName="file_download"
                 iosName="arrow.down.to.line"
-                color="#FFFFFF"
+                color={Colors.onMedia}
                 size={23}
               />
             </View>
@@ -938,7 +943,7 @@ function ReelCardBase<T extends ReelCardItem>({
               <AppIcon
                 androidName={muted ? 'volume_off' : 'volume_up'}
                 iosName={muted ? 'speaker.slash.fill' : 'speaker.wave.2.fill'}
-                color="#FFFFFF"
+                color={Colors.onMedia}
                 size={22}
               />
             </View>
@@ -960,7 +965,7 @@ function ReelCardBase<T extends ReelCardItem>({
             <AppIcon
               androidName="more_vert"
               iosName="ellipsis"
-              color="#FFFFFF"
+              color={Colors.onMedia}
               size={22}
             />
           </View>
@@ -1016,7 +1021,7 @@ function ReelCardBase<T extends ReelCardItem>({
               }
             }}
           >
-            <AppIcon androidName="repeat" iosName="arrow.2.squarepath" color="#FFFFFF" size={13} />
+            <AppIcon androidName="repeat" iosName="arrow.2.squarepath" color={Colors.onMedia} size={13} />
             <Text style={styles.repostBadgeText} numberOfLines={1}>
               Reposted by {repostAuthorName}
             </Text>
@@ -1044,7 +1049,7 @@ function ReelCardBase<T extends ReelCardItem>({
             {initial ? (
               <Text style={styles.avatarInitial}>{initial}</Text>
             ) : (
-              <AppIcon androidName="person" iosName="person.fill" color="#FFFFFF" size={14} />
+              <AppIcon androidName="person" iosName="person.fill" color={Colors.onMedia} size={14} />
             )}
           </View>
           <Text style={styles.authorName} numberOfLines={1}>
@@ -1125,7 +1130,7 @@ export const ReelCard = React.memo(ReelCardBase) as <T extends ReelCardItem>(
 
 const styles = StyleSheet.create({
   reel: {
-    backgroundColor: '#000000',
+    backgroundColor: Colors.mediaBg,
     overflow: 'hidden',
     justifyContent: 'center',
     alignItems: 'center',
@@ -1164,7 +1169,7 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(255, 255, 255, 0.2)',
   },
   viewerSegmentText: {
-    color: '#FFFFFF',
+    color: Colors.onMedia,
     fontSize: TextScale.xs,
     fontWeight: '800',
   },
@@ -1210,7 +1215,7 @@ const styles = StyleSheet.create({
     zIndex: 35,
   },
   seekTimeText: {
-    color: '#FFFFFF',
+    color: Colors.onMedia,
     fontSize: TextScale.xs,
     fontWeight: '700',
     letterSpacing: 0.5,
@@ -1272,7 +1277,7 @@ const styles = StyleSheet.create({
     zIndex: 15,
   },
   errorOverlayText: {
-    color: '#FFFFFF',
+    color: Colors.onMedia,
     fontSize: TextScale.sm,
     fontWeight: '700',
   },
@@ -1286,7 +1291,7 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(255,255,255,0.3)',
   },
   retryText: {
-    color: '#FFFFFF',
+    color: Colors.onMedia,
     fontWeight: '700',
     fontSize: TextScale.sm,
   },
@@ -1320,7 +1325,7 @@ const styles = StyleSheet.create({
     color: '#EF4444',
   },
   actionCount: {
-    color: '#FFFFFF',
+    color: Colors.onMedia,
     fontSize: 11,
     fontWeight: '700',
     textShadowColor: 'rgba(0, 0, 0, 0.9)',
@@ -1347,7 +1352,7 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(255, 255, 255, 0.2)',
   },
   repostBadgeText: {
-    color: '#FFFFFF',
+    color: Colors.onMedia,
     fontSize: TextScale.xs,
     fontWeight: '700',
     textShadowColor: 'rgba(0, 0, 0, 0.8)',
@@ -1375,12 +1380,12 @@ const styles = StyleSheet.create({
     shadowRadius: 3,
   },
   avatarInitial: {
-    color: '#FFFFFF',
+    color: Colors.onMedia,
     fontSize: TextScale.sm,
     fontWeight: '800',
   },
   authorName: {
-    color: '#FFFFFF',
+    color: Colors.onMedia,
     fontSize: TextScale.sm,
     fontWeight: '800',
     flex: 1,

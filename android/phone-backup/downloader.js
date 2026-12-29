@@ -1238,13 +1238,18 @@ export async function readJsonOrNull(res) {
 /**
  * Fetch a round of "Guess the Year" quiz items built from backed-up photos.
  * @param {number} [count=10]
- * @returns {Promise<{items: Array<{source_type: string, source_id: string, relative_path: string, correct_year: number, options: number[]}>}>}
+ * @param {{ mediaType?: 'all'|'photo'|'video' }} [opts]
+ * @returns {Promise<{items: Array<{source_type: string, source_id: string, relative_path: string, correct_year: number, is_video?: boolean, options: number[]}>}>}
  */
-export async function getQuizRound(count = 10) {
+export async function getQuizRound(count = 10, opts = {}) {
+  const params = [`count=${encodeURIComponent(count)}`];
+  if (opts?.mediaType && opts.mediaType !== 'all') {
+    params.push(`media_type=${encodeURIComponent(opts.mediaType)}`);
+  }
   const res = await fetchJsonWithMeshRetry(async () => {
     const { ip, port, key, deviceId } = await getConfig();
     return {
-      url: `http://${ip}:${port}/memories/quiz?device_id=${encodeURIComponent(deviceId)}&count=${encodeURIComponent(count)}`,
+      url: `http://${ip}:${port}/memories/quiz?device_id=${encodeURIComponent(deviceId)}&${params.join('&')}`,
       options: { headers: { Authorization: `Bearer ${key}` } },
     };
   });
@@ -1254,13 +1259,22 @@ export async function getQuizRound(count = 10) {
 
 /**
  * Fetch a single random backed-up photo/video for Photo Roulette.
+ * @param {{ mediaType?: 'all'|'photo'|'video', year?: number|null }} [opts]
  * @returns {Promise<null | {source_type: string, source_id: string, source_label: string, relative_path: string, size: number, capture_time: number|null, is_video: boolean, year: number|null}>}
  */
-export async function getRouletteItem() {
+export async function getRouletteItem(opts = {}) {
+  const params = [];
+  if (opts?.mediaType && opts.mediaType !== 'all') {
+    params.push(`media_type=${encodeURIComponent(opts.mediaType)}`);
+  }
+  if (opts?.year != null && Number.isFinite(Number(opts.year))) {
+    params.push(`year=${encodeURIComponent(String(opts.year))}`);
+  }
+  const suffix = params.length > 0 ? `&${params.join('&')}` : '';
   const res = await fetchJsonWithMeshRetry(async () => {
     const { ip, port, key, deviceId } = await getConfig();
     return {
-      url: `http://${ip}:${port}/memories/roulette?device_id=${encodeURIComponent(deviceId)}`,
+      url: `http://${ip}:${port}/memories/roulette?device_id=${encodeURIComponent(deviceId)}${suffix}`,
       options: { headers: { Authorization: `Bearer ${key}` } },
     };
   });

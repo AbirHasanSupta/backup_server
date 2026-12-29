@@ -109,11 +109,11 @@ function formatUserFriendlyError(msg: string): string {
   return prefix + detail;
 }
 
-const OUTCOME_CONFIG: Record<SyncOutcome, { label: string; emoji: string; androidIcon: string; iosIcon: string }> = {
-  completed:    { label: 'Completed',    emoji: '✅', androidIcon: 'check_circle', iosIcon: 'checkmark.circle.fill' },
-  stopped:      { label: 'Stopped',      emoji: '⏹',  androidIcon: 'stop_circle',  iosIcon: 'stop.circle.fill'      },
-  force_stopped:{ label: 'Force stopped',emoji: '⚡', androidIcon: 'flash_off',    iosIcon: 'bolt.slash.fill'       },
-  failed:       { label: 'Failed',       emoji: '❌', androidIcon: 'error',         iosIcon: 'xmark.circle.fill'     },
+const OUTCOME_CONFIG: Record<SyncOutcome, { label: string; androidIcon: string; iosIcon: string }> = {
+  completed:     { label: 'Completed',     androidIcon: 'check_circle', iosIcon: 'checkmark.circle.fill' },
+  stopped:       { label: 'Stopped',       androidIcon: 'stop_circle',  iosIcon: 'stop.circle.fill'      },
+  force_stopped: { label: 'Force stopped', androidIcon: 'flash_off',    iosIcon: 'bolt.slash.fill'       },
+  failed:        { label: 'Failed',        androidIcon: 'error',        iosIcon: 'xmark.circle.fill'     },
 };
 
 export function HistorySessionCard({ session }: Props) {
@@ -165,7 +165,6 @@ export function HistorySessionCard({ session }: Props) {
               iosName={cfg.iosIcon}
               color={color}
               size={13}
-              fallback={cfg.emoji}
             />
             <Text style={[styles.badgeText, { color }]}>{cfg.label}</Text>
           </View>

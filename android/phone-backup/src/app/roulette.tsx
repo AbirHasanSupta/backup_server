@@ -17,7 +17,7 @@ import * as FileSystem from 'expo-file-system/legacy';
 import * as MediaLibrary from 'expo-media-library/legacy';
 import * as Sharing from 'expo-sharing';
 
-import { AppColors, Spacing, Radius, TextScale } from '@/constants/theme';
+import { Colors, AppColors, Spacing, Radius, TextScale } from '@/constants/theme';
 import { AppIcon } from '@/components/AppIcon';
 import { useToast } from '@/components/ui';
 import { useAppTheme } from '@/hooks/use-app-theme';
@@ -103,6 +103,7 @@ export default function RouletteScreen() {
   const [phase, setPhase] = useState<Phase>('idle');
   const [item, setItem] = useState<RouletteItem | null>(null);
   const [history, setHistory] = useState<RouletteItem[]>([]);
+  const [mediaFilter, setMediaFilter] = useState<'all' | 'photo' | 'video'>('all');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [sharing, setSharing] = useState(false);
@@ -155,7 +156,10 @@ export default function RouletteScreen() {
 
     const minSpinTime = new Promise(resolve => setTimeout(resolve, reducedMotion ? 150 : 700));
     try {
-      const [result] = await Promise.all([getRouletteItem(), minSpinTime]);
+      const [result] = await Promise.all([
+        getRouletteItem({ mediaType: mediaFilter }),
+        minSpinTime,
+      ]);
       stopSpinAnimation();
       if (!result) {
         setPhase('empty');
@@ -180,7 +184,7 @@ export default function RouletteScreen() {
       setErrorMsg(sanitizeErrorMessage(err, 'Could not reach the server.'));
       setPhase('error');
     }
-  }, [reducedMotion, revealOpacity, revealScale, startSpinAnimation, stopSpinAnimation]);
+  }, [mediaFilter, reducedMotion, revealOpacity, revealScale, startSpinAnimation, stopSpinAnimation]);
 
   // Shake-to-spin — only listens while this screen is mounted.
   useEffect(() => {
@@ -355,7 +359,7 @@ export default function RouletteScreen() {
           accessibilityRole="button"
           accessibilityLabel="Close Photo Roulette"
         >
-          <AppIcon androidName="close" iosName="xmark" color="#fff" size={22} />
+          <AppIcon androidName="close" iosName="xmark" color={Colors.onMedia} size={22} />
         </TouchableOpacity>
         <Text style={styles.headerTitle}>Photo Roulette</Text>
         {history.length > 0 ? (
@@ -366,11 +370,41 @@ export default function RouletteScreen() {
             accessibilityRole="button"
             accessibilityLabel="Previous roulette memory"
           >
-            <AppIcon androidName="history" iosName="clock.arrow.circlepath" color="#fff" size={20} />
+            <AppIcon androidName="history" iosName="clock.arrow.circlepath" color={Colors.onMedia} size={20} />
           </TouchableOpacity>
         ) : (
           <View style={{ width: 36 }} />
         )}
+      </View>
+
+      <View style={styles.filterPillsRow}>
+        {([
+          { id: 'all', label: 'All' },
+          { id: 'photo', label: 'Photos' },
+          { id: 'video', label: 'Videos' },
+        ] as const).map((opt) => {
+          const active = mediaFilter === opt.id;
+          return (
+            <TouchableOpacity
+              key={opt.id}
+              onPress={() => {
+                hapticLight();
+                setMediaFilter(opt.id);
+              }}
+              style={[
+                styles.filterPill,
+                active && { backgroundColor: colors.primary, borderColor: colors.primary },
+              ]}
+              accessibilityRole="button"
+              accessibilityState={{ selected: active }}
+              accessibilityLabel={`Filter roulette to ${opt.label}`}
+            >
+              <Text style={[styles.filterPillText, active && { color: colors.white }]}>
+                {opt.label}
+              </Text>
+            </TouchableOpacity>
+          );
+        })}
       </View>
 
       <View style={styles.stage}>
@@ -395,14 +429,14 @@ export default function RouletteScreen() {
 
         {phase === 'empty' && (
           <View style={styles.centered}>
-            <AppIcon androidName="image_not_supported" iosName="exclamationmark.triangle" color="#fff" size={44} />
+            <AppIcon androidName="image_not_supported" iosName="exclamationmark.triangle" color={Colors.onMedia} size={44} />
             <Text style={styles.idleSubtitle}>Nothing backed up yet — spin again once you have synced some photos.</Text>
           </View>
         )}
 
         {phase === 'error' && (
           <View style={styles.centered}>
-            <AppIcon androidName="cloud_off" iosName="wifi.slash" color="#fff" size={44} />
+            <AppIcon androidName="cloud_off" iosName="wifi.slash" color={Colors.onMedia} size={44} />
             <Text style={styles.idleSubtitle}>{errorMsg}</Text>
             <TouchableOpacity
               style={[styles.spinBtn, { marginTop: Spacing.four, width: 'auto', paddingHorizontal: Spacing.six }]}
@@ -410,7 +444,7 @@ export default function RouletteScreen() {
               accessibilityRole="button"
               accessibilityLabel="Retry spinning roulette"
             >
-              <AppIcon androidName="refresh" iosName="arrow.clockwise" color="#fff" size={18} />
+              <AppIcon androidName="refresh" iosName="arrow.clockwise" color={Colors.onMedia} size={18} />
               <Text style={styles.spinBtnText}>Retry</Text>
             </TouchableOpacity>
           </View>
@@ -431,20 +465,20 @@ export default function RouletteScreen() {
               </Text>
               <View style={styles.revealActions}>
                 <TouchableOpacity onPress={() => setFeedShareVisible(true)} style={styles.revealSaveBtn} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }} accessibilityLabel="Share to feed">
-                  <AppIcon androidName="dynamic_feed" iosName="person.2.fill" color="#fff" size={20} />
+                  <AppIcon androidName="dynamic_feed" iosName="person.2.fill" color={Colors.onMedia} size={20} />
                 </TouchableOpacity>
                 <TouchableOpacity onPress={handleShare} disabled={sharing} style={styles.revealSaveBtn} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }} accessibilityRole="button" accessibilityLabel="Share memory">
                   {sharing ? (
-                    <ActivityIndicator size="small" color="#fff" />
+                    <ActivityIndicator size="small" color={Colors.onMedia} />
                   ) : (
-                    <AppIcon androidName="share" iosName="square.and.arrow.up" color="#fff" size={20} />
+                    <AppIcon androidName="share" iosName="square.and.arrow.up" color={Colors.onMedia} size={20} />
                   )}
                 </TouchableOpacity>
                 <TouchableOpacity onPress={handleSave} disabled={saving} style={styles.revealSaveBtn} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }} accessibilityRole="button" accessibilityLabel="Save memory to device">
                   {saving ? (
-                    <ActivityIndicator size="small" color="#fff" />
+                    <ActivityIndicator size="small" color={Colors.onMedia} />
                   ) : (
-                    <AppIcon androidName="download" iosName="arrow.down.circle" color="#fff" size={20} />
+                    <AppIcon androidName="download" iosName="arrow.down.circle" color={Colors.onMedia} size={20} />
                   )}
                 </TouchableOpacity>
               </View>
@@ -462,7 +496,7 @@ export default function RouletteScreen() {
           accessibilityRole="button"
           accessibilityLabel={phase === 'idle' ? 'Spin for a random memory' : 'Spin again for another memory'}
         >
-          <AppIcon androidName="casino" iosName="die.face.5.fill" color="#fff" size={20} />
+          <AppIcon androidName="casino" iosName="die.face.5.fill" color={Colors.onMedia} size={20} />
           <Text style={styles.spinBtnText}>{phase === 'idle' ? 'Spin' : 'Spin Again'}</Text>
         </TouchableOpacity>
       </View>
@@ -483,7 +517,7 @@ function RouletteVideoPlayer({ uri }: { uri: string }) {
   if (!expoVideoModule || !uri) {
     return (
       <View style={styles_fallback.wrap}>
-        <AppIcon androidName="videocam" iosName="video" color="#fff" size={40} />
+        <AppIcon androidName="videocam" iosName="video" color={Colors.onMedia} size={40} />
       </View>
     );
   }
@@ -541,7 +575,7 @@ function NativeRouletteVideoPlayer({ uri, videoModule }: { uri: string; videoMod
       />
       {paused && (
         <View style={styles_fallback.pausedBadge} pointerEvents="none">
-          <AppIcon androidName="play_arrow" iosName="play.fill" color="#fff" size={34} />
+          <AppIcon androidName="play_arrow" iosName="play.fill" color={Colors.onMedia} size={34} />
         </View>
       )}
       <TouchableOpacity
@@ -554,7 +588,7 @@ function NativeRouletteVideoPlayer({ uri, videoModule }: { uri: string; videoMod
         <AppIcon
           androidName={muted ? 'volume_off' : 'volume_up'}
           iosName={muted ? 'speaker.slash.fill' : 'speaker.wave.2.fill'}
-          color="#fff"
+          color={Colors.onMedia}
           size={18}
         />
       </TouchableOpacity>
@@ -563,7 +597,7 @@ function NativeRouletteVideoPlayer({ uri, videoModule }: { uri: string; videoMod
 }
 
 const styles_fallback = StyleSheet.create({
-  wrap: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: '#111' },
+  wrap: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: Colors.mediaBg },
   pausedBadge: {
     position: 'absolute',
     alignSelf: 'center',
@@ -593,7 +627,7 @@ const styles_fallback = StyleSheet.create({
 
 const createStyles = (colors: AppColors, insets: any) =>
   StyleSheet.create({
-    root: { flex: 1, backgroundColor: '#000' },
+    root: { flex: 1, backgroundColor: Colors.mediaBg },
     header: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -607,7 +641,7 @@ const createStyles = (colors: AppColors, insets: any) =>
       alignItems: 'center', justifyContent: 'center',
       backgroundColor: 'rgba(255,255,255,0.12)',
     },
-    headerTitle: { color: '#fff', fontSize: TextScale.lg, fontWeight: '800' },
+    headerTitle: { color: Colors.onMedia, fontSize: TextScale.lg, fontWeight: '800' },
 
     stage: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: Spacing.six },
     centered: { alignItems: 'center', justifyContent: 'center' },
@@ -618,7 +652,7 @@ const createStyles = (colors: AppColors, insets: any) =>
       alignItems: 'center', justifyContent: 'center',
       marginBottom: Spacing.four,
     },
-    idleTitle: { color: '#fff', fontSize: TextScale.xl, fontWeight: '800', marginBottom: Spacing.two },
+    idleTitle: { color: Colors.onMedia, fontSize: TextScale.xl, fontWeight: '800', marginBottom: Spacing.two },
     idleSubtitle: { color: 'rgba(255,255,255,0.65)', fontSize: TextScale.sm, textAlign: 'center', lineHeight: 20 },
 
     spinnerWrap: {
@@ -632,9 +666,9 @@ const createStyles = (colors: AppColors, insets: any) =>
       width: '100%',
       borderRadius: Radius.xxl,
       overflow: 'hidden',
-      backgroundColor: '#111',
+      backgroundColor: Colors.mediaBg,
     },
-    revealMediaWrap: { width: '100%', aspectRatio: 3 / 4, backgroundColor: '#111' },
+    revealMediaWrap: { width: '100%', aspectRatio: 3 / 4, backgroundColor: Colors.mediaBg },
     revealMedia: { width: '100%', height: '100%' },
     revealMetaRow: {
       flexDirection: 'row',
@@ -644,7 +678,7 @@ const createStyles = (colors: AppColors, insets: any) =>
       paddingVertical: Spacing.three,
       backgroundColor: 'rgba(255,255,255,0.06)',
     },
-    revealMetaText: { color: '#fff', fontSize: TextScale.base, fontWeight: '700' },
+    revealMetaText: { color: Colors.onMedia, fontSize: TextScale.base, fontWeight: '700' },
     revealActions: { flexDirection: 'row', alignItems: 'center', gap: Spacing.two },
     revealSaveBtn: {
       width: 36, height: 36, borderRadius: 18,
@@ -653,6 +687,26 @@ const createStyles = (colors: AppColors, insets: any) =>
     },
 
     footer: { paddingHorizontal: Spacing.six, paddingTop: Spacing.three, alignItems: 'center' },
+    filterPillsRow: {
+      flexDirection: 'row',
+      justifyContent: 'center',
+      gap: Spacing.two,
+      paddingHorizontal: Spacing.five,
+      paddingBottom: Spacing.two,
+    },
+    filterPill: {
+      paddingHorizontal: Spacing.four,
+      paddingVertical: 7,
+      borderRadius: Radius.full,
+      backgroundColor: colors.mediaSurface,
+      borderWidth: 1,
+      borderColor: colors.mediaBorder,
+    },
+    filterPillText: {
+      color: colors.onMediaMuted,
+      fontSize: TextScale.xs,
+      fontWeight: '700',
+    },
     spinBtn: {
       flexDirection: 'row', alignItems: 'center', gap: Spacing.two,
       backgroundColor: colors.primary,
@@ -661,5 +715,5 @@ const createStyles = (colors: AppColors, insets: any) =>
       width: '100%',
       justifyContent: 'center',
     },
-    spinBtnText: { color: '#fff', fontWeight: '800', fontSize: TextScale.base },
+    spinBtnText: { color: Colors.onMedia, fontWeight: '800', fontSize: TextScale.base },
   });

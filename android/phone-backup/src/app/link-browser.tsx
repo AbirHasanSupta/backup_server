@@ -29,6 +29,7 @@ export default function LinkBrowserScreen() {
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [scanned, setScanned] = useState(false);
+  const [torchOn, setTorchOn] = useState(false);
   const [pendingCode, setPendingCode] = useState<string | null>(null);
   const scannedRef = useRef(false);
   const approvingRef = useRef(false);
@@ -155,10 +156,28 @@ export default function LinkBrowserScreen() {
                 <CameraView
                   style={StyleSheet.absoluteFill}
                   facing="back"
+                  enableTorch={torchOn}
                   barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
                   onBarcodeScanned={scanned ? undefined : ({ data }) => handleScan(data)}
                 />
                 <View pointerEvents="none" style={[styles.scanGuide, { borderColor: colors.primaryLight }]} />
+                <Pressable
+                  onPress={() => setTorchOn((v) => !v)}
+                  style={[
+                    styles.torchBtn,
+                    { backgroundColor: torchOn ? colors.primary : 'rgba(0,0,0,0.55)' },
+                  ]}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: torchOn }}
+                  accessibilityLabel={torchOn ? 'Turn off flashlight' : 'Turn on flashlight'}
+                >
+                  <AppIcon
+                    androidName={torchOn ? 'flash_on' : 'flash_off'}
+                    iosName={torchOn ? 'flashlight.on.fill' : 'flashlight.off.fill'}
+                    color={colors.white}
+                    size={18}
+                  />
+                </Pressable>
               </View>
             )}
             <Text style={[styles.helper, { color: colors.textMuted }]}>
@@ -169,13 +188,13 @@ export default function LinkBrowserScreen() {
           <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.surfaceBorder }]}>
             <Text style={[styles.sectionTitle, { color: colors.text }]}>Or enter the code</Text>
             <TextInput
-              value={code}
+              value={code.length > 4 ? `${code.slice(0, 4)}-${code.slice(4)}` : code}
               onChangeText={(value) => setCode(value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8))}
-              placeholder="8-character browser code"
+              placeholder="XXXX-XXXX"
               placeholderTextColor={colors.textMuted}
               autoCapitalize="characters"
               autoCorrect={false}
-              maxLength={8}
+              maxLength={9}
               returnKeyType="done"
               accessibilityLabel="8-character browser code"
               style={[
@@ -262,6 +281,16 @@ const styles = StyleSheet.create({
   cameraPlaceholder: { height: 180, alignItems: 'center', justifyContent: 'center' },
   permissionWrap: { gap: Spacing.three, paddingVertical: Spacing.two },
   scanGuide: { width: 204, height: 204, borderWidth: 3, borderRadius: Radius.xl },
+  torchBtn: {
+    position: 'absolute',
+    right: Spacing.three,
+    bottom: Spacing.three,
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   helper: { fontSize: TextScale.xs, lineHeight: 18 },
   permissionButton: { minHeight: 48, alignItems: 'center', justifyContent: 'center', borderRadius: Radius.lg },
   permissionText: { fontWeight: '800', fontSize: TextScale.sm },

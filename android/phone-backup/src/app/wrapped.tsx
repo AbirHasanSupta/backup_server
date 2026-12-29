@@ -67,6 +67,7 @@ export default function WrappedScreen() {
   const [stats, setStats] = useState<WrappedStats | null>(null);
   const [sharing, setSharing] = useState(false);
   const [activeSlide, setActiveSlide] = useState(0);
+  const [selectedMonthIdx, setSelectedMonthIdx] = useState<number | null>(null);
 
   const shotRef = useRef<React.ElementRef<typeof ViewShot>>(null);
   const pagerRef = useRef<FlatList<{ key: string }>>(null);
@@ -416,6 +417,11 @@ export default function WrappedScreen() {
                             : 'Memories captured across the year'}
                         </Text>
                         <View style={[styles.monthChart, { marginTop: Spacing.five }]}>
+                          {selectedMonthIdx !== null ? (
+                            <Text style={[styles.monthBarCount, { color: colors.primary, textAlign: 'center', marginBottom: Spacing.two }]}>
+                              {MONTH_NAMES[selectedMonthIdx]}: {(Number(stats.month_counts?.[String(selectedMonthIdx + 1)] ?? stats.month_counts?.[selectedMonthIdx + 1] ?? 0) || 0).toLocaleString()} memories
+                            </Text>
+                          ) : null}
                           <View style={[styles.monthBarsRow, { height: 150 }]}>
                             {MONTH_NAMES.map((name, idx) => {
                               const raw = stats.month_counts?.[String(idx + 1)] ?? stats.month_counts?.[idx + 1] ?? 0;
@@ -423,9 +429,21 @@ export default function WrappedScreen() {
                               const maxCount = Math.max(1, ...Object.values(stats.month_counts || {}).map(v => Number(v) || 0));
                               const barHeight = Math.max(count > 0 ? 8 : 3, Math.round((count / maxCount) * 124));
                               const isBusiest = stats.busiest_month === idx + 1;
+                              const isSelected = selectedMonthIdx === idx;
                               return (
-                                <View key={name} style={styles.monthBarCol}>
-                                  {count > 0 && isBusiest ? (
+                                <TouchableOpacity
+                                  key={name}
+                                  activeOpacity={0.7}
+                                  onPress={() => {
+                                    hapticLight();
+                                    setSelectedMonthIdx(isSelected ? null : idx);
+                                  }}
+                                  style={styles.monthBarCol}
+                                  accessibilityRole="button"
+                                  accessibilityState={{ selected: isSelected }}
+                                  accessibilityLabel={`${name}: ${count} memories`}
+                                >
+                                  {count > 0 && (isBusiest || isSelected) ? (
                                     <Text style={[styles.monthBarCount, { color: colors.primary }]}>{count}</Text>
                                   ) : null}
                                   <View
@@ -433,14 +451,14 @@ export default function WrappedScreen() {
                                       styles.monthBar,
                                       {
                                         height: barHeight,
-                                        backgroundColor: isBusiest ? colors.primary : colors.primarySoft,
+                                        backgroundColor: isSelected || isBusiest ? colors.primary : colors.primarySoft,
                                       },
                                     ]}
                                   />
-                                  <Text style={[styles.monthBarLabel, isBusiest && { color: colors.primary, fontWeight: '800' }]}>
+                                  <Text style={[styles.monthBarLabel, (isBusiest || isSelected) && { color: colors.primary, fontWeight: '800' }]}>
                                     {name.slice(0, 1)}
                                   </Text>
-                                </View>
+                                </TouchableOpacity>
                               );
                             })}
                           </View>

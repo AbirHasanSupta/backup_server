@@ -5,7 +5,7 @@ import ViewShot, { captureRef } from 'react-native-view-shot';
 import * as FileSystem from 'expo-file-system';
 
 import { AppIcon } from '@/components/AppIcon';
-import { Radius, Spacing, TextScale } from '@/constants/theme';
+import { Colors, Radius, Spacing, TextScale } from '@/constants/theme';
 import { formatCaptureDateTime } from '@/utils/dateFormat';
 
 export const QUIZ_CARD_WIDTH = 360;
@@ -304,14 +304,14 @@ const captureStyles = StyleSheet.create({
   shot: {
     width: QUIZ_CARD_WIDTH,
     height: QUIZ_CARD_HEIGHT,
-    backgroundColor: '#000',
+    backgroundColor: Colors.mediaBg,
   },
 });
 
 const cardStyles = StyleSheet.create({
   root: {
     flex: 1,
-    backgroundColor: '#000',
+    backgroundColor: Colors.mediaBg,
     paddingHorizontal: Spacing.five,
     paddingTop: Spacing.five,
     paddingBottom: Spacing.four,
@@ -321,7 +321,7 @@ const cardStyles = StyleSheet.create({
     marginBottom: Spacing.four,
   },
   headerTitle: {
-    color: '#fff',
+    color: Colors.onMedia,
     fontSize: TextScale.lg,
     fontWeight: '800',
   },
@@ -334,7 +334,7 @@ const cardStyles = StyleSheet.create({
   scoreValue: {
     fontSize: 48,
     fontWeight: '900',
-    color: '#fff',
+    color: Colors.onMedia,
   },
   scoreMessage: {
     fontSize: TextScale.base,
@@ -346,7 +346,7 @@ const cardStyles = StyleSheet.create({
     flex: 1,
     borderRadius: Radius.xl,
     overflow: 'hidden',
-    backgroundColor: '#111',
+    backgroundColor: Colors.mediaBg,
     marginBottom: Spacing.four,
   },
   image: {
@@ -354,7 +354,7 @@ const cardStyles = StyleSheet.create({
     height: '100%',
   },
   prompt: {
-    color: '#fff',
+    color: Colors.onMedia,
     fontSize: TextScale.base,
     fontWeight: '700',
     textAlign: 'center',
@@ -384,7 +384,7 @@ const cardStyles = StyleSheet.create({
     borderColor: '#ef4444',
   },
   optionText: {
-    color: '#fff',
+    color: Colors.onMedia,
     fontSize: TextScale.lg,
     fontWeight: '800',
   },

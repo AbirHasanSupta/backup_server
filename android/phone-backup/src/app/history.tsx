@@ -3,9 +3,11 @@ import {
   View,
   Text,
   FlatList,
+  ScrollView,
   StyleSheet,
   RefreshControl,
   StatusBar,
+  TextInput,
   TouchableOpacity,
   BackHandler,
 } from 'react-native';
@@ -26,7 +28,7 @@ import { useAppTheme } from '@/hooks/use-app-theme';
 import { useCollapsibleHeader } from '@/hooks/useCollapsibleHeader';
 import { hapticSelection, hapticSuccess } from '@/utils/haptics';
 
-type HistoryFilter = 'all' | 'completed' | 'errors';
+type HistoryFilter = 'all' | 'completed' | 'stopped' | 'failed' | 'auto' | 'manual';
 
 function formatDuration(ms: number): string {
   const totalSecs = Math.floor(ms / 1000);
@@ -60,17 +62,34 @@ interface ListHeaderProps {
   styles: ReturnType<typeof createStyles>;
   colors: AppColors;
   summary: { totalUploaded: number; totalErrors: number; totalDurationMs: number } | null;
+  weeklyBars: { label: string; count: number; isToday: boolean }[];
+  searchQuery: string;
+  onSearchChange: (q: string) => void;
   filter: HistoryFilter;
-  counts: { all: number; completed: number; errors: number };
+  counts: { all: number; completed: number; stopped: number; failed: number; auto: number; manual: number };
   onFilterChange: (next: HistoryFilter) => void;
 }
 
-function ListHeader({ styles, colors, summary, filter, counts, onFilterChange }: ListHeaderProps) {
+function ListHeader({
+  styles,
+  colors,
+  summary,
+  weeklyBars,
+  searchQuery,
+  onSearchChange,
+  filter,
+  counts,
+  onFilterChange,
+}: ListHeaderProps) {
   const pills: { id: HistoryFilter; label: string; count: number }[] = [
     { id: 'all', label: 'All', count: counts.all },
     { id: 'completed', label: 'Completed', count: counts.completed },
-    { id: 'errors', label: 'Errors', count: counts.errors },
+    { id: 'stopped', label: 'Stopped', count: counts.stopped },
+    { id: 'failed', label: 'Failed', count: counts.failed },
+    { id: 'auto', label: 'Auto', count: counts.auto },
+    { id: 'manual', label: 'Manual', count: counts.manual },
   ];
+  const maxWeekCount = Math.max(1, ...weeklyBars.map((b) => b.count));
 
   return (
     <>
@@ -111,10 +130,70 @@ function ListHeader({ styles, colors, summary, filter, counts, onFilterChange }:
       )}
 
       {counts.all > 0 && (
-        <View style={styles.filterRow}>
+        <View style={styles.weekCard} accessible accessibilityLabel="7-day backup activity">
+          <Text style={styles.weekTitle}>Last 7 days</Text>
+          <View style={styles.weekBarsRow}>
+            {weeklyBars.map((day, idx) => {
+              const barH = Math.max(day.count > 0 ? 10 : 4, Math.round((day.count / maxWeekCount) * 44));
+              return (
+                <View key={`${day.label}-${idx}`} style={styles.weekBarCol}>
+                  <View
+                    style={[
+                      styles.weekBar,
+                      {
+                        height: barH,
+                        backgroundColor:
+                          day.count > 0
+                            ? day.isToday ? colors.primary : colors.primaryLight
+                            : colors.surfaceBorder,
+                      },
+                    ]}
+                  />
+                  <Text
+                    style={[
+                      styles.weekBarLabel,
+                      day.isToday && { color: colors.primary, fontWeight: '800' },
+                    ]}
+                  >
+                    {day.label}
+                  </Text>
+                </View>
+              );
+            })}
+          </View>
+        </View>
+      )}
+
+      {counts.all > 0 && (
+        <View style={[styles.searchBox, { backgroundColor: colors.surface, borderColor: colors.surfaceBorder }]}>
+          <AppIcon androidName="search" iosName="magnifyingglass" color={colors.textMuted} size={16} />
+          <TextInput
+            value={searchQuery}
+            onChangeText={onSearchChange}
+            placeholder="Search uploaded files or errors…"
+            placeholderTextColor={colors.textMuted}
+            style={[styles.searchInput, { color: colors.text }]}
+            clearButtonMode="while-editing"
+            accessibilityLabel="Search sync history"
+          />
+          {searchQuery.length > 0 && (
+            <TouchableOpacity
+              onPress={() => onSearchChange('')}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel="Clear history search"
+            >
+              <AppIcon androidName="close" iosName="xmark.circle.fill" color={colors.textMuted} size={16} />
+            </TouchableOpacity>
+          )}
+        </View>
+      )}
+
+      {counts.all > 0 && (
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterRow}>
           {pills.map((pill) => {
             const active = filter === pill.id;
-            const isErrorPill = pill.id === 'errors' && pill.count > 0;
+            const isErrorPill = pill.id === 'failed' && pill.count > 0;
             const activeBg = isErrorPill ? colors.errorSoft : colors.primarySoft;
             const activeFg = isErrorPill ? colors.error : colors.primary;
             return (
@@ -147,7 +226,7 @@ function ListHeader({ styles, colors, summary, filter, counts, onFilterChange }:
               </TouchableOpacity>
             );
           })}
-        </View>
+        </ScrollView>
       )}
 
       <View style={styles.listPad} />
@@ -165,6 +244,7 @@ export default function HistoryScreen() {
   const [sessions, setSessions] = useState<SyncSession[]>([]);
   const [refreshing, setRefreshing] = useState(false);
   const [filter, setFilter] = useState<HistoryFilter>('all');
+  const [searchQuery, setSearchQuery] = useState('');
   const [confirmClearVisible, setConfirmClearVisible] = useState(false);
 
   const headerHeight = Spacing.five + 88;
@@ -227,25 +307,65 @@ export default function HistoryScreen() {
 
   const counts = useMemo(() => {
     let completed = 0;
-    let errors = 0;
+    let stopped = 0;
+    let failed = 0;
+    let auto = 0;
+    let manual = 0;
     for (const s of sessions) {
-      if ((s.outcome ?? 'completed') === 'completed' && (s.errors ?? 0) === 0) completed++;
-      if ((s.errors ?? 0) > 0 || s.outcome === 'failed' || s.outcome === 'force_stopped') errors++;
+      const outcome = s.outcome ?? 'completed';
+      if (outcome === 'completed' && (s.errors ?? 0) === 0) completed++;
+      if (outcome === 'stopped' || outcome === 'force_stopped') stopped++;
+      if ((s.errors ?? 0) > 0 || outcome === 'failed') failed++;
+      if (s.trigger === 'auto') auto++;
+      else manual++;
     }
-    return { all: sessions.length, completed, errors };
+    return { all: sessions.length, completed, stopped, failed, auto, manual };
+  }, [sessions]);
+
+  const weeklyBars = useMemo(() => {
+    const DAY_LABELS = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
+    const now = new Date();
+    now.setHours(0, 0, 0, 0);
+    const buckets: { label: string; count: number; isToday: boolean; key: string }[] = [];
+    const byKey = new Map<string, number>();
+    for (let i = 6; i >= 0; i--) {
+      const d = new Date(now);
+      d.setDate(now.getDate() - i);
+      const key = `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+      byKey.set(key, 0);
+      buckets.push({ label: DAY_LABELS[d.getDay()], count: 0, isToday: i === 0, key });
+    }
+    for (const s of sessions) {
+      if (!s.startedAt) continue;
+      const d = new Date(s.startedAt);
+      const key = `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+      if (byKey.has(key)) byKey.set(key, (byKey.get(key) || 0) + 1);
+    }
+    return buckets.map((b) => ({ label: b.label, count: byKey.get(b.key) || 0, isToday: b.isToday }));
   }, [sessions]);
 
   const filteredSessions = useMemo(() => {
+    let base = sessions;
     if (filter === 'completed') {
-      return sessions.filter((s) => (s.outcome ?? 'completed') === 'completed' && (s.errors ?? 0) === 0);
+      base = base.filter((s) => (s.outcome ?? 'completed') === 'completed' && (s.errors ?? 0) === 0);
+    } else if (filter === 'stopped') {
+      base = base.filter((s) => s.outcome === 'stopped' || s.outcome === 'force_stopped');
+    } else if (filter === 'failed') {
+      base = base.filter((s) => (s.errors ?? 0) > 0 || s.outcome === 'failed');
+    } else if (filter === 'auto') {
+      base = base.filter((s) => s.trigger === 'auto');
+    } else if (filter === 'manual') {
+      base = base.filter((s) => s.trigger !== 'auto');
     }
-    if (filter === 'errors') {
-      return sessions.filter(
-        (s) => (s.errors ?? 0) > 0 || s.outcome === 'failed' || s.outcome === 'force_stopped'
-      );
-    }
-    return sessions;
-  }, [sessions, filter]);
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return base;
+    return base.filter((s) => {
+      const filesMatch = (s.uploadedFiles || []).some((f) => f.toLowerCase().includes(q));
+      const errorsMatch = (s.errorDetails || []).some((e) => e.toLowerCase().includes(q));
+      const outcomeMatch = (s.outcome || 'completed').toLowerCase().includes(q);
+      return filesMatch || errorsMatch || outcomeMatch;
+    });
+  }, [sessions, filter, searchQuery]);
 
   const summary = useMemo(() => {
     if (!sessions.length) return null;
@@ -310,6 +430,9 @@ export default function HistoryScreen() {
               styles={styles}
               colors={colors}
               summary={summary}
+              weeklyBars={weeklyBars}
+              searchQuery={searchQuery}
+              onSearchChange={setSearchQuery}
               filter={filter}
               counts={counts}
               onFilterChange={setFilter}
@@ -325,17 +448,20 @@ export default function HistoryScreen() {
               />
             ) : (
               <EmptyState
-                icon={filter === 'errors' ? 'check_circle' : 'filter_list_off'}
-                iosIcon={filter === 'errors' ? 'checkmark.circle.fill' : 'line.3.horizontal.decrease.circle'}
-                title={filter === 'errors' ? 'No failed sessions' : 'No matching sessions'}
+                icon={filter === 'failed' ? 'check_circle' : 'filter_list_off'}
+                iosIcon={filter === 'failed' ? 'checkmark.circle.fill' : 'line.3.horizontal.decrease.circle'}
+                title={filter === 'failed' ? 'No failed sessions' : 'No matching sessions'}
                 subtitle={
-                  filter === 'errors'
+                  filter === 'failed'
                     ? 'Every recorded backup session finished cleanly.'
-                    : 'Try switching filters to view all recorded sessions.'
+                    : 'Try switching filters or clearing search to view recorded sessions.'
                 }
-                tone={filter === 'errors' ? 'success' : 'muted'}
+                tone={filter === 'failed' ? 'success' : 'muted'}
                 actionLabel="Show all"
-                onAction={() => setFilter('all')}
+                onAction={() => {
+                  setFilter('all');
+                  setSearchQuery('');
+                }}
               />
             )
           }
@@ -467,9 +593,63 @@ const createStyles = (colors: AppColors) => StyleSheet.create({
   },
   filterRow: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
     gap: Spacing.two,
+    marginTop: Spacing.one,
+    paddingRight: Spacing.two,
+  },
+  weekCard: {
+    backgroundColor: colors.surface,
+    borderRadius: Radius.lg,
+    borderWidth: 1,
+    borderColor: colors.surfaceBorder,
+    padding: Spacing.four,
     marginTop: Spacing.three,
+  },
+  weekTitle: {
+    fontSize: TextScale.xs,
+    fontWeight: '800',
+    color: colors.textSecondary,
+    textTransform: 'uppercase',
+    letterSpacing: 0.6,
+    marginBottom: Spacing.three,
+  },
+  weekBarsRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    justifyContent: 'space-between',
+    height: 62,
+    gap: Spacing.two,
+  },
+  weekBarCol: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    gap: 4,
+  },
+  weekBar: {
+    width: '65%',
+    borderRadius: Radius.sm,
+  },
+  weekBarLabel: {
+    fontSize: 10,
+    fontWeight: '600',
+    color: colors.textMuted,
+  },
+  searchBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.two,
+    paddingHorizontal: Spacing.three,
+    minHeight: 42,
+    borderRadius: Radius.lg,
+    borderWidth: 1,
+    marginTop: Spacing.three,
+    marginBottom: Spacing.two,
+  },
+  searchInput: {
+    flex: 1,
+    fontSize: TextScale.sm,
+    paddingVertical: Spacing.two,
   },
   filterPill: {
     paddingHorizontal: Spacing.three + 2,

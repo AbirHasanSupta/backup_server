@@ -31,7 +31,27 @@ const KEYS = {
   RECOVERY_SYNC_PENDING: 'recovery_sync_pending',
   UPLOAD_CACHE_INITIALIZED: 'upload_cache_initialized',
   NOTIFICATION_PREFS: 'notification_prefs_v1',
+  WIFI_ONLY_SYNC: 'wifi_only_sync',
+  WAKELOCK_ENABLED: 'wakelock_enabled',
 };
+
+export async function getWifiOnlySync() {
+  return (await AsyncStorage.getItem(KEYS.WIFI_ONLY_SYNC)) === 'true';
+}
+
+export async function setWifiOnlySync(enabled) {
+  await AsyncStorage.setItem(KEYS.WIFI_ONLY_SYNC, enabled ? 'true' : 'false');
+}
+
+export async function getWakeLockEnabled() {
+  const val = await AsyncStorage.getItem(KEYS.WAKELOCK_ENABLED);
+  if (val === null) return true; // default on for reliable background uploads
+  return val === 'true';
+}
+
+export async function setWakeLockEnabled(enabled) {
+  await AsyncStorage.setItem(KEYS.WAKELOCK_ENABLED, enabled ? 'true' : 'false');
+}
 
 export const DEFAULT_NOTIFICATION_PREFS = {
   memories: true,

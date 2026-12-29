@@ -1,4 +1,5 @@
 import { DeviceEventEmitter, Platform, NativeModules } from 'react-native';
+import * as Network from 'expo-network';
 import { enrichFileMetadata, scanIncrementalBackup } from './scanner';
 import { checkDeviceConnection, checkServerFiles, fetchServerUploadCache, postSyncSession, uploadFile } from './uploader';
 import { acquireSyncWakeLock, releaseSyncWakeLock } from './wakeLock';
@@ -8,6 +9,8 @@ import {
   clearSyncRuntimeState,
   getSyncPaused,
   getSyncInterval,
+  getWifiOnlySync,
+  getWakeLockEnabled,
   getSyncRuntimeState,
   setLastSyncTime,
   setSyncRuntimeState,
@@ -965,6 +968,28 @@ export async function performActualSync(onProgress, runOptions = {}) {
   const totalUploads = pending.length;
   let uploaded = 0;
   let uploadedBytes = 0;
+  const uploadStartedAt = Date.now();
+  const pendingBytesTotal = pending.reduce((sum, f) => sum + (Number(f.size) || 0), 0);
+  const extractFolder = (relPath) => {
+    const clean = String(relPath || '').replace(/\\/g, '/');
+    const idx = clean.lastIndexOf('/');
+    return idx > 0 ? clean.slice(0, idx) : '';
+  };
+  const buildTransferTelemetry = (relPath) => {
+    const elapsedSec = Math.max(0.25, (Date.now() - uploadStartedAt) / 1000);
+    const speedBytesPerSec = uploadedBytes > 0 ? Math.round(uploadedBytes / elapsedSec) : 0;
+    const remainingBytes = Math.max(0, pendingBytesTotal - uploadedBytes);
+    const etaSec = speedBytesPerSec > 0 && remainingBytes > 0
+      ? Math.round(remainingBytes / speedBytesPerSec)
+      : null;
+    return {
+      currentFolder: extractFolder(relPath),
+      uploadedBytes,
+      totalBytes: pendingBytesTotal,
+      speedBytesPerSec,
+      etaSec,
+    };
+  };
   let skipped = files.length - pending.length + snapshotSkipped;
   let completed = 0;
   let errors = 0;
@@ -993,7 +1018,11 @@ export async function performActualSync(onProgress, runOptions = {}) {
       if (!file) break;
 
       if (onProgress) {
-        await onProgress(completed, totalUploads, { phase: 'uploading', currentFile: file.relativePath });
+        await onProgress(completed, totalUploads, {
+          phase: 'uploading',
+          currentFile: file.relativePath,
+          ...buildTransferTelemetry(file.relativePath),
+        });
       }
 
       let countCompleted = true;
@@ -1067,7 +1096,11 @@ export async function performActualSync(onProgress, runOptions = {}) {
         if (countCompleted) {
           completed++;
           if (onProgress && !isForceStop() && !isAborted()) {
-            await onProgress(completed, totalUploads, { phase: 'uploading', currentFile: file.relativePath });
+            await onProgress(completed, totalUploads, {
+              phase: 'uploading',
+              currentFile: file.relativePath,
+              ...buildTransferTelemetry(file.relativePath),
+            });
           }
         }
         // Graceful stop: break immediately after the current file completes.
@@ -1203,6 +1236,22 @@ export async function runSync(onProgress, runOptions = {}) {
 
   try {
     if (isBackgroundFetch) {
+      const wifiOnly = await getWifiOnlySync().catch(() => false);
+      if (wifiOnly) {
+        try {
+          const net = await Network.getNetworkStateAsync();
+          const isUnmetered =
+            net.type === Network.NetworkStateType.WIFI ||
+            net.type === Network.NetworkStateType.ETHERNET;
+          if (!net.isConnected || !isUnmetered) {
+            console.log('[BackgroundTask] Sync skipped: Wi-Fi-only mode enabled.');
+            return emptySyncResult('wifi_only');
+          }
+        } catch {
+          // If network state probe fails, fail open so backups aren't silently broken.
+        }
+      }
+
       const ip = await getServerIp();
       if (!ip) {
         console.log('[BackgroundTask] Sync skipped: No server IP configured.');
@@ -1262,7 +1311,8 @@ export async function runSync(onProgress, runOptions = {}) {
     });
     await reportServerActivity('Scanning folders');
 
-    wakeLockAcquired = await acquireSyncWakeLock();
+    const shouldAcquireWakeLock = await getWakeLockEnabled().catch(() => true);
+    wakeLockAcquired = shouldAcquireWakeLock ? await acquireSyncWakeLock() : false;
     emitSyncStarted();
 
     let result;

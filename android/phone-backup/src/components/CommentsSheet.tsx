@@ -1,14 +1,15 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
-  Dimensions,
   FlatList,
   Platform,
+  Share,
   StyleSheet,
   Text,
   TextInput,
   TouchableOpacity,
   View,
+  useWindowDimensions,
 } from 'react-native';
 import { AppIcon } from '@/components/AppIcon';
 import { AppBottomSheet, ConfirmDialog, useToast } from '@/components/ui';
@@ -18,8 +19,6 @@ import { useModalKeyboardHeight } from '@/hooks/useKeyboardHeight';
 import { formatRelativeOrLocal } from '@/utils/dateFormat';
 import { hapticError, hapticLight, hapticSuccess } from '@/utils/haptics';
 import { addComment, deleteComment, getComments } from '../../downloader';
-
-const { height: SCREEN_H } = Dimensions.get('window');
 
 export type UnifiedComment = {
   id: number | string;
@@ -60,6 +59,7 @@ export function CommentsSheet({
 }: CommentsSheetProps) {
   const { colors } = useAppTheme();
   const { showToast } = useToast();
+  const { height: windowH } = useWindowDimensions();
   const { keyboardHeight } = useModalKeyboardHeight();
   const [comments, setComments] = useState<UnifiedComment[]>([]);
   const [loading, setLoading] = useState(false);
@@ -111,7 +111,14 @@ export function CommentsSheet({
       hapticSuccess();
     } catch {
       hapticError();
-      showToast({ type: 'error', message: 'Could not post comment. Check your connection.' });
+      showToast({
+        type: 'error',
+        message: 'Could not post comment. Check your connection.',
+        actionLabel: 'Retry',
+        onAction: () => {
+          void handleSend();
+        },
+      });
     } finally {
       setSending(false);
     }
@@ -144,8 +151,8 @@ export function CommentsSheet({
   const canDeleteComment = (c: UnifiedComment) => Boolean(c.can_delete || c.is_own || isOwner);
 
   const listMaxHeight = keyboardHeight > 0
-    ? Math.max(150, SCREEN_H - keyboardHeight - 230)
-    : SCREEN_H * 0.5;
+    ? Math.max(150, windowH - keyboardHeight - 230)
+    : Math.max(220, windowH * 0.5);
 
   return (
     <AppBottomSheet
@@ -200,7 +207,16 @@ export function CommentsSheet({
                       {formatRelativeOrLocal(c.created_at)}
                     </Text>
                   </View>
-                  <Text style={[styles.commentText, { color: colors.textSecondary }]}>{c.text}</Text>
+                  <TouchableOpacity
+                    activeOpacity={0.85}
+                    onLongPress={() => {
+                      hapticLight();
+                      void Share.share({ message: c.text });
+                    }}
+                    accessibilityHint="Long press to copy or share this comment"
+                  >
+                    <Text style={[styles.commentText, { color: colors.textSecondary }]}>{c.text}</Text>
+                  </TouchableOpacity>
                 </View>
                 {canDeleteComment(c) ? (
                   <TouchableOpacity

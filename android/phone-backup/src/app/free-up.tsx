@@ -1204,27 +1204,41 @@ export default function FreeUpScreen() {
               const f = item.raw as CandidateFile;
               const isSel = selected.has(fileKey(f));
               return (
-                <TouchableOpacity
-                  style={[
-                    styles.previewSelectToggle,
-                    isSel && { backgroundColor: colors.primary },
-                  ]}
-                  onPress={() => toggleFile(f)}
-                  accessibilityRole="checkbox"
-                  accessibilityState={{ checked: isSel }}
-                  accessibilityLabel={isSel ? 'Selected for cleanup' : 'Select to clean'}
-                >
-                  <AppIcon
-                    androidName={isSel ? 'check' : 'add'}
-                    iosName={isSel ? 'checkmark' : 'plus'}
-                    color={colors.white}
-                    size={16}
-                    fallback="✓"
-                  />
-                  <Text style={styles.previewSelectToggleText}>
-                    {isSel ? 'Selected for cleanup' : 'Select to clean'}
-                  </Text>
-                </TouchableOpacity>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: Spacing.two }}>
+                  <TouchableOpacity
+                    style={[
+                      styles.previewSelectToggle,
+                      isSel && { backgroundColor: colors.primary },
+                    ]}
+                    onPress={() => toggleFile(f)}
+                    accessibilityRole="checkbox"
+                    accessibilityState={{ checked: isSel }}
+                    accessibilityLabel={isSel ? 'Selected for cleanup' : 'Select to clean'}
+                  >
+                    <AppIcon
+                      androidName={isSel ? 'check' : 'add'}
+                      iosName={isSel ? 'checkmark' : 'plus'}
+                      color={colors.white}
+                      size={16}
+                      fallback="✓"
+                    />
+                    <Text style={styles.previewSelectToggleText}>
+                      {isSel ? 'Selected for cleanup' : 'Select to clean'}
+                    </Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={styles.previewSelectToggle}
+                    onPress={() => {
+                      setPreviewFile(null);
+                      router.push('/restore');
+                    }}
+                    accessibilityRole="button"
+                    accessibilityLabel="View backup copy on server"
+                  >
+                    <AppIcon androidName="cloud_done" iosName="checkmark.icloud" color={colors.white} size={15} />
+                    <Text style={styles.previewSelectToggleText}>View backup</Text>
+                  </TouchableOpacity>
+                </View>
               );
             }}
             renderCustomMedia={(item, isActive) => {

@@ -13,6 +13,20 @@ import { AppColors, Radius, Shadows, TextScale } from '@/constants/theme';
 import { AppIcon } from '@/components/AppIcon';
 import { useAppTheme } from '@/hooks/use-app-theme';
 
+let GlassViewComp: React.ComponentType<any> | null = null;
+let glassAvailable = false;
+try {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const ge = require('expo-glass-effect');
+  if (ge?.GlassView && typeof ge?.isLiquidGlassAvailable === 'function' && ge.isLiquidGlassAvailable()) {
+    GlassViewComp = ge.GlassView;
+    glassAvailable = true;
+  }
+} catch {
+  GlassViewComp = null;
+  glassAvailable = false;
+}
+
 type TabIconProps = {
   /** Android Material icon name for inactive state */
   androidName: string;
@@ -121,7 +135,12 @@ export default function TabsLayout() {
         tabBarHideOnKeyboard: true,
         animation: 'fade',
         tabBarStyle: styles.tabBar,
-        tabBarBackground: () => <View style={styles.tabBarBg} />,
+        tabBarBackground: () =>
+          glassAvailable && GlassViewComp ? (
+            <GlassViewComp glassEffectStyle="regular" style={styles.tabBarBgGlass} />
+          ) : (
+            <View style={styles.tabBarBg} />
+          ),
         tabBarLabelStyle: styles.tabLabel,
         tabBarActiveTintColor: colors.primary,
         tabBarInactiveTintColor: colors.textSecondary,
@@ -245,6 +264,13 @@ const createStyles = (colors: AppColors, bottomInset: number) =>
       flex: 1,
       borderRadius: Radius.xxl,
       backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.surfaceBorder,
+    },
+    tabBarBgGlass: {
+      flex: 1,
+      borderRadius: Radius.xxl,
+      overflow: 'hidden',
       borderWidth: 1,
       borderColor: colors.surfaceBorder,
     },

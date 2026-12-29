@@ -64,6 +64,30 @@ function formatRelativeTime(ts: number | null): string {
   });
 }
 
+function formatEtaShort(sec: number): string {
+  if (!Number.isFinite(sec) || sec <= 0) return '';
+  if (sec < 60) return `${Math.ceil(sec)}s left`;
+  const mins = Math.floor(sec / 60);
+  if (mins < 60) return `${mins}m ${sec % 60}s left`;
+  const hrs = Math.floor(mins / 60);
+  return `${hrs}h ${mins % 60}m left`;
+}
+
+function formatTransferTelemetry(detail: any): string {
+  const parts: string[] = [];
+  const folder = typeof detail?.currentFolder === 'string' ? detail.currentFolder.split('/').pop() : '';
+  if (folder) parts.push(folder);
+  const speed = Number(detail?.speedBytesPerSec || 0);
+  if (speed > 0) {
+    parts.push(`${(speed / (1024 * 1024)).toFixed(speed >= 10 * 1024 * 1024 ? 1 : 2)} MB/s`);
+  }
+  const eta = Number(detail?.etaSec);
+  if (Number.isFinite(eta) && eta > 0) {
+    parts.push(formatEtaShort(eta));
+  }
+  return parts.join(' · ');
+}
+
 function applyProgressUpdate(
   current: number,
   total: number,
@@ -146,12 +170,17 @@ function applyProgressUpdate(
   setters.setUploaded(current);
   setters.setTotal(total);
   setters.setProgress(total > 0 ? Math.round((current / total) * 100) : 0);
+  const telemetry = formatTransferTelemetry(detail);
   if (detail?.currentFile && current < total) {
     const name = detail.currentFile.split('/').pop() || detail.currentFile;
-    setters.setStatusMessage(`Uploading ${name}`);
+    setters.setStatusMessage(telemetry ? `Uploading ${name}\n${telemetry}` : `Uploading ${name}`);
   } else if (total > 0) {
     const remaining = Math.max(total - current, 0);
-    setters.setStatusMessage(`${current}/${total} uploaded - ${remaining} remaining`);
+    setters.setStatusMessage(
+      telemetry
+        ? `${current}/${total} uploaded - ${remaining} remaining\n${telemetry}`
+        : `${current}/${total} uploaded - ${remaining} remaining`
+    );
   }
 }
 

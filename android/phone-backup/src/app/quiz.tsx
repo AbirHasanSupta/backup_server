@@ -6,7 +6,7 @@ import { useRouter, useFocusEffect } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as FileSystem from 'expo-file-system';
 
-import { AppColors, Spacing, Radius, TextScale } from '@/constants/theme';
+import { Colors, AppColors, Spacing, Radius, TextScale } from '@/constants/theme';
 import { AppIcon } from '@/components/AppIcon';
 import { useToast } from '@/components/ui';
 import { ShareModal } from '@/components/ShareModal';
@@ -67,6 +67,7 @@ export default function QuizScreen() {
   const [score, setScore] = useState(0);
   const [streak, setStreak] = useState(0);
   const [bestStreak, setBestStreak] = useState(0);
+  const [roundCount, setRoundCount] = useState<5 | 10 | 15>(10);
   const [answers, setAnswers] = useState<(number | null)[]>([]);
   const [selectedYear, setSelectedYear] = useState<number | null>(null);
   const [answerState, setAnswerState] = useState<AnswerState>('unanswered');
@@ -90,7 +91,7 @@ export default function QuizScreen() {
   }, []);
 
 
-  const loadRound = useCallback(async () => {
+  const loadRound = useCallback(async (countOverride?: 5 | 10 | 15) => {
     cancelCapture();
     setLoading(true);
     setError(null);
@@ -102,10 +103,11 @@ export default function QuizScreen() {
     setAnswers([]);
     setSelectedYear(null);
     setAnswerState('unanswered');
+    const targetCount = countOverride ?? roundCount;
     try {
       const cfg = await getConfig();
       setServerConfig(cfg);
-      const res = await getQuizRound(10);
+      const res = await getQuizRound(targetCount, { mediaType: 'photo' });
       if (!res?.items || res.items.length === 0) {
         setError('Not enough dated photos yet to play — keep backing up!');
         setItems([]);
@@ -117,7 +119,7 @@ export default function QuizScreen() {
     } finally {
       setLoading(false);
     }
-  }, [cancelCapture]);
+  }, [cancelCapture, roundCount]);
 
   const startNewRound = useCallback(() => {
     skipNextFocusLoadRef.current = true;
@@ -323,40 +325,66 @@ export default function QuizScreen() {
           accessibilityRole="button"
           accessibilityLabel="Close quiz"
         >
-          <AppIcon androidName="close" iosName="xmark" color="#fff" size={22} />
+          <AppIcon androidName="close" iosName="xmark" color={Colors.onMedia} size={22} />
         </TouchableOpacity>
         <Text style={styles.headerTitle}>Guess the Year</Text>
-        {!finished && items.length > 0 ? (
-          <View style={styles.headerPillsRow}>
-            {streak >= 2 && (
-              <View style={styles.streakPill} accessible accessibilityLabel={`${streak} correct in a row`}>
-                <AppIcon androidName="local_fire_department" iosName="flame.fill" color={colors.accentAmber} size={13} />
-                <Text style={[styles.streakPillText, { color: colors.accentAmber }]}>{streak}</Text>
-              </View>
-            )}
-            <Text style={styles.scorePill}>{score} / {items.length}</Text>
-          </View>
-        ) : (
-          <View style={{ width: 40 }} />
-        )}
+        <View style={styles.headerPillsRow}>
+          {([5, 10, 15] as const).map((cnt) => {
+            const active = roundCount === cnt;
+            return (
+              <TouchableOpacity
+                key={cnt}
+                onPress={() => {
+                  if (roundCount === cnt || sharing) return;
+                  hapticLight();
+                  setRoundCount(cnt);
+                  void loadRound(cnt);
+                }}
+                style={[
+                  styles.scorePill,
+                  active && { backgroundColor: colors.primary },
+                  { paddingHorizontal: 8, paddingVertical: 4 },
+                ]}
+                accessibilityRole="button"
+                accessibilityState={{ selected: active }}
+                accessibilityLabel={`${cnt} questions per round`}
+              >
+                <Text style={{ color: active ? colors.white : colors.onMediaMuted, fontSize: 11, fontWeight: '800' }}>
+                  {cnt}Q
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+          {!finished && items.length > 0 ? (
+            <>
+              {streak >= 2 && (
+                <View style={styles.streakPill} accessible accessibilityLabel={`${streak} correct in a row`}>
+                  <AppIcon androidName="local_fire_department" iosName="flame.fill" color={colors.accentAmber} size={13} />
+                  <Text style={[styles.streakPillText, { color: colors.accentAmber }]}>{streak}</Text>
+                </View>
+              )}
+              <Text style={styles.scorePill}>{score} / {items.length}</Text>
+            </>
+          ) : null}
+        </View>
       </View>
 
       {loading ? (
         <View style={styles.centered}>
-          <ActivityIndicator size="large" color="#fff" />
+          <ActivityIndicator size="large" color={Colors.onMedia} />
           <Text style={styles.loadingText}>Picking photos…</Text>
         </View>
       ) : error ? (
         <View style={styles.centered}>
-          <AppIcon androidName="image_not_supported" iosName="exclamationmark.triangle" color="#fff" size={44} />
+          <AppIcon androidName="image_not_supported" iosName="exclamationmark.triangle" color={Colors.onMedia} size={44} />
           <Text style={styles.errorText}>{error}</Text>
           <TouchableOpacity
             style={styles.playAgainBtn}
-            onPress={loadRound}
+            onPress={() => void loadRound()}
             accessibilityRole="button"
             accessibilityLabel="Try loading quiz again"
           >
-            <AppIcon androidName="replay" iosName="arrow.clockwise" color="#fff" size={18} />
+            <AppIcon androidName="replay" iosName="arrow.clockwise" color={Colors.onMedia} size={18} />
             <Text style={styles.playAgainText}>Try Again</Text>
           </TouchableOpacity>
         </View>
@@ -384,10 +412,10 @@ export default function QuizScreen() {
             accessibilityLabel="Share quiz score to feed"
           >
             {sharing ? (
-              <ActivityIndicator color="#fff" size="small" />
+              <ActivityIndicator color={Colors.onMedia} size="small" />
             ) : (
               <>
-                <AppIcon androidName="share" iosName="square.and.arrow.up" color="#fff" size={18} />
+                <AppIcon androidName="share" iosName="square.and.arrow.up" color={Colors.onMedia} size={18} />
                 <Text style={styles.playAgainText}>Share to Feed</Text>
               </>
             )}
@@ -399,7 +427,7 @@ export default function QuizScreen() {
             accessibilityRole="button"
             accessibilityLabel="Play another quiz round"
           >
-            <AppIcon androidName="replay" iosName="arrow.clockwise" color="#fff" size={18} />
+            <AppIcon androidName="replay" iosName="arrow.clockwise" color={Colors.onMedia} size={18} />
             <Text style={styles.playAgainText}>Play Again</Text>
           </TouchableOpacity>
         </View>
@@ -490,7 +518,7 @@ export default function QuizScreen() {
                   accessibilityLabel={roundIdx + 1 >= items.length ? 'See final score' : 'Next question'}
                 >
                   <Text style={styles.nextBtnText}>{roundIdx + 1 >= items.length ? 'See Score' : 'Next'}</Text>
-                  <AppIcon androidName="arrow_forward" iosName="arrow.right" color="#000" size={16} />
+                  <AppIcon androidName="arrow_forward" iosName="arrow.right" color={Colors.mediaBg} size={16} />
                 </TouchableOpacity>
               </Animated.View>
             );
@@ -500,7 +528,7 @@ export default function QuizScreen() {
 
       {sharing ? (
         <Animated.View entering={FadeIn.duration(160)} style={styles.sharingOverlay}>
-          <ActivityIndicator size="large" color="#fff" />
+          <ActivityIndicator size="large" color={Colors.onMedia} />
           <Text style={styles.sharingText}>Preparing {items.length + 1} result cards…</Text>
           <TouchableOpacity
             style={styles.cancelShareBtn}
@@ -531,7 +559,7 @@ export default function QuizScreen() {
 
 const createStyles = (colors: AppColors, insets: any) =>
   StyleSheet.create({
-    root: { flex: 1, backgroundColor: '#000' },
+    root: { flex: 1, backgroundColor: Colors.mediaBg },
     header: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -545,7 +573,7 @@ const createStyles = (colors: AppColors, insets: any) =>
       alignItems: 'center', justifyContent: 'center',
       backgroundColor: 'rgba(255,255,255,0.12)',
     },
-    headerTitle: { color: '#fff', fontSize: TextScale.lg, fontWeight: '800' },
+    headerTitle: { color: Colors.onMedia, fontSize: TextScale.lg, fontWeight: '800' },
     headerPillsRow: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -567,7 +595,7 @@ const createStyles = (colors: AppColors, insets: any) =>
       fontWeight: '800',
     },
     scorePill: {
-      color: '#fff', fontSize: TextScale.sm, fontWeight: '800',
+      color: Colors.onMedia, fontSize: TextScale.sm, fontWeight: '800',
       backgroundColor: 'rgba(255,255,255,0.12)',
       paddingHorizontal: Spacing.three, paddingVertical: 6,
       borderRadius: Radius.full,
@@ -578,7 +606,7 @@ const createStyles = (colors: AppColors, insets: any) =>
     loadingText: { marginTop: Spacing.three, color: 'rgba(255,255,255,0.8)', fontSize: TextScale.sm, fontWeight: '600' },
     errorText: { marginTop: Spacing.three, color: 'rgba(255,255,255,0.85)', fontSize: TextScale.sm, textAlign: 'center', maxWidth: 280, lineHeight: 20 },
 
-    finishedScore: { fontSize: 48, fontWeight: '900', color: '#fff', marginTop: Spacing.four },
+    finishedScore: { fontSize: 48, fontWeight: '900', color: Colors.onMedia, marginTop: Spacing.four },
     finishedLabel: { fontSize: TextScale.base, color: 'rgba(255,255,255,0.75)', marginTop: Spacing.two, textAlign: 'center' },
     bestStreakBadge: {
       flexDirection: 'row',
@@ -614,7 +642,7 @@ const createStyles = (colors: AppColors, insets: any) =>
       borderRadius: Radius.full,
       marginTop: Spacing.three,
     },
-    playAgainText: { color: '#fff', fontWeight: '700', fontSize: TextScale.sm },
+    playAgainText: { color: Colors.onMedia, fontWeight: '700', fontSize: TextScale.sm },
 
     sharingOverlay: {
       ...StyleSheet.absoluteFill,
@@ -639,7 +667,7 @@ const createStyles = (colors: AppColors, insets: any) =>
       flex: 1,
       borderRadius: Radius.xl,
       overflow: 'hidden',
-      backgroundColor: '#111',
+      backgroundColor: Colors.mediaBg,
       marginBottom: Spacing.five,
     },
     quizImage: { width: '100%', height: '100%' },
@@ -647,7 +675,7 @@ const createStyles = (colors: AppColors, insets: any) =>
       ...StyleSheet.absoluteFill,
       alignItems: 'center',
       justifyContent: 'center',
-      backgroundColor: '#111',
+      backgroundColor: Colors.mediaBg,
       gap: Spacing.two,
     },
     cancelShareBtn: {
@@ -664,7 +692,7 @@ const createStyles = (colors: AppColors, insets: any) =>
       fontWeight: '700',
     },
 
-    prompt: { color: '#fff', fontSize: TextScale.base, fontWeight: '700', textAlign: 'center', marginBottom: Spacing.four },
+    prompt: { color: Colors.onMedia, fontSize: TextScale.base, fontWeight: '700', textAlign: 'center', marginBottom: Spacing.four },
 
     optionsGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.three, justifyContent: 'center' },
     optionBtn: {
@@ -678,7 +706,7 @@ const createStyles = (colors: AppColors, insets: any) =>
     },
     optionBtnCorrect: { backgroundColor: 'rgba(34,197,94,0.35)', borderColor: colors.success },
     optionBtnWrong: { backgroundColor: 'rgba(239,68,68,0.35)', borderColor: colors.error },
-    optionText: { color: '#fff', fontSize: TextScale.lg, fontWeight: '800' },
+    optionText: { color: Colors.onMedia, fontSize: TextScale.lg, fontWeight: '800' },
 
     feedbackRow: {
       marginTop: Spacing.five,
@@ -692,9 +720,9 @@ const createStyles = (colors: AppColors, insets: any) =>
     feedbackDate: { fontSize: TextScale.xs, color: 'rgba(255,255,255,0.6)', fontWeight: '500' },
     nextBtn: {
       flexDirection: 'row', alignItems: 'center', gap: 6,
-      backgroundColor: '#fff',
+      backgroundColor: Colors.white,
       paddingHorizontal: Spacing.six, paddingVertical: Spacing.three,
       borderRadius: Radius.full,
     },
-    nextBtnText: { color: '#000', fontWeight: '800', fontSize: TextScale.sm },
+    nextBtnText: { color: Colors.mediaBg, fontWeight: '800', fontSize: TextScale.sm },
   });

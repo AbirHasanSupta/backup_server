@@ -22,10 +22,10 @@ import * as FileSystem from 'expo-file-system/legacy';
 import * as MediaLibrary from 'expo-media-library/legacy';
 import * as Sharing from 'expo-sharing';
 
-import { AppColors, Spacing, Radius, TextScale, BottomTabInset } from '@/constants/theme';
+import { Colors, AppColors, Spacing, Radius, TextScale, BottomTabInset } from '@/constants/theme';
 import { AppIcon } from '@/components/AppIcon';
 import { AnimatedPressable } from '@/components/AnimatedPressable';
-import { AppBottomSheet, GradientScrim, useToast } from '@/components/ui';
+import { AppBottomSheet, GradientScrim, Skeleton, useToast } from '@/components/ui';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { sanitizeErrorMessage } from '@/utils/errorUtils';
 import { hapticLight, hapticMedium, hapticSelection, hapticSuccess, hapticError } from '@/utils/haptics';
@@ -1051,7 +1051,11 @@ export default function MemoriesScreen() {
 
         {loading && !data ? (
           <View style={styles.listLoadingBlock}>
-            <ActivityIndicator size="large" color={colors.primary} />
+            <Skeleton height={210} borderRadius={Radius.xxl} style={{ width: '100%', marginBottom: Spacing.three }} />
+            <View style={{ flexDirection: 'row', gap: Spacing.three, width: '100%' }}>
+              <Skeleton height={120} borderRadius={Radius.xl} style={{ flex: 1 }} />
+              <Skeleton height={120} borderRadius={Radius.xl} style={{ flex: 1 }} />
+            </View>
             <Text style={styles.loadingText}>Finding your memories…</Text>
           </View>
         ) : error && !data ? (
@@ -1146,7 +1150,7 @@ export default function MemoriesScreen() {
                         }}
                         hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                       >
-                        <AppIcon androidName="share" iosName="square.and.arrow.up" color="#fff" size={14} />
+                        <AppIcon androidName="share" iosName="square.and.arrow.up" color={Colors.onMedia} size={14} />
                         <Text style={styles.rewindBtnText}>Share</Text>
                       </TouchableOpacity>
                     )}
@@ -1217,7 +1221,7 @@ export default function MemoriesScreen() {
                           }}
                           hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
                         >
-                          <AppIcon androidName="share" iosName="square.and.arrow.up" color="#fff" size={15} />
+                          <AppIcon androidName="share" iosName="square.and.arrow.up" color={Colors.onMedia} size={15} />
                         </TouchableOpacity>
                       )}
                     </View>
@@ -1284,7 +1288,7 @@ export default function MemoriesScreen() {
             {/* Pause visual indicator */}
             {isPaused && (
               <View style={styles.pausedPill} pointerEvents="none">
-                <AppIcon androidName="pause" iosName="pause.fill" color="#FFFFFF" size={14} />
+                <AppIcon androidName="pause" iosName="pause.fill" color={Colors.onMedia} size={14} />
                 <Text style={styles.pausedPillText}>Paused</Text>
               </View>
             )}
@@ -1332,7 +1336,7 @@ export default function MemoriesScreen() {
                   accessibilityRole="button"
                   accessibilityLabel="Close memory story"
                 >
-                  <AppIcon androidName="close" iosName="xmark" color="#fff" size={24} />
+                  <AppIcon androidName="close" iosName="xmark" color={Colors.onMedia} size={24} />
                 </TouchableOpacity>
               </View>
             </View>
@@ -1346,7 +1350,7 @@ export default function MemoriesScreen() {
                 accessibilityRole="button"
                 accessibilityLabel="Share memory to feed"
               >
-                <AppIcon androidName="share" iosName="square.and.arrow.up" color="#fff" size={20} />
+                <AppIcon androidName="share" iosName="square.and.arrow.up" color={Colors.onMedia} size={20} />
                 <Text style={styles.saveBtnText}>Share</Text>
               </TouchableOpacity>
               <TouchableOpacity
@@ -1357,10 +1361,10 @@ export default function MemoriesScreen() {
                 accessibilityLabel="Save memory to device gallery"
               >
                 {savingItem ? (
-                  <ActivityIndicator size="small" color="#fff" />
+                  <ActivityIndicator size="small" color={Colors.onMedia} />
                 ) : (
                   <>
-                    <AppIcon androidName="download" iosName="arrow.down.circle" color="#fff" size={20} />
+                    <AppIcon androidName="download" iosName="arrow.down.circle" color={Colors.onMedia} size={20} />
                     <Text style={styles.saveBtnText}>Save to Device</Text>
                   </>
                 )}
@@ -1382,20 +1386,20 @@ export default function MemoriesScreen() {
 
           {flashbackLoading ? (
             <View style={styles.centered}>
-              <ActivityIndicator size="large" color="#fff" />
-              <Text style={[styles.loadingText, { color: '#fff' }]}>Finding a surprise memory…</Text>
+              <ActivityIndicator size="large" color={Colors.onMedia} />
+              <Text style={[styles.loadingText, { color: Colors.onMedia }]}>Finding a surprise memory…</Text>
               <TouchableOpacity style={[styles.closeBtn, { marginTop: Spacing.six }]} onPress={closeFlashback}>
-                <AppIcon androidName="close" iosName="xmark" color="#fff" size={24} />
+                <AppIcon androidName="close" iosName="xmark" color={Colors.onMedia} size={24} />
               </TouchableOpacity>
             </View>
           ) : flashbackError || !flashbackItem ? (
             <View style={styles.centered}>
-              <AppIcon androidName="auto_awesome" iosName="sparkles" color="#fff" size={40} />
-              <Text style={[styles.errorSubtext, { color: '#fff', marginTop: Spacing.three }]}>
+              <AppIcon androidName="auto_awesome" iosName="sparkles" color={Colors.onMedia} size={40} />
+              <Text style={[styles.errorSubtext, { color: Colors.onMedia, marginTop: Spacing.three }]}>
                 {flashbackError || 'No flashback available yet.'}
               </Text>
               <TouchableOpacity style={[styles.closeBtn, { marginTop: Spacing.six }]} onPress={closeFlashback}>
-                <AppIcon androidName="close" iosName="xmark" color="#fff" size={24} />
+                <AppIcon androidName="close" iosName="xmark" color={Colors.onMedia} size={24} />
               </TouchableOpacity>
             </View>
           ) : (
@@ -1443,7 +1447,7 @@ export default function MemoriesScreen() {
                     }}
                     hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
                   >
-                    <AppIcon androidName="close" iosName="xmark" color="#fff" size={24} />
+                    <AppIcon androidName="close" iosName="xmark" color={Colors.onMedia} size={24} />
                   </TouchableOpacity>
                 </View>
               </View>
@@ -1457,7 +1461,7 @@ export default function MemoriesScreen() {
                     activeOpacity={0.8}
                     accessibilityLabel="Previous"
                   >
-                    <AppIcon androidName="arrow_back" iosName="arrow.left" color="#fff" size={20} />
+                    <AppIcon androidName="arrow_back" iosName="arrow.left" color={Colors.onMedia} size={20} />
                   </TouchableOpacity>
                 )}
                 <TouchableOpacity
@@ -1467,14 +1471,14 @@ export default function MemoriesScreen() {
                   activeOpacity={0.8}
                   accessibilityLabel="Next surprise"
                 >
-                  <AppIcon androidName="shuffle" iosName="shuffle" color="#fff" size={20} />
+                  <AppIcon androidName="shuffle" iosName="shuffle" color={Colors.onMedia} size={20} />
                 </TouchableOpacity>
                 <TouchableOpacity
                   style={styles.flashbackIconBtn}
                   onPress={() => { setShareItem(flashbackItem); setShareItems([]); setShareKind('flashback'); setShareTitle(flashbackItem?.capture_time ? formatCaptureDate(flashbackItem.capture_time) : 'A flashback'); setShareVisible(true); }}
                   accessibilityLabel="Share to feed"
                 >
-                  <AppIcon androidName="share" iosName="square.and.arrow.up" color="#fff" size={20} />
+                  <AppIcon androidName="share" iosName="square.and.arrow.up" color={Colors.onMedia} size={20} />
                 </TouchableOpacity>
                 <TouchableOpacity
                   style={styles.flashbackIconBtn}
@@ -1483,9 +1487,9 @@ export default function MemoriesScreen() {
                   accessibilityLabel="Save to device"
                 >
                   {flashbackSaving ? (
-                    <ActivityIndicator size="small" color="#fff" />
+                    <ActivityIndicator size="small" color={Colors.onMedia} />
                   ) : (
-                    <AppIcon androidName="download" iosName="arrow.down.circle" color="#fff" size={20} />
+                    <AppIcon androidName="download" iosName="arrow.down.circle" color={Colors.onMedia} size={20} />
                   )}
                 </TouchableOpacity>
               </View>
@@ -1513,8 +1517,8 @@ export default function MemoriesScreen() {
             <View style={styles.centered}>
               {(rewindStatus === 'checking' || rewindStatus === 'generating') && (
                 <>
-                  <ActivityIndicator size="large" color="#fff" />
-                  <Text style={[styles.loadingText, { color: '#fff' }]}>
+                  <ActivityIndicator size="large" color={Colors.onMedia} />
+                  <Text style={[styles.loadingText, { color: Colors.onMedia }]}>
                     {rewindStatus === 'checking'
                       ? 'Checking your reel…'
                       : `Building your Rewind Reel…${rewindElapsedSec > 0 ? ` ${rewindElapsedSec}s` : ''}`}
@@ -1528,16 +1532,16 @@ export default function MemoriesScreen() {
               )}
               {rewindStatus === 'none' && (
                 <>
-                  <AppIcon androidName="movie" iosName="film" color="#fff" size={40} />
-                  <Text style={[styles.errorSubtext, { color: '#fff', marginTop: Spacing.three }]}>
+                  <AppIcon androidName="movie" iosName="film" color={Colors.onMedia} size={40} />
+                  <Text style={[styles.errorSubtext, { color: Colors.onMedia, marginTop: Spacing.three }]}>
                     Not enough photos from {rewindMonth ? `${MONTH_NAMES[rewindMonth - 1]} ` : ''}{rewindYear} yet to build a reel.
                   </Text>
                 </>
               )}
               {rewindStatus === 'error' && (
                 <>
-                  <AppIcon androidName="cloud_off" iosName="wifi.slash" color="#fff" size={40} />
-                  <Text style={[styles.errorSubtext, { color: '#fff', marginTop: Spacing.three }]}>
+                  <AppIcon androidName="cloud_off" iosName="wifi.slash" color={Colors.onMedia} size={40} />
+                  <Text style={[styles.errorSubtext, { color: Colors.onMedia, marginTop: Spacing.three }]}>
                     Could not build the reel right now.
                   </Text>
                   {rewindYear != null && (
@@ -1571,7 +1575,7 @@ export default function MemoriesScreen() {
                 accessibilityRole="button"
                 accessibilityLabel="Close Rewind Reel"
               >
-                <AppIcon androidName="close" iosName="xmark" color="#fff" size={24} />
+                <AppIcon androidName="close" iosName="xmark" color={Colors.onMedia} size={24} />
               </TouchableOpacity>
             </View>
           </View>
@@ -1585,10 +1589,10 @@ export default function MemoriesScreen() {
                 disabled={rewindSharing}
               >
                 {rewindSharing ? (
-                  <ActivityIndicator size="small" color="#fff" />
+                  <ActivityIndicator size="small" color={Colors.onMedia} />
                 ) : (
                   <>
-                    <AppIcon androidName="share" iosName="square.and.arrow.up" color="#fff" size={18} />
+                    <AppIcon androidName="share" iosName="square.and.arrow.up" color={Colors.onMedia} size={18} />
                     <Text style={styles.saveBtnText}>Share</Text>
                   </>
                 )}
@@ -1612,7 +1616,7 @@ export default function MemoriesScreen() {
                   setShareVisible(true);
                 }}
               >
-                <AppIcon androidName="post_add" iosName="square.and.arrow.up.on.square" color="#fff" size={18} />
+                <AppIcon androidName="post_add" iosName="square.and.arrow.up.on.square" color={Colors.onMedia} size={18} />
                 <Text style={styles.saveBtnText}>Feed</Text>
               </TouchableOpacity>
               <TouchableOpacity
@@ -1621,10 +1625,10 @@ export default function MemoriesScreen() {
                 disabled={rewindSaving}
               >
                 {rewindSaving ? (
-                  <ActivityIndicator size="small" color="#fff" />
+                  <ActivityIndicator size="small" color={Colors.onMedia} />
                 ) : (
                   <>
-                    <AppIcon androidName="download" iosName="arrow.down.circle" color="#fff" size={18} />
+                    <AppIcon androidName="download" iosName="arrow.down.circle" color={Colors.onMedia} size={18} />
                     <Text style={styles.saveBtnText}>Save</Text>
                   </>
                 )}
@@ -1808,7 +1812,7 @@ export default function MemoriesScreen() {
               }}
               accessibilityRole="button"
             >
-              <AppIcon androidName="play_arrow" iosName="play.fill" color="#fff" size={20} />
+              <AppIcon androidName="play_arrow" iosName="play.fill" color={Colors.onMedia} size={20} />
               <Text style={styles.pickerPlayBtnText}>
                 {pickerType === 'monthly'
                   ? `Play ${MONTH_NAMES[pickerMonth - 1]} ${pickerYear} Recap`
@@ -1855,7 +1859,7 @@ function StoryVideoPlayer({
   if (!expoVideoModule) {
     return (
       <View style={styles.videoFallbackContainer}>
-        <AppIcon androidName="videocam" iosName="video" color="#fff" size={48} />
+        <AppIcon androidName="videocam" iosName="video" color={Colors.onMedia} size={48} />
         <Text style={styles.videoFallbackText}>Video Playback Unavailable</Text>
       </View>
     );
@@ -1967,7 +1971,7 @@ function NativeStoryVideoPlayer({
         <AppIcon
           androidName={muted ? 'volume_off' : 'volume_up'}
           iosName={muted ? 'speaker.slash.fill' : 'speaker.wave.2.fill'}
-          color="#FFFFFF"
+          color={Colors.onMedia}
           size={20}
         />
       </TouchableOpacity>
@@ -1979,7 +1983,7 @@ function RewindVideoPlayer({ uri, styles }: { uri: string; styles: any }) {
   if (!expoVideoModule) {
     return (
       <View style={styles.videoFallbackContainer}>
-        <AppIcon androidName="videocam" iosName="video" color="#fff" size={48} />
+        <AppIcon androidName="videocam" iosName="video" color={Colors.onMedia} size={48} />
         <Text style={styles.videoFallbackText}>Video Playback Unavailable</Text>
       </View>
     );
@@ -2059,7 +2063,7 @@ function NativeRewindVideoPlayer({
       />
       {paused && (
         <View style={styles.pausedPill} pointerEvents="none">
-          <AppIcon androidName="pause" iosName="pause.fill" color="#FFFFFF" size={14} />
+          <AppIcon androidName="pause" iosName="pause.fill" color={Colors.onMedia} size={14} />
           <Text style={styles.pausedPillText}>Paused</Text>
         </View>
       )}
@@ -2080,7 +2084,7 @@ function NativeRewindVideoPlayer({
           style={{
             height: '100%',
             width: `${Math.round(rewindProgress * 100)}%`,
-            backgroundColor: '#FFFFFF',
+            backgroundColor: Colors.white,
           }}
         />
       </View>
@@ -2094,7 +2098,7 @@ function NativeRewindVideoPlayer({
         <AppIcon
           androidName={muted ? 'volume_off' : 'volume_up'}
           iosName={muted ? 'speaker.slash.fill' : 'speaker.wave.2.fill'}
-          color="#FFFFFF"
+          color={Colors.onMedia}
           size={20}
         />
       </TouchableOpacity>
@@ -2158,7 +2162,7 @@ const createStyles = (colors: AppColors, insets: any) =>
       backgroundColor: colors.primary,
       borderRadius: Radius.md,
     },
-    retryBtnText: { color: '#fff', fontWeight: '700', fontSize: TextScale.sm },
+    retryBtnText: { color: Colors.onMedia, fontWeight: '700', fontSize: TextScale.sm },
 
     emptyIconBg: {
       width: 80,
@@ -2260,7 +2264,7 @@ const createStyles = (colors: AppColors, insets: any) =>
       borderWidth: 1,
       borderColor: 'rgba(255,255,255,0.35)',
     },
-    rewindBtnText: { color: '#fff', fontWeight: '700', fontSize: TextScale.xs },
+    rewindBtnText: { color: Colors.onMedia, fontWeight: '700', fontSize: TextScale.xs },
     stackLayer: {
       position: 'absolute',
       left: 12,
@@ -2310,9 +2314,9 @@ const createStyles = (colors: AppColors, insets: any) =>
       borderRadius: Radius.sm,
       backgroundColor: 'rgba(0,0,0,0.6)',
     },
-    cardBadgeText: { color: '#fff', fontWeight: '800', fontSize: TextScale.xs },
+    cardBadgeText: { color: Colors.onMedia, fontWeight: '800', fontSize: TextScale.xs },
     cardTextContainer: { gap: 2 },
-    cardYearsAgo: { color: '#fff', fontSize: TextScale.xl, fontWeight: '900', letterSpacing: -0.5 },
+    cardYearsAgo: { color: Colors.onMedia, fontSize: TextScale.xl, fontWeight: '900', letterSpacing: -0.5 },
     cardCountText: { color: 'rgba(255,255,255,0.85)', fontSize: TextScale.xs, fontWeight: '600' },
 
     historyRow: { paddingHorizontal: Spacing.five, gap: DAY_CARD_GAP },
@@ -2371,12 +2375,12 @@ const createStyles = (colors: AppColors, insets: any) =>
       alignItems: 'center',
       justifyContent: 'center',
     },
-    dayCardCountBadgeText: { color: '#fff', fontWeight: '800', fontSize: TextScale.xs },
-    dayCardLabel: { color: '#fff', fontWeight: '800', fontSize: TextScale.sm },
+    dayCardCountBadgeText: { color: Colors.onMedia, fontWeight: '800', fontSize: TextScale.xs },
+    dayCardLabel: { color: Colors.onMedia, fontWeight: '800', fontSize: TextScale.sm },
     dayCardDate: { color: 'rgba(255,255,255,0.85)', fontWeight: '600', fontSize: TextScale.xs, marginTop: 1 },
 
     /* Story Modal Styles */
-    storyContainer: { flex: 1, backgroundColor: '#000', alignItems: 'center', justifyContent: 'center' },
+    storyContainer: { flex: 1, backgroundColor: Colors.mediaBg, alignItems: 'center', justifyContent: 'center' },
     storyMedia: { flex: 1, width: '100%', height: '100%' },
     touchAreaContainer: {
       ...StyleSheet.absoluteFill,
@@ -2411,13 +2415,13 @@ const createStyles = (colors: AppColors, insets: any) =>
       zIndex: 25,
     },
     pausedPillText: {
-      color: '#FFFFFF',
+      color: Colors.onMedia,
       fontSize: TextScale.xs,
       fontWeight: '700',
     },
     segmentContainer: { flexDirection: 'row', gap: 4, marginBottom: Spacing.three },
     segmentTrack: { flex: 1, height: 3, borderRadius: 1.5, backgroundColor: 'rgba(255,255,255,0.3)', overflow: 'hidden' },
-    segmentFill: { height: '100%', backgroundColor: '#fff' },
+    segmentFill: { height: '100%', backgroundColor: Colors.white },
 
     storyHeaderRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingBottom: Spacing.three },
     storyHeaderInfo: { gap: 2 },
@@ -2429,8 +2433,8 @@ const createStyles = (colors: AppColors, insets: any) =>
       backgroundColor: 'rgba(255,255,255,0.2)',
       marginBottom: 2,
     },
-    storyDayPillText: { color: '#fff', fontWeight: '700', fontSize: TextScale.xs },
-    storyYearTitle: { color: '#fff', fontWeight: '800', fontSize: TextScale.md },
+    storyDayPillText: { color: Colors.onMedia, fontWeight: '700', fontSize: TextScale.xs },
+    storyYearTitle: { color: Colors.onMedia, fontWeight: '800', fontSize: TextScale.md },
     storySourceSub: { color: 'rgba(255,255,255,0.75)', fontSize: TextScale.xs, fontWeight: '500' },
     storyCaptureDate: { color: 'rgba(255,255,255,0.65)', fontSize: TextScale.xs, fontWeight: '500', marginTop: 1 },
     nextSurpriseBtn: {
@@ -2445,7 +2449,7 @@ const createStyles = (colors: AppColors, insets: any) =>
       borderColor: 'rgba(255,255,255,0.3)',
       alignSelf: 'center',
     },
-    nextSurpriseBtnText: { color: '#fff', fontSize: TextScale.xs, fontWeight: '700' },
+    nextSurpriseBtnText: { color: Colors.onMedia, fontSize: TextScale.xs, fontWeight: '700' },
     flashbackIconBtn: {
       width: 48,
       height: 48,
@@ -2490,7 +2494,7 @@ const createStyles = (colors: AppColors, insets: any) =>
       borderWidth: 1,
       borderColor: 'rgba(255,255,255,0.4)',
     },
-    saveBtnText: { color: '#fff', fontWeight: '700', fontSize: TextScale.sm },
+    saveBtnText: { color: Colors.onMedia, fontWeight: '700', fontSize: TextScale.sm },
     saveBtnCompact: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -2521,7 +2525,7 @@ const createStyles = (colors: AppColors, insets: any) =>
       zIndex: 25,
     },
     videoFallbackContainer: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-    videoFallbackText: { color: '#fff', fontSize: TextScale.sm, marginTop: Spacing.two, fontWeight: '600' },
+    videoFallbackText: { color: Colors.onMedia, fontSize: TextScale.sm, marginTop: Spacing.two, fontWeight: '600' },
 
     /* Rewind & Recap Picker Styles */
     pickerOverlay: {
@@ -2643,7 +2647,7 @@ const createStyles = (colors: AppColors, insets: any) =>
       marginTop: 2,
     },
     pickerPlayBtnText: {
-      color: '#fff',
+      color: Colors.onMedia,
       fontSize: TextScale.sm,
       fontWeight: '800',
     },
