@@ -8,6 +8,7 @@ import {
   StatusBar,
   FlatList,
   Alert,
+  TextInput,
   useWindowDimensions,
   BackHandler,
   Linking,
@@ -153,6 +154,7 @@ export default function PlacesScreen() {
   const styles = useMemo(() => createStyles(colors), [colors]);
 
   const [activeTab, setActiveTab] = useState<'places' | 'trips'>('places');
+  const [searchQuery, setSearchQuery] = useState('');
   const [serverConfig, setServerConfig] = useState<any>(null);
 
   // Places state – seed from SWR cache for instant render
@@ -202,6 +204,21 @@ export default function PlacesScreen() {
     if (tripMediaFilter === 'videos') return tripItems.filter(it => it.is_video);
     return tripItems;
   }, [tripItems, tripMediaFilter]);
+
+  const filteredPlaces = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return places;
+    return places.filter((p) => {
+      const name = (placeNames[p.cluster_key] || '').toLowerCase();
+      return name.includes(q);
+    });
+  }, [places, placeNames, searchQuery]);
+
+  const filteredTrips = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return trips;
+    return trips.filter((t) => (t.title || '').toLowerCase().includes(q));
+  }, [trips, searchQuery]);
 
   const applyCachedLists = useCallback(() => {
     const placesCache = getCachedPlaceClusters() as any;
@@ -682,6 +699,47 @@ export default function PlacesScreen() {
         </View>
       </View>
 
+      {!loading && !error && (places.length > 0 || trips.length > 0) && (
+        <View style={{ paddingHorizontal: Spacing.four, paddingBottom: Spacing.two }}>
+          <View
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: Spacing.two,
+              paddingHorizontal: Spacing.three,
+              height: 40,
+              borderRadius: Radius.full,
+              backgroundColor: colors.surface,
+              borderWidth: 1,
+              borderColor: colors.surfaceBorder,
+            }}
+          >
+            <AppIcon androidName="search" iosName="magnifyingglass" color={colors.textMuted} size={16} />
+            <TextInput
+              value={searchQuery}
+              onChangeText={setSearchQuery}
+              placeholder={activeTab === 'places' ? 'Search places…' : 'Search trips…'}
+              placeholderTextColor={colors.textMuted}
+              style={{ flex: 1, fontSize: TextScale.sm, color: colors.text, paddingVertical: 0 }}
+              autoCapitalize="none"
+              autoCorrect={false}
+              returnKeyType="search"
+              accessibilityLabel={activeTab === 'places' ? 'Search places' : 'Search trips'}
+            />
+            {searchQuery.length > 0 && (
+              <TouchableOpacity
+                onPress={() => setSearchQuery('')}
+                hitSlop={8}
+                accessibilityRole="button"
+                accessibilityLabel="Clear search"
+              >
+                <AppIcon androidName="close" iosName="xmark.circle.fill" color={colors.textMuted} size={16} />
+              </TouchableOpacity>
+            )}
+          </View>
+        </View>
+      )}
+
       {loading ? (
         <View style={styles.centered}>
           <ActivityIndicator size="large" color={colors.primary} />
@@ -725,7 +783,7 @@ export default function PlacesScreen() {
         ) : (
           <FlatList
             key="places-grid-3"
-            data={places}
+            data={filteredPlaces}
             keyExtractor={(item) => item.cluster_key}
             numColumns={3}
             refreshControl={
@@ -780,7 +838,7 @@ export default function PlacesScreen() {
         trips.length === 0 ? (
           <FlatList
             key="trips-list-1"
-            data={trips}
+            data={filteredTrips}
             keyExtractor={(item) => `trip_${item.id}`}
             renderItem={null}
             refreshControl={
@@ -818,7 +876,7 @@ export default function PlacesScreen() {
         ) : (
           <FlatList
             key="trips-list-1"
-            data={trips}
+            data={filteredTrips}
             keyExtractor={(item) => `trip_${item.id}`}
             refreshControl={
               <RefreshControl refreshing={tripsLoading} onRefresh={refreshTrips} tintColor={colors.primary} colors={[colors.primary]} />

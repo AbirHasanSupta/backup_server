@@ -1,5 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator, StatusBar, Animated, Easing, BackHandler, AppState } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, Pressable, ActivityIndicator, StatusBar, BackHandler, AppState } from 'react-native';
+import Animated, {
+  Easing,
+  cancelAnimation,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withRepeat,
+  withSpring,
+  withTiming,
+} from 'react-native-reanimated';
 import { Image } from 'expo-image';
 import { useRouter, useFocusEffect } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -103,39 +113,47 @@ export default function RouletteScreen() {
   const itemRef = useRef<RouletteItem | null>(null);
   useEffect(() => { itemRef.current = item; }, [item]);
 
-  const spinRotate = useMemo(() => new Animated.Value(0), []);
-  const revealScale = useMemo(() => new Animated.Value(0.85), []);
-  const revealOpacity = useMemo(() => new Animated.Value(0), []);
-  const spinLoopRef = useRef<Animated.CompositeAnimation | null>(null);
+  const spinRotate = useSharedValue(0);
+  const revealScale = useSharedValue(0.88);
+  const revealOpacity = useSharedValue(0);
+  const reducedMotion = useReducedMotion();
+
+  const spinnerAnimStyle = useAnimatedStyle(() => ({
+    transform: [{ rotate: `${spinRotate.value * 360}deg` }],
+  }));
+  const revealAnimStyle = useAnimatedStyle(() => ({
+    opacity: revealOpacity.value,
+    transform: [{ scale: revealScale.value }],
+  }));
 
   useEffect(() => {
     getConfig().then(setServerConfig).catch(() => {});
   }, []);
 
   const startSpinAnimation = useCallback(() => {
-    spinRotate.setValue(0);
-    const loop = Animated.loop(
-      Animated.timing(spinRotate, { toValue: 1, duration: 650, easing: Easing.linear, useNativeDriver: true }),
+    if (reducedMotion) return;
+    spinRotate.value = 0;
+    spinRotate.value = withRepeat(
+      withTiming(1, { duration: 680, easing: Easing.linear }),
+      -1,
+      false,
     );
-    spinLoopRef.current = loop;
-    loop.start();
-  }, [spinRotate]);
+  }, [reducedMotion, spinRotate]);
 
   const stopSpinAnimation = useCallback(() => {
-    spinLoopRef.current?.stop();
-    spinLoopRef.current = null;
-  }, []);
+    cancelAnimation(spinRotate);
+  }, [spinRotate]);
 
   const spin = useCallback(async () => {
     if (phaseRef.current === 'spinning') return;
     hapticMedium();
     setPhase('spinning');
     setErrorMsg(null);
-    revealOpacity.setValue(0);
-    revealScale.setValue(0.85);
+    revealOpacity.value = 0;
+    revealScale.value = reducedMotion ? 1 : 0.88;
     startSpinAnimation();
 
-    const minSpinTime = new Promise(resolve => setTimeout(resolve, 700));
+    const minSpinTime = new Promise(resolve => setTimeout(resolve, reducedMotion ? 150 : 700));
     try {
       const [result] = await Promise.all([getRouletteItem(), minSpinTime]);
       stopSpinAnimation();
@@ -150,16 +168,19 @@ export default function RouletteScreen() {
       setItem(result);
       setPhase('revealed');
       hapticSuccess();
-      Animated.parallel([
-        Animated.spring(revealScale, { toValue: 1, useNativeDriver: true, speed: 16, bounciness: 8 }),
-        Animated.timing(revealOpacity, { toValue: 1, duration: 220, useNativeDriver: true }),
-      ]).start();
+      if (reducedMotion) {
+        revealScale.value = 1;
+        revealOpacity.value = 1;
+      } else {
+        revealScale.value = withSpring(1, { damping: 14, stiffness: 180 });
+        revealOpacity.value = withTiming(1, { duration: 240, easing: Easing.out(Easing.cubic) });
+      }
     } catch (err: any) {
       stopSpinAnimation();
       setErrorMsg(sanitizeErrorMessage(err, 'Could not reach the server.'));
       setPhase('error');
     }
-  }, [revealOpacity, revealScale, startSpinAnimation, stopSpinAnimation]);
+  }, [reducedMotion, revealOpacity, revealScale, startSpinAnimation, stopSpinAnimation]);
 
   // Shake-to-spin — only listens while this screen is mounted.
   useEffect(() => {
@@ -312,8 +333,8 @@ export default function RouletteScreen() {
     setHistory(rest);
     setItem(prevItem);
     setPhase('revealed');
-    revealScale.setValue(1);
-    revealOpacity.setValue(1);
+    revealScale.value = 1;
+    revealOpacity.value = 1;
   }, [history, phase, revealOpacity, revealScale]);
 
   const mediaUrl = item && serverConfig
@@ -321,8 +342,6 @@ export default function RouletteScreen() {
       ? buildVideoPreviewUrl(serverConfig, item.relative_path, item.source_type, item.source_id)
       : buildPreviewUrl(serverConfig, item.relative_path, item.source_type, item.source_id))
     : '';
-
-  const spinRotateInterpolate = spinRotate.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '360deg'] });
 
   return (
     <View style={styles.root}>
@@ -367,7 +386,7 @@ export default function RouletteScreen() {
 
         {phase === 'spinning' && (
           <View style={styles.centered}>
-            <Animated.View style={[styles.spinnerWrap, { transform: [{ rotate: spinRotateInterpolate }] }]}>
+            <Animated.View style={[styles.spinnerWrap, spinnerAnimStyle]}>
               <AppIcon androidName="casino" iosName="die.face.5.fill" color={colors.primary} size={40} />
             </Animated.View>
             <Text style={styles.idleSubtitle}>Rolling…</Text>
@@ -398,7 +417,7 @@ export default function RouletteScreen() {
         )}
 
         {phase === 'revealed' && item && (
-          <Animated.View style={[styles.revealCard, { opacity: revealOpacity, transform: [{ scale: revealScale }] }]}>
+          <Animated.View style={[styles.revealCard, revealAnimStyle]}>
             <View style={styles.revealMediaWrap}>
               {item.is_video ? (
                 <RouletteVideoPlayer uri={mediaUrl} />
@@ -472,6 +491,8 @@ function RouletteVideoPlayer({ uri }: { uri: string }) {
 }
 
 function NativeRouletteVideoPlayer({ uri, videoModule }: { uri: string; videoModule: ExpoVideoModule }) {
+  const [muted, setMuted] = useState(false);
+  const [paused, setPaused] = useState(false);
   const source = useMemo<VideoSource>(() => ({ uri, useCaching: true, contentType: 'progressive' }), [uri]);
   const player = videoModule.useVideoPlayer(source, p => {
     p.loop = true;
@@ -481,11 +502,93 @@ function NativeRouletteVideoPlayer({ uri, videoModule }: { uri: string; videoMod
   // Belt-and-suspenders: explicitly pause before the player is released so
   // audio never keeps running behind a transition even if unmount is delayed.
   useEffect(() => () => safeCall(() => player.pause()), [player]);
-  return <videoModule.VideoView style={{ width: '100%', height: '100%' }} player={player} nativeControls={false} contentFit="cover" surfaceType="textureView" />;
+
+  const togglePlay = () => {
+    hapticLight();
+    setPaused(prev => {
+      const next = !prev;
+      safeCall(() => {
+        if (next) player.pause();
+        else player.play();
+      });
+      return next;
+    });
+  };
+
+  const toggleMute = () => {
+    hapticLight();
+    setMuted(prev => {
+      const next = !prev;
+      safeCall(() => { player.muted = next; });
+      return next;
+    });
+  };
+
+  return (
+    <View style={{ flex: 1 }}>
+      <videoModule.VideoView
+        style={{ width: '100%', height: '100%' }}
+        player={player}
+        nativeControls={false}
+        contentFit="cover"
+        surfaceType="textureView"
+      />
+      <Pressable
+        style={StyleSheet.absoluteFill}
+        onPress={togglePlay}
+        accessibilityRole="button"
+        accessibilityLabel={paused ? 'Resume video' : 'Pause video'}
+      />
+      {paused && (
+        <View style={styles_fallback.pausedBadge} pointerEvents="none">
+          <AppIcon androidName="play_arrow" iosName="play.fill" color="#fff" size={34} />
+        </View>
+      )}
+      <TouchableOpacity
+        style={styles_fallback.muteBtn}
+        onPress={toggleMute}
+        hitSlop={10}
+        accessibilityRole="button"
+        accessibilityLabel={muted ? 'Unmute video' : 'Mute video'}
+      >
+        <AppIcon
+          androidName={muted ? 'volume_off' : 'volume_up'}
+          iosName={muted ? 'speaker.slash.fill' : 'speaker.wave.2.fill'}
+          color="#fff"
+          size={18}
+        />
+      </TouchableOpacity>
+    </View>
+  );
 }
 
 const styles_fallback = StyleSheet.create({
   wrap: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: '#111' },
+  pausedBadge: {
+    position: 'absolute',
+    alignSelf: 'center',
+    top: '50%',
+    marginTop: -28,
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    backgroundColor: 'rgba(0,0,0,0.55)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  muteBtn: {
+    position: 'absolute',
+    right: Spacing.three,
+    bottom: Spacing.three,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: 'rgba(0,0,0,0.55)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.2)',
+  },
 });
 
 const createStyles = (colors: AppColors, insets: any) =>

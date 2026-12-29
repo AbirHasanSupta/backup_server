@@ -1289,6 +1289,14 @@ export default function MemoriesScreen() {
               </View>
             )}
 
+            {/* Visual pause badge when holding center to pause */}
+            {isPaused && (
+              <View style={styles.pausedPill} pointerEvents="none">
+                <AppIcon androidName="pause" iosName="pause.fill" color="#FFFFFF" size={14} />
+                <Text style={styles.pausedPillText}>Paused</Text>
+              </View>
+            )}
+
             {/* Top Bar: Progress Segments + Close Button */}
             <View style={[styles.storyTopBar, { paddingTop: Math.max(insets.top, 16) }]}>
               <GradientScrim direction="top" height={Math.max(insets.top, 16) + 112} maxOpacity={0.78} />
@@ -1329,6 +1337,8 @@ export default function MemoriesScreen() {
                     setActiveGroupIdx(null);
                   }}
                   hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+                  accessibilityRole="button"
+                  accessibilityLabel="Close memory story"
                 >
                   <AppIcon androidName="close" iosName="xmark" color="#fff" size={24} />
                 </TouchableOpacity>
@@ -1341,6 +1351,8 @@ export default function MemoriesScreen() {
               <TouchableOpacity
                 style={styles.saveBtn}
                 onPress={() => { setShareItem(currentItem); setShareItems([]); setShareKind('memory'); setShareTitle(activeDay ? formatDayLabel(activeDay) : 'A memory'); setShareVisible(true); }}
+                accessibilityRole="button"
+                accessibilityLabel="Share memory to feed"
               >
                 <AppIcon androidName="share" iosName="square.and.arrow.up" color="#fff" size={20} />
                 <Text style={styles.saveBtnText}>Share</Text>
@@ -1349,6 +1361,8 @@ export default function MemoriesScreen() {
                 style={styles.saveBtn}
                 onPress={() => handleSaveItem(currentItem)}
                 disabled={savingItem}
+                accessibilityRole="button"
+                accessibilityLabel="Save memory to device gallery"
               >
                 {savingItem ? (
                   <ActivityIndicator size="small" color="#fff" />
@@ -1992,6 +2006,7 @@ function NativeRewindVideoPlayer({
 }) {
   const [paused, setPaused] = useState(false);
   const [muted, setMuted] = useState(false);
+  const [rewindProgress, setRewindProgress] = useState(0);
   const source = useMemo<VideoSource>(() => ({ uri, useCaching: true, contentType: 'progressive' }), [uri]);
   const player = videoModule.useVideoPlayer(source, p => {
     p.loop = true;
@@ -1999,6 +2014,18 @@ function NativeRewindVideoPlayer({
     p.volume = 1;
     safeMediaCall(() => p.play());
   });
+
+  useEffect(() => {
+    if (paused) return;
+    const timer = setInterval(() => {
+      try {
+        const dur = Number(player.duration || 0);
+        const cur = Number(player.currentTime || 0);
+        if (dur > 0) setRewindProgress(Math.max(0, Math.min(1, cur / dur)));
+      } catch {}
+    }, 250);
+    return () => clearInterval(timer);
+  }, [paused, player]);
 
   useEffect(() => () => safeMediaCall(() => player.pause()), [player]);
 
@@ -2044,6 +2071,27 @@ function NativeRewindVideoPlayer({
           <Text style={styles.pausedPillText}>Paused</Text>
         </View>
       )}
+      <View
+        pointerEvents="none"
+        style={{
+          position: 'absolute',
+          left: Spacing.four,
+          right: Spacing.four,
+          bottom: Spacing.three,
+          height: 3,
+          borderRadius: 2,
+          backgroundColor: 'rgba(255,255,255,0.28)',
+          overflow: 'hidden',
+        }}
+      >
+        <View
+          style={{
+            height: '100%',
+            width: `${Math.round(rewindProgress * 100)}%`,
+            backgroundColor: '#FFFFFF',
+          }}
+        />
+      </View>
       <TouchableOpacity
         style={styles.rewindMuteBtn}
         onPress={toggleMute}

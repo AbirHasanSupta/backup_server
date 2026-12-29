@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { GestureResponderHandlers, View, Text, StyleSheet, TouchableOpacity, ActivityIndicator, StatusBar, BackHandler, PanResponder } from 'react-native';
+import Animated, { FadeIn, FadeInDown } from 'react-native-reanimated';
 import { Image } from 'expo-image';
 import { useRouter, useFocusEffect } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -72,6 +73,8 @@ export default function QuizScreen() {
   const [finished, setFinished] = useState(false);
   const [feedShareVisible, setFeedShareVisible] = useState(false);
   const [sharing, setSharing] = useState(false);
+  const [imgLoading, setImgLoading] = useState(true);
+  const [imgError, setImgError] = useState(false);
 
   const { shotRef, spec: captureSpec, captureCards, cancelCapture, onQuestionImageLoad, onQuestionImageError } = useQuizCardCapture();
   const skipNextFocusLoadRef = useRef(false);
@@ -150,6 +153,11 @@ export default function QuizScreen() {
     ? buildPreviewUrl(serverConfig, currentItem.relative_path, currentItem.source_type, currentItem.source_id)
     : '';
   const scoreMessage = getScoreMessage(score, items.length);
+
+  useEffect(() => {
+    setImgLoading(true);
+    setImgError(false);
+  }, [imageUrl]);
 
   const handleSelect = (year: number) => {
     if (answerState !== 'unanswered' || !currentItem) return;
@@ -356,7 +364,9 @@ export default function QuizScreen() {
         <View style={styles.centered}>
           <AppIcon androidName="emoji_events" iosName="trophy.fill" color={colors.primary} size={56} />
           <Text style={styles.finishedScore}>{score} / {items.length}</Text>
-          <Text style={styles.finishedLabel}>{scoreMessage}</Text>
+          <Text style={styles.finishedLabel}>
+            {scoreMessage} · {Math.round((score / Math.max(1, items.length)) * 100)}% accuracy
+          </Text>
           {bestStreak >= 2 && (
             <View style={styles.bestStreakBadge}>
               <AppIcon androidName="local_fire_department" iosName="flame.fill" color={colors.accentAmber} size={15} />
@@ -409,7 +419,30 @@ export default function QuizScreen() {
           </View>
 
           <View style={styles.imageWrap}>
-            <Image source={{ uri: imageUrl }} style={styles.quizImage} contentFit="cover" transition={0} cachePolicy="memory-disk" />
+            {imageUrl ? (
+              <Image
+                key={imageUrl}
+                source={{ uri: imageUrl }}
+                style={styles.quizImage}
+                contentFit="cover"
+                transition={0}
+                cachePolicy="memory-disk"
+                onLoadStart={() => { setImgLoading(true); setImgError(false); }}
+                onLoad={() => setImgLoading(false)}
+                onError={() => { setImgLoading(false); setImgError(true); }}
+              />
+            ) : null}
+            {imgLoading && !imgError && (
+              <View style={styles.imageFallback} pointerEvents="none">
+                <ActivityIndicator size="large" color={colors.white} />
+              </View>
+            )}
+            {imgError && (
+              <View style={styles.imageFallback}>
+                <AppIcon androidName="broken_image" iosName="photo" color="rgba(255,255,255,0.65)" size={40} />
+                <Text style={styles.loadingText}>Could not load photo</Text>
+              </View>
+            )}
           </View>
 
           <Text style={styles.prompt}>What year was this taken?</Text>
@@ -443,7 +476,7 @@ export default function QuizScreen() {
           {answerState !== 'unanswered' && (() => {
             const captureDate = formatCaptureDate(currentItem.capture_time);
             return (
-              <View style={styles.feedbackRow}>
+              <Animated.View entering={FadeInDown.duration(200)} style={styles.feedbackRow}>
                 <Text style={[styles.feedbackText, answerState === 'correct' ? styles.feedbackCorrect : styles.feedbackWrong]}>
                   {answerState === 'correct' ? 'Correct!' : `It was ${currentItem.correct_year}`}
                 </Text>
@@ -459,17 +492,29 @@ export default function QuizScreen() {
                   <Text style={styles.nextBtnText}>{roundIdx + 1 >= items.length ? 'See Score' : 'Next'}</Text>
                   <AppIcon androidName="arrow_forward" iosName="arrow.right" color="#000" size={16} />
                 </TouchableOpacity>
-              </View>
+              </Animated.View>
             );
           })()}
         </View>
       ) : null}
 
       {sharing ? (
-        <View style={styles.sharingOverlay}>
+        <Animated.View entering={FadeIn.duration(160)} style={styles.sharingOverlay}>
           <ActivityIndicator size="large" color="#fff" />
-          <Text style={styles.sharingText}>Preparing your result cards…</Text>
-        </View>
+          <Text style={styles.sharingText}>Preparing {items.length + 1} result cards…</Text>
+          <TouchableOpacity
+            style={styles.cancelShareBtn}
+            onPress={() => {
+              hapticLight();
+              cancelCapture();
+              setSharing(false);
+            }}
+            accessibilityRole="button"
+            accessibilityLabel="Cancel sharing quiz results"
+          >
+            <Text style={styles.cancelShareText}>Cancel</Text>
+          </TouchableOpacity>
+        </Animated.View>
       ) : null}
 
       <ShareModal
@@ -598,6 +643,26 @@ const createStyles = (colors: AppColors, insets: any) =>
       marginBottom: Spacing.five,
     },
     quizImage: { width: '100%', height: '100%' },
+    imageFallback: {
+      ...StyleSheet.absoluteFill,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: '#111',
+      gap: Spacing.two,
+    },
+    cancelShareBtn: {
+      marginTop: Spacing.two,
+      paddingHorizontal: Spacing.five,
+      paddingVertical: Spacing.two,
+      borderRadius: Radius.full,
+      borderWidth: 1,
+      borderColor: 'rgba(255,255,255,0.3)',
+    },
+    cancelShareText: {
+      color: 'rgba(255,255,255,0.9)',
+      fontSize: TextScale.xs,
+      fontWeight: '700',
+    },
 
     prompt: { color: '#fff', fontSize: TextScale.base, fontWeight: '700', textAlign: 'center', marginBottom: Spacing.four },
 
@@ -622,8 +687,8 @@ const createStyles = (colors: AppColors, insets: any) =>
       paddingBottom: insets.bottom + Spacing.four,
     },
     feedbackText: { fontSize: TextScale.base, fontWeight: '700' },
-    feedbackCorrect: { color: '#4ade80' },
-    feedbackWrong: { color: '#f87171' },
+    feedbackCorrect: { color: colors.success },
+    feedbackWrong: { color: colors.error },
     feedbackDate: { fontSize: TextScale.xs, color: 'rgba(255,255,255,0.6)', fontWeight: '500' },
     nextBtn: {
       flexDirection: 'row', alignItems: 'center', gap: 6,

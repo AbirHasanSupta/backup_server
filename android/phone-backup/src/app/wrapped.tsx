@@ -1,17 +1,30 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator, StatusBar, ScrollView, BackHandler } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  BackHandler,
+  FlatList,
+  ScrollView,
+  StatusBar,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+  useWindowDimensions,
+} from 'react-native';
+import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import ViewShot, { captureRef } from 'react-native-view-shot';
 import Svg, { Circle } from 'react-native-svg';
 import * as Sharing from 'expo-sharing';
 
-import { AppColors, Spacing, Radius, TextScale, BottomTabInset } from '@/constants/theme';
+import { AppColors, Spacing, Radius, TextScale } from '@/constants/theme';
 import { AppIcon } from '@/components/AppIcon';
 import { useToast } from '@/components/ui';
 import { StatCard } from '@/components/StatCard';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { sanitizeErrorMessage } from '@/utils/errorUtils';
+import { hapticLight, hapticSuccess } from '@/utils/haptics';
 import { getYearWrapped } from '../../downloader';
 import { setUIPriorityMode } from '../../backgroundTask';
 
@@ -43,6 +56,7 @@ export default function WrappedScreen() {
   const insets = useSafeAreaInsets();
   const { colors, isDark } = useAppTheme();
   const { showToast } = useToast();
+  const { width: windowWidth } = useWindowDimensions();
   const styles = useMemo(() => createStyles(colors, insets), [colors, insets]);
 
   const currentYear = new Date().getFullYear();
@@ -52,8 +66,10 @@ export default function WrappedScreen() {
   const [error, setError] = useState<string | null>(null);
   const [stats, setStats] = useState<WrappedStats | null>(null);
   const [sharing, setSharing] = useState(false);
+  const [activeSlide, setActiveSlide] = useState(0);
 
-  const shotRef = React.useRef<React.ElementRef<typeof ViewShot>>(null);
+  const shotRef = useRef<React.ElementRef<typeof ViewShot>>(null);
+  const pagerRef = useRef<FlatList<{ key: string }>>(null);
 
   useEffect(() => {
     setUIPriorityMode(true);
@@ -72,6 +88,7 @@ export default function WrappedScreen() {
   const fetchWrapped = useCallback(async (targetYear: number) => {
     setLoading(true);
     setError(null);
+    setActiveSlide(0);
     try {
       const res = await getYearWrapped(targetYear);
       setStats(res);
@@ -193,147 +210,270 @@ export default function WrappedScreen() {
           <Text style={styles.emptySubtitle}>Once you back up photos or videos from {year}, your wrapped card will show up here.</Text>
         </View>
       ) : (
-        <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent}>
-          <ViewShot ref={shotRef} options={{ format: 'png', quality: 1 }} style={{ backgroundColor: colors.bg }}>
-            {/* collapsable={false} is required for reliable Android screenshot capture */}
-            <View collapsable={false} style={styles.card}>
-              <Text style={styles.cardYear}>{year}</Text>
-              <Text style={styles.cardTagline}>Your Year in Memories</Text>
+        <View style={{ flex: 1 }}>
+          {/* Slide Progress Indicators */}
+          <View style={styles.slideDotsRow}>
+            {['Overview', 'Mix', 'Months', 'Poster'].map((label, idx) => {
+              const active = activeSlide === idx;
+              return (
+                <TouchableOpacity
+                  key={label}
+                  style={styles.slideDotTap}
+                  onPress={() => {
+                    hapticLight();
+                    setActiveSlide(idx);
+                    pagerRef.current?.scrollToIndex({ index: idx, animated: true });
+                  }}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: active }}
+                  accessibilityLabel={`${label} slide`}
+                >
+                  <View
+                    style={[
+                      styles.slideDotTrack,
+                      { backgroundColor: active ? colors.primary : colors.surfaceBorder },
+                    ]}
+                  />
+                </TouchableOpacity>
+              );
+            })}
+          </View>
 
-              <Text style={styles.cardTotal}>{stats.total.toLocaleString()}</Text>
-              <Text style={styles.cardTotalLabel}>memories captured</Text>
+          <FlatList
+            ref={pagerRef}
+            data={[{ key: 'hero' }, { key: 'mix' }, { key: 'months' }, { key: 'poster' }]}
+            keyExtractor={(s) => s.key}
+            horizontal
+            pagingEnabled
+            showsHorizontalScrollIndicator={false}
+            getItemLayout={(_, index) => ({ length: windowWidth, offset: windowWidth * index, index })}
+            onMomentumScrollEnd={(e) => {
+              const idx = Math.round(e.nativeEvent.contentOffset.x / Math.max(1, windowWidth));
+              if (idx !== activeSlide) {
+                hapticLight();
+                setActiveSlide(idx);
+              }
+            }}
+            renderItem={({ item: slide }) => {
+              const donutSize = 168;
+              const strokeW = 20;
+              const r = (donutSize - strokeW) / 2;
+              const c = 2 * Math.PI * r;
+              const photoArc = (photoPct / 100) * c;
+              const videoArc = (videoPct / 100) * c;
 
-              {/* Proportional SVG donut chart for Photos vs Videos */}
-              {(() => {
-                const donutSize = 152;
-                const strokeW = 18;
-                const r = (donutSize - strokeW) / 2;
-                const c = 2 * Math.PI * r;
-                const photoArc = (photoPct / 100) * c;
-                const videoArc = (videoPct / 100) * c;
-                return (
-                  <View style={styles.donutWrap} accessible accessibilityLabel={`${photoPct}% photos, ${videoPct}% videos`}>
-                    <Svg width={donutSize} height={donutSize}>
-                      <Circle
-                        cx={donutSize / 2}
-                        cy={donutSize / 2}
-                        r={r}
-                        stroke={colors.surfaceSoft}
-                        strokeWidth={strokeW}
-                        fill="none"
-                      />
-                      {videoPct > 0 && (
-                        <Circle
-                          cx={donutSize / 2}
-                          cy={donutSize / 2}
-                          r={r}
-                          stroke={colors.success}
-                          strokeWidth={strokeW}
-                          fill="none"
-                          strokeDasharray={`${videoArc} ${c}`}
-                          strokeDashoffset={-photoArc}
-                          rotation={-90}
-                          origin={`${donutSize / 2}, ${donutSize / 2}`}
-                        />
-                      )}
-                      {photoPct > 0 && (
-                        <Circle
-                          cx={donutSize / 2}
-                          cy={donutSize / 2}
-                          r={r}
-                          stroke={colors.primary}
-                          strokeWidth={strokeW}
-                          fill="none"
-                          strokeDasharray={`${photoArc} ${c}`}
-                          rotation={-90}
-                          origin={`${donutSize / 2}, ${donutSize / 2}`}
-                        />
-                      )}
-                    </Svg>
-                    <View style={styles.donutCenter}>
-                      <Text style={styles.donutValue}>{stats.total.toLocaleString()}</Text>
-                      <Text style={styles.donutLabel}>total</Text>
-                    </View>
-                  </View>
-                );
-              })()}
-
-              <View style={styles.ratioLegendRow}>
-                <View style={styles.legendItem}>
-                  <View style={[styles.legendDot, { backgroundColor: colors.primary }]} />
-                  <Text style={styles.legendText}>{photoPct}% Photos</Text>
-                </View>
-                <View style={styles.legendItem}>
-                  <View style={[styles.legendDot, { backgroundColor: colors.success }]} />
-                  <Text style={styles.legendText}>{videoPct}% Videos</Text>
-                </View>
-              </View>
-
-              <View style={styles.statsGrid}>
-                <StatCard
-                  icon="photo_camera"
-                  iosIcon="camera.fill"
-                  label="Photos"
-                  value={stats.photos.toLocaleString()}
-                />
-                <StatCard
-                  icon="videocam"
-                  iosIcon="video.fill"
-                  label="Videos"
-                  value={stats.videos.toLocaleString()}
-                />
-              </View>
-              <View style={styles.statsGrid}>
-                <StatCard
-                  icon="calendar_month"
-                  iosIcon="calendar"
-                  label="Busiest Month"
-                  value={stats.busiest_month ? MONTH_NAMES[stats.busiest_month - 1] : '—'}
-                />
-                <StatCard
-                  icon="sd_storage"
-                  iosIcon="externaldrive.fill"
-                  label="Total Size"
-                  value={formatBytes(stats.total_size)}
-                />
-              </View>
-
-              {Object.values(stats.month_counts || {}).some(c => c > 0) && (
-                <View style={styles.monthChart}>
-                  <Text style={styles.monthChartTitle}>Memories by month</Text>
-                  <View style={styles.monthBarsRow}>
-                    {MONTH_NAMES.map((name, idx) => {
-                      const raw = stats.month_counts?.[String(idx + 1)] ?? stats.month_counts?.[idx + 1] ?? 0;
-                      const count = Number(raw) || 0;
-                      const maxCount = Math.max(1, ...Object.values(stats.month_counts || {}).map(v => Number(v) || 0));
-                      const barHeight = Math.max(count > 0 ? 6 : 2, Math.round((count / maxCount) * 72));
-                      const isBusiest = stats.busiest_month === idx + 1;
-                      return (
-                        <View key={name} style={styles.monthBarCol}>
-                          {count > 0 && isBusiest ? (
-                            <Text style={[styles.monthBarCount, { color: colors.primary }]}>{count}</Text>
+              return (
+                <View style={{ width: windowWidth, flex: 1 }}>
+                  <ScrollView
+                    showsVerticalScrollIndicator={false}
+                    contentContainerStyle={[
+                      styles.scrollContent,
+                      { paddingBottom: Math.max(insets.bottom, Spacing.five) + Spacing.six },
+                    ]}
+                  >
+                    {slide.key === 'hero' && (
+                      <LinearGradient
+                        colors={[colors.primary, colors.accentPurple]}
+                        start={{ x: 0, y: 0 }}
+                        end={{ x: 1, y: 1 }}
+                        style={styles.heroSlideCard}
+                      >
+                        <Text style={styles.posterKicker}>YEAR IN MEMORIES</Text>
+                        <Text style={styles.posterYear}>{year}</Text>
+                        <Text style={styles.heroTotal}>{stats.total.toLocaleString()}</Text>
+                        <Text style={styles.heroTotalLabel}>photos &amp; videos saved</Text>
+                        <View style={styles.heroPillRow}>
+                          <View style={styles.heroGlassPill}>
+                            <AppIcon androidName="sd_storage" iosName="externaldrive.fill" color="#fff" size={14} />
+                            <Text style={styles.heroGlassPillText}>{formatBytes(stats.total_size)}</Text>
+                          </View>
+                          {stats.busiest_month ? (
+                            <View style={styles.heroGlassPill}>
+                              <AppIcon androidName="calendar_month" iosName="calendar" color="#fff" size={14} />
+                              <Text style={styles.heroGlassPillText}>Peak: {MONTH_NAMES[stats.busiest_month - 1]}</Text>
+                            </View>
                           ) : null}
-                          <View
-                            style={[
-                              styles.monthBar,
-                              {
-                                height: barHeight,
-                                backgroundColor: isBusiest ? colors.primary : colors.primarySoft,
-                              },
-                            ]}
-                          />
-                          <Text style={[styles.monthBarLabel, isBusiest && { color: colors.primary, fontWeight: '800' }]}>
-                            {name.slice(0, 1)}
-                          </Text>
                         </View>
-                      );
-                    })}
-                  </View>
+                        <Text style={styles.swipeHint}>Swipe to explore your year →</Text>
+                      </LinearGradient>
+                    )}
+
+                    {slide.key === 'mix' && (
+                      <View style={styles.card}>
+                        <Text style={styles.slideHeading}>Photos vs Videos</Text>
+                        <Text style={styles.cardTagline}>How you captured {year}</Text>
+                        <View style={styles.donutWrap} accessible accessibilityLabel={`${photoPct}% photos, ${videoPct}% videos`}>
+                          <Svg width={donutSize} height={donutSize}>
+                            <Circle cx={donutSize / 2} cy={donutSize / 2} r={r} stroke={colors.surfaceSoft} strokeWidth={strokeW} fill="none" />
+                            {videoPct > 0 && (
+                              <Circle
+                                cx={donutSize / 2}
+                                cy={donutSize / 2}
+                                r={r}
+                                stroke={colors.success}
+                                strokeWidth={strokeW}
+                                fill="none"
+                                strokeDasharray={`${videoArc} ${c}`}
+                                strokeDashoffset={-photoArc}
+                                rotation={-90}
+                                origin={`${donutSize / 2}, ${donutSize / 2}`}
+                              />
+                            )}
+                            {photoPct > 0 && (
+                              <Circle
+                                cx={donutSize / 2}
+                                cy={donutSize / 2}
+                                r={r}
+                                stroke={colors.primary}
+                                strokeWidth={strokeW}
+                                fill="none"
+                                strokeDasharray={`${photoArc} ${c}`}
+                                rotation={-90}
+                                origin={`${donutSize / 2}, ${donutSize / 2}`}
+                              />
+                            )}
+                          </Svg>
+                          <View style={styles.donutCenter}>
+                            <Text style={styles.donutValue}>{stats.total.toLocaleString()}</Text>
+                            <Text style={styles.donutLabel}>total</Text>
+                          </View>
+                        </View>
+                        <View style={styles.ratioLegendRow}>
+                          <View style={styles.legendItem}>
+                            <View style={[styles.legendDot, { backgroundColor: colors.primary }]} />
+                            <Text style={styles.legendText}>{photoPct}% Photos</Text>
+                          </View>
+                          <View style={styles.legendItem}>
+                            <View style={[styles.legendDot, { backgroundColor: colors.success }]} />
+                            <Text style={styles.legendText}>{videoPct}% Videos</Text>
+                          </View>
+                        </View>
+                        <View style={styles.statsGrid}>
+                          <StatCard icon="photo_camera" iosIcon="camera.fill" label="Photos" value={stats.photos.toLocaleString()} />
+                          <StatCard icon="videocam" iosIcon="video.fill" label="Videos" value={stats.videos.toLocaleString()} />
+                        </View>
+                      </View>
+                    )}
+
+                    {slide.key === 'months' && (
+                      <View style={styles.card}>
+                        <Text style={styles.slideHeading}>
+                          {stats.busiest_month ? MONTH_NAMES[stats.busiest_month - 1] : 'All Months'}
+                        </Text>
+                        <Text style={styles.cardTagline}>
+                          {stats.busiest_month_count > 0
+                            ? `Your busiest month with ${stats.busiest_month_count.toLocaleString()} memories`
+                            : 'Memories captured across the year'}
+                        </Text>
+                        <View style={[styles.monthChart, { marginTop: Spacing.five }]}>
+                          <View style={[styles.monthBarsRow, { height: 150 }]}>
+                            {MONTH_NAMES.map((name, idx) => {
+                              const raw = stats.month_counts?.[String(idx + 1)] ?? stats.month_counts?.[idx + 1] ?? 0;
+                              const count = Number(raw) || 0;
+                              const maxCount = Math.max(1, ...Object.values(stats.month_counts || {}).map(v => Number(v) || 0));
+                              const barHeight = Math.max(count > 0 ? 8 : 3, Math.round((count / maxCount) * 124));
+                              const isBusiest = stats.busiest_month === idx + 1;
+                              return (
+                                <View key={name} style={styles.monthBarCol}>
+                                  {count > 0 && isBusiest ? (
+                                    <Text style={[styles.monthBarCount, { color: colors.primary }]}>{count}</Text>
+                                  ) : null}
+                                  <View
+                                    style={[
+                                      styles.monthBar,
+                                      {
+                                        height: barHeight,
+                                        backgroundColor: isBusiest ? colors.primary : colors.primarySoft,
+                                      },
+                                    ]}
+                                  />
+                                  <Text style={[styles.monthBarLabel, isBusiest && { color: colors.primary, fontWeight: '800' }]}>
+                                    {name.slice(0, 1)}
+                                  </Text>
+                                </View>
+                              );
+                            })}
+                          </View>
+                        </View>
+                        <View style={[styles.statsGrid, { marginTop: Spacing.six }]}>
+                          <StatCard
+                            icon="calendar_month"
+                            iosIcon="calendar"
+                            label="Busiest Month"
+                            value={stats.busiest_month ? MONTH_NAMES[stats.busiest_month - 1] : '—'}
+                          />
+                          <StatCard icon="sd_storage" iosIcon="externaldrive.fill" label="Total Size" value={formatBytes(stats.total_size)} />
+                        </View>
+                      </View>
+                    )}
+
+                    {slide.key === 'poster' && (
+                      <>
+                        <ViewShot ref={shotRef} options={{ format: 'png', quality: 1 }} style={{ borderRadius: Radius.xxl, overflow: 'hidden' }}>
+                          <LinearGradient
+                            collapsable={false}
+                            colors={[colors.primary, colors.accentPurple, colors.accentPink]}
+                            start={{ x: 0, y: 0 }}
+                            end={{ x: 1, y: 1 }}
+                            style={styles.posterCard}
+                          >
+                            <Text style={styles.posterKicker}>PHONE BACKUP WRAPPED</Text>
+                            <Text style={styles.posterYear}>{year}</Text>
+                            <Text style={styles.heroTotal}>{stats.total.toLocaleString()}</Text>
+                            <Text style={styles.heroTotalLabel}>memories captured</Text>
+
+                            <View style={styles.posterStatsRow}>
+                              <View style={styles.posterStatBox}>
+                                <Text style={styles.posterStatVal}>{stats.photos.toLocaleString()}</Text>
+                                <Text style={styles.posterStatLbl}>Photos</Text>
+                              </View>
+                              <View style={styles.posterStatBox}>
+                                <Text style={styles.posterStatVal}>{stats.videos.toLocaleString()}</Text>
+                                <Text style={styles.posterStatLbl}>Videos</Text>
+                              </View>
+                              <View style={styles.posterStatBox}>
+                                <Text style={styles.posterStatVal}>{formatBytes(stats.total_size)}</Text>
+                                <Text style={styles.posterStatLbl}>Saved</Text>
+                              </View>
+                            </View>
+
+                            {stats.busiest_month ? (
+                              <View style={styles.heroGlassPill}>
+                                <Text style={styles.heroGlassPillText}>
+                                  Busiest month: {MONTH_NAMES[stats.busiest_month - 1]} ({stats.busiest_month_count.toLocaleString()})
+                                </Text>
+                              </View>
+                            ) : null}
+                          </LinearGradient>
+                        </ViewShot>
+
+                        <TouchableOpacity
+                          style={[styles.sharePosterBtn, { backgroundColor: colors.primary }]}
+                          onPress={() => {
+                            hapticSuccess();
+                            void handleShare();
+                          }}
+                          disabled={sharing}
+                          accessibilityRole="button"
+                          accessibilityLabel={`Share ${year} wrapped poster`}
+                        >
+                          {sharing ? (
+                            <ActivityIndicator color="#FFFFFF" size="small" />
+                          ) : (
+                            <>
+                              <AppIcon androidName="share" iosName="square.and.arrow.up" color="#FFFFFF" size={18} />
+                              <Text style={styles.sharePosterBtnText}>Share Poster</Text>
+                            </>
+                          )}
+                        </TouchableOpacity>
+                      </>
+                    )}
+                  </ScrollView>
                 </View>
-              )}
-            </View>
-          </ViewShot>
-        </ScrollView>
+              );
+            }}
+          />
+        </View>
       )}
     </View>
   );
@@ -406,7 +546,113 @@ const createStyles = (colors: AppColors, insets: any) =>
       marginTop: Spacing.two, maxWidth: 280, lineHeight: 20,
     },
 
-    scrollContent: { padding: Spacing.five, paddingBottom: BottomTabInset + insets.bottom + Spacing.eight },
+    scrollContent: { padding: Spacing.five },
+    slideDotsRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      paddingHorizontal: Spacing.five,
+      paddingBottom: Spacing.two,
+    },
+    slideDotTap: { flex: 1, paddingVertical: 6 },
+    slideDotTrack: { height: 4, borderRadius: Radius.full },
+    heroSlideCard: {
+      borderRadius: Radius.xxl,
+      paddingVertical: Spacing.eight,
+      paddingHorizontal: Spacing.six,
+      alignItems: 'center',
+      minHeight: 420,
+      justifyContent: 'center',
+    },
+    posterCard: {
+      borderRadius: Radius.xxl,
+      paddingVertical: Spacing.eight,
+      paddingHorizontal: Spacing.five,
+      alignItems: 'center',
+      minHeight: 430,
+      justifyContent: 'center',
+    },
+    posterKicker: {
+      color: 'rgba(255,255,255,0.8)',
+      fontSize: TextScale.xs,
+      fontWeight: '800',
+      letterSpacing: 1.8,
+      marginBottom: Spacing.two,
+    },
+    posterYear: {
+      color: '#FFFFFF',
+      fontSize: 44,
+      fontWeight: '900',
+      letterSpacing: -1,
+    },
+    heroTotal: {
+      color: '#FFFFFF',
+      fontSize: 64,
+      fontWeight: '900',
+      letterSpacing: -1.5,
+      marginTop: Spacing.three,
+    },
+    heroTotalLabel: {
+      color: 'rgba(255,255,255,0.88)',
+      fontSize: TextScale.base,
+      fontWeight: '700',
+      marginTop: -4,
+      marginBottom: Spacing.five,
+    },
+    heroPillRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      justifyContent: 'center',
+      gap: Spacing.two,
+    },
+    heroGlassPill: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      backgroundColor: 'rgba(255,255,255,0.2)',
+      borderWidth: 1,
+      borderColor: 'rgba(255,255,255,0.3)',
+      paddingHorizontal: Spacing.three + 2,
+      paddingVertical: 7,
+      borderRadius: Radius.full,
+    },
+    heroGlassPillText: {
+      color: '#FFFFFF',
+      fontSize: TextScale.xs,
+      fontWeight: '800',
+    },
+    swipeHint: {
+      color: 'rgba(255,255,255,0.72)',
+      fontSize: TextScale.xs,
+      fontWeight: '600',
+      marginTop: Spacing.eight,
+    },
+    posterStatsRow: {
+      flexDirection: 'row',
+      gap: Spacing.two,
+      width: '100%',
+      marginBottom: Spacing.five,
+    },
+    posterStatBox: {
+      flex: 1,
+      backgroundColor: 'rgba(0,0,0,0.22)',
+      borderRadius: Radius.lg,
+      paddingVertical: Spacing.three,
+      alignItems: 'center',
+    },
+    posterStatVal: { color: '#FFFFFF', fontSize: TextScale.base, fontWeight: '900' },
+    posterStatLbl: { color: 'rgba(255,255,255,0.78)', fontSize: 11, fontWeight: '600', marginTop: 2 },
+    sharePosterBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: Spacing.two,
+      marginTop: Spacing.four,
+      paddingVertical: Spacing.three + 2,
+      borderRadius: Radius.full,
+    },
+    sharePosterBtnText: { color: '#FFFFFF', fontSize: TextScale.base, fontWeight: '800' },
+    slideHeading: { fontSize: TextScale.xxl, fontWeight: '900', color: colors.text, marginBottom: 4 },
 
     card: {
       borderRadius: Radius.xxl,
