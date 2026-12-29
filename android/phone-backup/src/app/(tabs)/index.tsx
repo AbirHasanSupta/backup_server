@@ -21,10 +21,10 @@ import {
   stopCurrentSync,
   forceStopCurrentSync,
   runSync,
-} from '../../backgroundTask';
-import { checkDeviceConnection } from '../../uploader';
-import { getPairedPeers } from '../../p2pSettings';
-import { setServerAvailable } from '../../connectionMode';
+} from '../../../backgroundTask';
+import { checkDeviceConnection } from '../../../uploader';
+import { getPairedPeers } from '../../../p2pSettings';
+import { setServerAvailable } from '../../../connectionMode';
 import {
   getServerIp,
   getServerName,
@@ -39,7 +39,7 @@ import {
   saveServerProfile,
   getConnectionMode,
   formatHostForUrl,
-} from '../../settings';
+} from '../../../settings';
 import { AppColors, Spacing, Radius, TextScale, BottomTabInset, Shadows } from '@/constants/theme';
 import { SyncProgressRing, SyncPhase } from '@/components/SyncProgressRing';
 import { StatCard } from '@/components/StatCard';
@@ -48,10 +48,10 @@ import { AppBottomSheet, useToast } from '@/components/ui';
 import { AnimatedPressable } from '@/components/AnimatedPressable';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { useCollapsibleHeader } from '@/hooks/useCollapsibleHeader';
-import { getStreakData } from '../../streak';
+import { getStreakData } from '../../../streak';
 import { StreakBadge } from '@/components/StreakBadge';
-import { getPendingBackupSummary, invalidatePendingBackupCache } from '../../pendingBackup';
-import { getCleanupSummary, invalidateCleanupCache, formatFreeUpBytes } from '../../freeUpStorage';
+import { getPendingBackupSummary, invalidatePendingBackupCache } from '../../../pendingBackup';
+import { getCleanupSummary, invalidateCleanupCache, formatFreeUpBytes } from '../../../freeUpStorage';
 import { hapticMedium, hapticWarning, hapticError } from '@/utils/haptics';
 import { formatRelativeOrLocal } from '@/utils/dateFormat';
 

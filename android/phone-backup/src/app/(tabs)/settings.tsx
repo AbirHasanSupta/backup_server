@@ -48,13 +48,13 @@ import {
   parseServerAddress,
   formatHostForUrl,
   isPrivateNetworkAddress,
-} from '../../settings';
+} from '../../../settings';
 import { hapticMedium, hapticLight, hapticSuccess, hapticError } from '@/utils/haptics';
-import { registerBackgroundTask, runSync, getCurrentSyncState } from '../../backgroundTask';
-import { connectToServer } from '../../connectToServer';
-import { checkDeviceConnection } from '../../uploader';
-import { updateUsernameOnServer } from '../../downloader';
-import { setServerAvailable } from '../../connectionMode';
+import { registerBackgroundTask, runSync, getCurrentSyncState } from '../../../backgroundTask';
+import { connectToServer } from '../../../connectToServer';
+import { checkDeviceConnection } from '../../../uploader';
+import { updateUsernameOnServer } from '../../../downloader';
+import { setServerAvailable } from '../../../connectionMode';
 import { AppColors, Spacing, Radius, TextScale, BottomTabInset, Shadows } from '@/constants/theme';
 import { ServerDiscoverySheet } from '@/components/ServerDiscoverySheet';
 import { P2PDiscoverySheet } from '@/components/P2PDiscoverySheet';
@@ -63,8 +63,8 @@ import {
   setP2PEnabled,
   getPairedPeers,
   removePairedPeer,
-} from '../../p2pSettings';
-import { startP2PServer, stopP2PServer, getP2PServerStatus } from '../../p2pServer';
+} from '../../../p2pSettings';
+import { startP2PServer, stopP2PServer, getP2PServerStatus } from '../../../p2pServer';
 import { AppIcon } from '@/components/AppIcon';
 import { AnimatedPressable } from '@/components/AnimatedPressable';
 import { ConfirmDialog, useToast } from '@/components/ui';
@@ -73,8 +73,8 @@ import { useCollapsibleHeader } from '@/hooks/useCollapsibleHeader';
 import { useKeyboardHeight } from '@/hooks/useKeyboardHeight';
 import { clearAllDiskCache, getPreviewCacheStats } from '@/utils/previewCacheManager';
 import { clearGeocodeCache } from '@/utils/geocode';
-import { invalidateCleanupCache } from '../../freeUpStorage';
-import { invalidatePendingBackupCache } from '../../pendingBackup';
+import { invalidateCleanupCache } from '../../../freeUpStorage';
+import { invalidatePendingBackupCache } from '../../../pendingBackup';
 import { sanitizeErrorMessage } from '@/utils/errorUtils';
 
 function SectionHeader({ title, styles }: { title: string; styles: ReturnType<typeof createStyles> }) {

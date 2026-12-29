@@ -54,8 +54,8 @@ import {
   saveReelToDevice,
   recordWatchHistory,
   markShareNotificationsSeen,
-} from '../../downloader';
-import { setUIPriorityMode } from '../../backgroundTask';
+} from '../../../downloader';
+import { setUIPriorityMode } from '../../../backgroundTask';
 import {
   ReelItem,
   ReelAuthorInfo,

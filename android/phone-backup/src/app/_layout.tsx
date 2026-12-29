@@ -1,6 +1,5 @@
-import { Tabs, usePathname, useRouter } from 'expo-router';
-import { useEffect, useMemo, useState } from 'react';
-import { DeviceEventEmitter, Platform, View, StyleSheet } from 'react-native';
+import { Stack, useRouter } from 'expo-router';
+import { useEffect } from 'react';
 import {
   useFonts,
   Inter_400Regular,
@@ -10,7 +9,7 @@ import {
   Inter_800ExtraBold,
 } from '@expo-google-fonts/inter';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import * as MediaLibrary from 'expo-media-library';
 import { registerBackgroundTask } from '../../backgroundTask';
@@ -44,78 +43,19 @@ import { initializeP2PServer } from '../../p2pServer';
 import { initConnectionMode, checkServerReachable } from '../../connectionMode';
 import {
   getStreakData,
-
   getLastStreakRiskNotifiedDate,
   setLastStreakRiskNotifiedDate,
   todayStr as streakTodayStr,
 } from '../../streak';
 import { syncWidgetServerConfig } from '../../widget';
-import { getPendingBackupSummary } from '../../pendingBackup';
-import { AppColors, Radius, Shadows, TextScale } from '@/constants/theme';
-import { AppIcon } from '@/components/AppIcon';
 import { AppThemeProvider, useAppTheme } from '@/hooks/use-app-theme';
 import { ToastProvider } from '@/components/ui/Toast';
 import { P2PPairingRequestSheet } from '@/components/P2PPairingRequestSheet';
-import Animated, {
-  useSharedValue,
-  useAnimatedStyle,
-  withSpring,
-  interpolateColor,
-} from 'react-native-reanimated';
 
-type TabIconProps = {
-  /** Android Material icon name for inactive state */
-  androidName: string;
-  /** Optional Android Material icon name for active/focused state */
-  androidNameFocused?: string;
-  /** iOS SF Symbol name for the inactive (outline) state */
-  iosName: string;
-  /** iOS SF Symbol name for the active (filled) state — typically the `.fill` variant */
-  iosNameFocused?: string;
-  focused: boolean;
-  showDot?: boolean;
-  dotColor?: string;
-  colors: AppColors;
-  styles: ReturnType<typeof createStyles>;
+export const unstable_settings = {
+  // Ensure cold deep links (e.g., notification taps) anchor back to the tab shell.
+  anchor: '(tabs)',
 };
-
-function TabIcon({ androidName, androidNameFocused, iosName, iosNameFocused, focused, showDot = false, dotColor, colors, styles }: TabIconProps) {
-  const scale = useSharedValue(focused ? 1 : 0);
-
-  useEffect(() => {
-    scale.value = withSpring(focused ? 1 : 0, { damping: 14, stiffness: 350, mass: 0.6 });
-  }, [focused, scale]);
-
-  const iconAnimStyle = useAnimatedStyle(() => ({
-    transform: [{ scale: 0.9 + scale.value * 0.1 }],
-    backgroundColor: interpolateColor(scale.value, [0, 1], ['transparent', colors.primarySoft]),
-  }));
-
-  // Filled when active: on iOS swap to the .fill SF Symbol; on Android swap glyph if provided, and use bold weight
-  const resolvedAndroidName = focused && androidNameFocused ? androidNameFocused : androidName;
-  const resolvedIosName = focused && iosNameFocused ? iosNameFocused : iosName;
-
-  return (
-    <Animated.View style={[styles.iconWrapper, iconAnimStyle]}>
-      <AppIcon
-        androidName={resolvedAndroidName}
-        iosName={resolvedIosName}
-        size={22}
-        color={focused ? colors.primary : colors.textSecondary}
-        weight={focused ? 'bold' : 'regular'}
-        fallback="*"
-      />
-      {showDot && (
-        <View
-          style={[
-            styles.tabBadgeDot,
-            { backgroundColor: dotColor ?? colors.primary, borderColor: colors.surface },
-          ]}
-        />
-      )}
-    </Animated.View>
-  );
-}
 
 async function checkAndNotifyMemories() {
   // Phone local calendar day — never UTC via toISOString (wrong near midnight in +TZ).
@@ -230,37 +170,7 @@ export default function RootLayout() {
 
 function RootLayoutContent() {
   const { colors } = useAppTheme();
-  const insets = useSafeAreaInsets();
-  const styles = useMemo(() => createStyles(colors, insets.bottom), [colors, insets.bottom]);
   const router = useRouter();
-  const pathname = usePathname();
-  const [hasPendingFiles, setHasPendingFiles] = useState(false);
-  const [hasNewFeedPosts, setHasNewFeedPosts] = useState(false);
-
-  useEffect(() => {
-    const refreshPendingDot = () => {
-      getPendingBackupSummary()
-        .then((s) => setHasPendingFiles((s?.count ?? 0) > 0))
-        .catch(() => {});
-    };
-    refreshPendingDot();
-    const s1 = DeviceEventEmitter.addListener('pending-backup-updated', refreshPendingDot);
-    const s2 = DeviceEventEmitter.addListener('sync-completed', refreshPendingDot);
-    const s3 = DeviceEventEmitter.addListener('feed_updated', () => setHasNewFeedPosts(true));
-    const s4 = DeviceEventEmitter.addListener('p2p-share-received', () => setHasNewFeedPosts(true));
-    return () => {
-      s1.remove();
-      s2.remove();
-      s3.remove();
-      s4.remove();
-    };
-  }, []);
-
-  useEffect(() => {
-    if (pathname === '/feed') {
-      setHasNewFeedPosts(false);
-    }
-  }, [pathname]);
 
   useEffect(() => {
     (async () => {
@@ -300,7 +210,6 @@ function RootLayoutContent() {
       networkSub?.remove?.();
       disconnectWebSocket();
     };
-
   }, []);
 
   useEffect(() => {
@@ -349,214 +258,26 @@ function RootLayoutContent() {
   }, [router]);
 
   return (
-      <Tabs
-        screenOptions={{
-          headerShown: false,
-          tabBarShowLabel: true,
-          tabBarHideOnKeyboard: true,
-          animation: 'fade',
-          tabBarStyle: styles.tabBar,
-          tabBarBackground: () => <View style={styles.tabBarBg} />,
-          tabBarLabelStyle: styles.tabLabel,
-          tabBarActiveTintColor: colors.primary,
-          tabBarInactiveTintColor: colors.textSecondary,
-          tabBarIconStyle: styles.tabIcon,
-          tabBarItemStyle: styles.tabItem,
-          freezeOnBlur: true,
-        }}
-      >
-        <Tabs.Screen
-          name="index"
-          options={{
-            title: 'Backup',
-            tabBarAccessibilityLabel: hasPendingFiles ? 'Backup dashboard tab, new files pending' : 'Backup dashboard tab',
-            tabBarIcon: ({ focused }) => (
-              <TabIcon
-                androidName="cloud_upload"
-                iosName="icloud.and.arrow.up"
-                iosNameFocused="icloud.and.arrow.up.fill"
-                focused={focused}
-                showDot={hasPendingFiles && !focused}
-                dotColor={colors.warning}
-                colors={colors}
-                styles={styles}
-              />
-            ),
-          }}
-        />
-        <Tabs.Screen
-          name="restore"
-          options={{
-            title: 'Library',
-            tabBarAccessibilityLabel: 'Library and restore tab',
-            tabBarIcon: ({ focused }) => (
-              <TabIcon
-                androidName="cloud_download"
-                iosName="icloud.and.arrow.down"
-                iosNameFocused="icloud.and.arrow.down.fill"
-                focused={focused}
-                colors={colors}
-                styles={styles}
-              />
-            ),
-          }}
-        />
-        <Tabs.Screen
-          name="reels"
-          options={{
-            title: 'Reels',
-            tabBarAccessibilityLabel: 'Short video reels tab',
-            tabBarIcon: ({ focused }) => (
-              <TabIcon
-                androidName="movie"
-                iosName="play.rectangle"
-                iosNameFocused="play.rectangle.fill"
-                focused={focused}
-                colors={colors}
-                styles={styles}
-              />
-            ),
-            freezeOnBlur: true,
-          }}
-        />
-        <Tabs.Screen
-          name="feed"
-          options={{
-            title: 'Feed',
-            tabBarAccessibilityLabel: hasNewFeedPosts ? 'Shared feed tab, new posts' : 'Shared feed tab',
-            tabBarIcon: ({ focused }) => (
-              <TabIcon
-                androidName="dynamic_feed"
-                iosName="heart.text.square"
-                iosNameFocused="heart.text.square.fill"
-                focused={focused}
-                showDot={hasNewFeedPosts && !focused}
-                dotColor={colors.accentPink}
-                colors={colors}
-                styles={styles}
-              />
-            ),
-          }}
-        />
-        <Tabs.Screen
-          name="settings"
-          options={{
-            title: 'Settings',
-            tabBarAccessibilityLabel: 'Settings tab',
-            tabBarIcon: ({ focused }) => (
-              <TabIcon
-                androidName="settings"
-                iosName="gearshape"
-                iosNameFocused="gearshape.fill"
-                focused={focused}
-                colors={colors}
-                styles={styles}
-              />
-            ),
-          }}
-        />
-        <Tabs.Screen
-          name="folders"
-          options={{ href: null, tabBarStyle: { display: 'none' } }}
-        />
-        <Tabs.Screen
-          name="history"
-          options={{ href: null, tabBarStyle: { display: 'none' } }}
-        />
-        <Tabs.Screen
-          name="memories"
-          options={{ href: null, tabBarStyle: { display: 'none' } }}
-        />
-        <Tabs.Screen
-          name="wrapped"
-          options={{ href: null, tabBarStyle: { display: 'none' } }}
-        />
-        <Tabs.Screen
-          name="quiz"
-          options={{ href: null, tabBarStyle: { display: 'none' }, freezeOnBlur: true }}
-        />
-        <Tabs.Screen
-          name="roulette"
-          options={{ href: null, tabBarStyle: { display: 'none' }, freezeOnBlur: true }}
-        />
-        <Tabs.Screen
-          name="pending"
-          options={{ href: null, tabBarStyle: { display: 'none' } }}
-        />
-        <Tabs.Screen
-          name="places"
-          options={{ href: null, tabBarStyle: { display: 'none' } }}
-        />
-        <Tabs.Screen
-          name="free-up"
-          options={{ href: null, tabBarStyle: { display: 'none' } }}
-        />
-        <Tabs.Screen
-          name="saved-reels"
-          options={{ href: null, tabBarStyle: { display: 'none' } }}
-        />
-        <Tabs.Screen
-          name="link-browser"
-          options={{ href: null, tabBarStyle: { display: 'none' } }}
-        />
-      </Tabs>
+    <Stack
+      screenOptions={{
+        headerShown: false,
+        animation: 'slide_from_right',
+        gestureEnabled: true,
+        contentStyle: { backgroundColor: colors.bg },
+      }}
+    >
+      <Stack.Screen name="(tabs)" options={{ animation: 'fade' }} />
+      <Stack.Screen name="folders" />
+      <Stack.Screen name="history" />
+      <Stack.Screen name="memories" />
+      <Stack.Screen name="wrapped" options={{ animation: 'slide_from_bottom' }} />
+      <Stack.Screen name="quiz" options={{ animation: 'fade', freezeOnBlur: true }} />
+      <Stack.Screen name="roulette" options={{ animation: 'fade', freezeOnBlur: true }} />
+      <Stack.Screen name="pending" />
+      <Stack.Screen name="places" />
+      <Stack.Screen name="free-up" />
+      <Stack.Screen name="saved-reels" />
+      <Stack.Screen name="link-browser" />
+    </Stack>
   );
 }
-
-const TAB_BAR_HEIGHT = Platform.OS === 'android' ? 74 : 80;
-
-const createStyles = (colors: AppColors, bottomInset: number) => StyleSheet.create({
-  tabBar: {
-    position: 'absolute',
-    bottom: Math.max(bottomInset, 10),
-    left: 16,
-    right: 16,
-    height: TAB_BAR_HEIGHT,
-    borderTopWidth: 0,
-    borderRadius: Radius.xxl,
-    backgroundColor: colors.surface,
-    ...Shadows.card,
-  },
-  tabBarBg: {
-    flex: 1,
-    borderRadius: Radius.xxl,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.surfaceBorder,
-  },
-  tabItem: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingTop: 8,
-    paddingBottom: Platform.OS === 'android' ? 10 : 8,
-  },
-  tabIcon: {
-    width: 44,
-    height: 34,
-    marginBottom: 0,
-  },
-  iconWrapper: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    width: 42,
-    height: 32,
-    borderRadius: Radius.full,
-    position: 'relative',
-  },
-  tabBadgeDot: {
-    position: 'absolute',
-    top: 3,
-    right: 6,
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    borderWidth: 1.5,
-  },
-  tabLabel: {
-    fontSize: TextScale.xs,
-    fontWeight: '700',
-    marginTop: 1,
-    paddingBottom: 1,
-  },
-});

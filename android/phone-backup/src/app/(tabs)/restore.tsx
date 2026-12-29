@@ -25,9 +25,9 @@ import { useEvent } from 'expo';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect, useRouter, useNavigation } from 'expo-router';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { addSharedPostTapListener } from '../../notificationService';
-import { getPairedPeers, deleteP2PFeedItem } from '../../p2pSettings';
-import { setUIPriorityMode, getCurrentSyncState } from '../../backgroundTask';
+import { addSharedPostTapListener } from '../../../notificationService';
+import { getPairedPeers, deleteP2PFeedItem } from '../../../p2pSettings';
+import { setUIPriorityMode, getCurrentSyncState } from '../../../backgroundTask';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as MediaLibrary from 'expo-media-library/legacy';
 import { AppColors, Spacing, Radius, TextScale, BottomTabInset, Shadows } from '@/constants/theme';
@@ -91,9 +91,9 @@ import {
   buildSharePreviewUrl,
   buildShareDownloadUrl,
   downloadShareFile,
-} from '../../downloader';
-import { getServerIp } from '../../settings';
-import { checkServerReachable, setServerAvailable } from '../../connectionMode';
+} from '../../../downloader';
+import { getServerIp } from '../../../settings';
+import { checkServerReachable, setServerAvailable } from '../../../connectionMode';
 import { sanitizeErrorMessage } from '@/utils/errorUtils';
 import { hapticSelection, hapticLongPress, hapticSuccess, hapticError, hapticLight } from '@/utils/haptics';
 
