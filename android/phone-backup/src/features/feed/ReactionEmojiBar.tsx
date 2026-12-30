@@ -1,6 +1,12 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Modal, Pressable, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import Animated, { FadeIn, FadeOut, ZoomIn } from 'react-native-reanimated';
+import Animated, {
+  Easing,
+  cancelAnimation,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
 import { AppColors, Colors, Radius, Shadows, Spacing, TextScale } from '@/constants/theme';
 import { FEED_REACTIONS, getOrderedReactionCounts } from '@/constants/reactions';
 import { AppIcon } from '@/components/AppIcon';
@@ -38,15 +44,38 @@ export function ReactionEmojiBar({
 }: ReactionEmojiBarProps) {
   const [trayVisible, setTrayVisible] = useState(false);
   const [hoveredEmoji, setHoveredEmoji] = useState<string | null>(null);
+  const trayProgress = useSharedValue(0);
   const orderedTotals = getOrderedReactionCounts(reactionCounts);
   const total = orderedTotals.reduce((a, b) => a + b.count, 0);
   const activeEmoji = userReactions?.[0] ?? null;
 
-  const openTray = () => {
+  useEffect(() => {
+    if (trayVisible) {
+      cancelAnimation(trayProgress);
+      trayProgress.value = 0.86;
+      trayProgress.value = withTiming(1, { duration: 110, easing: Easing.out(Easing.cubic) });
+    } else {
+      cancelAnimation(trayProgress);
+      trayProgress.value = 0;
+    }
+  }, [trayVisible, trayProgress]);
+
+  const trayAnimStyle = useAnimatedStyle(() => ({
+    opacity: trayProgress.value,
+    transform: [{ scale: 0.9 + trayProgress.value * 0.1 }],
+  }));
+
+  const openTray = useCallback(() => {
     hapticSelection();
     setHoveredEmoji(null);
     setTrayVisible(true);
-  };
+  }, []);
+
+  const closeTray = useCallback(() => {
+    cancelAnimation(trayProgress);
+    setHoveredEmoji(null);
+    setTrayVisible(false);
+  }, [trayProgress]);
 
   const handlePrimaryReact = () => {
     hapticLight();
@@ -55,8 +84,7 @@ export function ReactionEmojiBar({
 
   const pickFromTray = (emoji: string) => {
     hapticLight();
-    setTrayVisible(false);
-    setHoveredEmoji(null);
+    closeTray();
     onReact(emoji);
   };
 
@@ -165,35 +193,32 @@ export function ReactionEmojiBar({
         {rightSlot}
       </View>
 
-      <Modal
-        visible={trayVisible}
-        transparent
-        animationType="none"
-        statusBarTranslucent
-        onRequestClose={() => setTrayVisible(false)}
-      >
-        <Pressable style={styles.trayBackdrop} onPress={() => setTrayVisible(false)}>
-          <Pressable onPress={() => {}}>
-            <Animated.View
-              entering={ZoomIn.springify().damping(16).stiffness(280)}
-              exiting={FadeOut.duration(120)}
-              style={[
-                styles.floatingTray,
-                {
-                  backgroundColor: colors.surfaceElevated,
-                  borderColor: colors.surfaceBorder,
-                },
-              ]}
-            >
-              {FEED_REACTIONS.map(({ emoji, label }, idx) => {
-                const active = userReactions?.includes(emoji) || false;
-                const magnified = hoveredEmoji === emoji;
-                return (
-                  <Animated.View
-                    key={emoji}
-                    entering={FadeIn.delay(idx * 25).duration(120)}
-                  >
+      {trayVisible && (
+        <Modal
+          visible
+          transparent
+          animationType="none"
+          statusBarTranslucent
+          onRequestClose={closeTray}
+        >
+          <Pressable style={styles.trayBackdrop} onPress={closeTray}>
+            <Pressable onPress={() => {}}>
+              <Animated.View
+                style={[
+                  styles.floatingTray,
+                  {
+                    backgroundColor: colors.surfaceElevated,
+                    borderColor: colors.surfaceBorder,
+                  },
+                  trayAnimStyle,
+                ]}
+              >
+                {FEED_REACTIONS.map(({ emoji, label }) => {
+                  const active = userReactions?.includes(emoji) || false;
+                  const magnified = hoveredEmoji === emoji;
+                  return (
                     <TouchableOpacity
+                      key={emoji}
                       onPress={() => pickFromTray(emoji)}
                       onPressIn={() => {
                         hapticSelection();
@@ -222,13 +247,13 @@ export function ReactionEmojiBar({
                         {label}
                       </Text>
                     </TouchableOpacity>
-                  </Animated.View>
-                );
-              })}
-            </Animated.View>
+                  );
+                })}
+              </Animated.View>
+            </Pressable>
           </Pressable>
-        </Pressable>
-      </Modal>
+        </Modal>
+      )}
     </View>
   );
 }

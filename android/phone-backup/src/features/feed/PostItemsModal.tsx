@@ -46,7 +46,7 @@ export function PostItemsModal<T extends PostGridItem>({
 }: PostItemsModalProps<T>) {
   const insets = useSafeAreaInsets();
   const { width: windowWidth, fontScale } = useWindowDimensions();
-  const compactHeader = windowWidth < 400 || fontScale > 1.2;
+  const iconOnlyActions = windowWidth < 360 || fontScale > 1.25;
   if (!visible) return null;
 
   return (
@@ -61,64 +61,66 @@ export function PostItemsModal<T extends PostGridItem>({
           },
         ]}
       >
-        <View style={[styles.header, compactHeader && styles.headerCompact, { borderBottomColor: colors.surfaceBorder }]}>
-          <View style={styles.headerTopRow}>
-            <View style={{ flex: 1, minWidth: 0 }}>
-              <Text style={[styles.title, { color: colors.text }]} numberOfLines={1}>Post items</Text>
-              <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
-                {items.length} {items.length === 1 ? 'item' : 'items'}
-              </Text>
-            </View>
-            {compactHeader && (
-              <TouchableOpacity
-                onPress={onClose}
-                style={[styles.closeBtn, { backgroundColor: colors.surfaceSoft }]}
-                hitSlop={10}
-                accessibilityRole="button"
-                accessibilityLabel="Close post items"
-              >
-                <AppIcon androidName="close" iosName="xmark" color={colors.textSecondary} size={20} />
-              </TouchableOpacity>
-            )}
+        <View style={[styles.header, { borderBottomColor: colors.surfaceBorder }]}>
+          <View style={styles.titleBlock}>
+            <Text style={[styles.title, { color: colors.text }]} numberOfLines={1}>Post items</Text>
+            <Text style={[styles.subtitle, { color: colors.textSecondary }]} numberOfLines={1}>
+              {items.length} {items.length === 1 ? 'item' : 'items'}
+            </Text>
           </View>
-          <View style={[styles.headerActionsRow, compactHeader && styles.headerActionsCompact]}>
+          <View style={styles.headerActionsRow}>
             {videoItems.length > 0 && (
               <TouchableOpacity
-                style={[styles.openReelsButton, compactHeader && styles.headerBtnCompact, { backgroundColor: colors.primarySoft }]}
+                style={[
+                  styles.actionPill,
+                  iconOnlyActions && styles.actionPillIconOnly,
+                  { backgroundColor: colors.primarySoft },
+                ]}
                 onPress={() => {
                   onClose();
                   onOpenReels(videoItems);
                 }}
+                activeOpacity={0.75}
+                hitSlop={6}
                 accessibilityRole="button"
                 accessibilityLabel={`Open ${videoItems.length} post videos in Reels`}
               >
                 <AppIcon androidName="movie" iosName="play.rectangle" color={colors.primary} size={16} />
-                <Text style={[styles.openReelsText, { color: colors.primary }]}>Open in Reels</Text>
+                {!iconOnlyActions && (
+                  <Text style={[styles.actionPillText, { color: colors.primary }]}>Reels</Text>
+                )}
               </TouchableOpacity>
             )}
             <TouchableOpacity
-              style={[styles.openReelsButton, compactHeader && styles.headerBtnCompact, { backgroundColor: colors.primary }]}
+              style={[
+                styles.actionPill,
+                iconOnlyActions && styles.actionPillIconOnly,
+                { backgroundColor: colors.primary },
+              ]}
               onPress={() => {
                 onClose();
                 onDownloadPost(items);
               }}
+              activeOpacity={0.75}
+              hitSlop={6}
               accessibilityRole="button"
               accessibilityLabel={`Download all ${items.length} post items`}
             >
               <AppIcon androidName="download" iosName="arrow.down.circle" color={colors.white} size={16} />
-              <Text style={[styles.openReelsText, { color: colors.white }]}>Download all</Text>
+              {!iconOnlyActions && (
+                <Text style={[styles.actionPillText, { color: colors.white }]}>Save all</Text>
+              )}
             </TouchableOpacity>
-            {!compactHeader && (
-              <TouchableOpacity
-                onPress={onClose}
-                style={[styles.closeBtn, { backgroundColor: colors.surfaceSoft }]}
-                hitSlop={10}
-                accessibilityRole="button"
-                accessibilityLabel="Close post items"
-              >
-                <AppIcon androidName="close" iosName="xmark" color={colors.textSecondary} size={20} />
-              </TouchableOpacity>
-            )}
+            <TouchableOpacity
+              onPress={onClose}
+              style={[styles.closeBtn, { backgroundColor: colors.surfaceSoft }]}
+              activeOpacity={0.7}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel="Close post items"
+            >
+              <AppIcon androidName="close" iosName="xmark" color={colors.textSecondary} size={18} />
+            </TouchableOpacity>
           </View>
         </View>
         <FlatList
@@ -186,61 +188,52 @@ const styles = StyleSheet.create({
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: Spacing.three,
+    justifyContent: 'space-between',
+    gap: Spacing.two,
     paddingHorizontal: Spacing.four,
     paddingBottom: Spacing.three,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
-  headerCompact: {
-    flexDirection: 'column',
-    alignItems: 'stretch',
-    paddingHorizontal: Spacing.three,
-    gap: Spacing.two,
-  },
-  headerTopRow: {
+  titleBlock: {
     flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: Spacing.two,
+    minWidth: 0,
   },
   headerActionsRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: Spacing.two,
-  },
-  headerActionsCompact: {
-    flexWrap: 'wrap',
+    flexShrink: 0,
   },
   title: {
-    fontSize: TextScale.lg,
+    fontSize: TextScale.md,
     fontWeight: '800',
   },
   subtitle: {
     fontSize: TextScale.xs,
     fontWeight: '600',
-    marginTop: 2,
+    marginTop: 1,
   },
-  openReelsButton: {
+  actionPill: {
+    height: 36,
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
     gap: 5,
     paddingHorizontal: Spacing.three,
-    paddingVertical: 7,
     borderRadius: Radius.full,
   },
-  headerBtnCompact: {
-    paddingHorizontal: Spacing.two,
-    gap: 3,
+  actionPillIconOnly: {
+    width: 36,
+    paddingHorizontal: 0,
   },
-  openReelsText: {
+  actionPillText: {
     fontSize: TextScale.xs,
     fontWeight: '800',
   },
   closeBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
     alignItems: 'center',
     justifyContent: 'center',
     zIndex: 10,

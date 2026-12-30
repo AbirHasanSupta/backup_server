@@ -674,8 +674,8 @@ function ReelCardBase<T extends ReelCardItem>({
       {/* Top & bottom gradient scrims for readability over bright video */}
       <GradientScrim
         direction="top"
-        height={showViewerTopBar ? insets.top + 84 : 110}
-        maxOpacity={0.62}
+        height={showViewerTopBar ? insets.top + 84 : insets.top + 82}
+        maxOpacity={0.58}
       />
       <GradientScrim direction="bottom" height={220} maxOpacity={0.78} />
 

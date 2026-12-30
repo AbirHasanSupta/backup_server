@@ -174,10 +174,11 @@ export default function ReelsScreen() {
   }, [params.custom]);
 
   // Match _layout.tsx floating tab bar position: bottom = max(insets.bottom, 10), height = TAB_BAR_HEIGHT
-  const tabBarClearance = Math.max(insets.bottom, TAB_BAR_MIN_BOTTOM_OFFSET) + TAB_BAR_HEIGHT + 8;
+  const tabBarClearance = Math.max(insets.bottom, TAB_BAR_MIN_BOTTOM_OFFSET) + TAB_BAR_HEIGHT;
 
-  // Dynamic layout measurement to cleanly fit between status bar and floating bottom tab bar
-  const defaultCardHeight = Math.round(Math.max(300, SCREEN_H - insets.top - tabBarClearance));
+  // Full vertical viewport extending behind the overlaid header so vertical reels
+  // fill 100% phone width with zero left/right black bars.
+  const defaultCardHeight = Math.round(Math.max(300, SCREEN_H - tabBarClearance));
   const [viewportHeight, setViewportHeight] = useState(defaultCardHeight);
   const [viewportWidth, setViewportWidth] = useState(Math.round(SCREEN_W));
 
@@ -1043,21 +1044,20 @@ export default function ReelsScreen() {
       style={[
         s.screen,
         {
-          paddingTop: insets.top,
           paddingBottom: tabBarClearance,
         },
       ]}
     >
       <StatusBar barStyle="light-content" translucent backgroundColor="transparent" />
 
-      {/* Top Header Bar */}
-      {/*
-       * Do not unmount this while holding for 2x. The list below pages by its
-       * measured height, so removing the header changes every item offset while
-       * the Pressable still owns the touch gesture.
-       */}
+      {/* Top Header Bar — overlaid on the video so reels fill the full screen width
+          without shortening the viewport into left/right black bars. */}
       <View
-        style={[s.topBar, isFastForwarding && s.fastForwardHidden]}
+        style={[
+          s.topBar,
+          { top: insets.top + 6 },
+          isFastForwarding && s.fastForwardHidden,
+        ]}
         pointerEvents={isFastForwarding ? 'none' : 'box-none'}
         importantForAccessibility={isFastForwarding ? 'no-hide-descendants' : 'auto'}
       >
@@ -1366,39 +1366,51 @@ const s = StyleSheet.create({
   },
 
   topBar: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: Spacing.four,
-    paddingVertical: Spacing.two,
-    zIndex: 20,
+    paddingHorizontal: Spacing.three + 2,
+    paddingVertical: 4,
+    zIndex: 30,
+    elevation: 30,
     backgroundColor: 'transparent',
   },
   headerTitleButton: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 2,
-    maxWidth: '72%',
+    maxWidth: '68%',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: Radius.full,
+    backgroundColor: 'rgba(0, 0, 0, 0.36)',
   },
   headerAuthorRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: Spacing.two + 2,
+    gap: Spacing.two,
     maxWidth: '72%',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: Radius.full,
+    backgroundColor: 'rgba(0, 0, 0, 0.36)',
   },
   headerBackBtn: {
-    padding: 4,
+    padding: 2,
     justifyContent: 'center',
     alignItems: 'center',
   },
   headerTitle: {
     color: Colors.onMedia,
-    fontSize: TextScale.xl,
-    fontWeight: '900',
-    letterSpacing: -0.5,
-    textShadowColor: 'rgba(0, 0, 0, 0.75)',
-    textShadowOffset: { width: 0, height: 1.5 },
-    textShadowRadius: 4,
+    fontSize: TextScale.base,
+    fontWeight: '700',
+    letterSpacing: -0.2,
+    textShadowColor: 'rgba(0, 0, 0, 0.65)',
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 3,
   },
   sectionPickerBackdrop: {
     flex: 1,
@@ -1464,12 +1476,12 @@ const s = StyleSheet.create({
     gap: Spacing.two,
   },
   headerBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: 'rgba(0, 0, 0, 0.4)',
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: 'rgba(0, 0, 0, 0.36)',
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.15)',
+    borderColor: 'rgba(255, 255, 255, 0.14)',
     alignItems: 'center',
     justifyContent: 'center',
   },

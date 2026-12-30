@@ -416,6 +416,19 @@ type GridBreadcrumb = { key: string; label: string; depth: number };
 
 const ROOT_BREADCRUMB: GridBreadcrumb = { key: '__root__', label: 'All', depth: 0 };
 
+function resolveValidGridPath(root: TreeNode | null, gridPath: string[]): string[] {
+  if (!root || gridPath.length === 0) return [];
+  const valid: string[] = [];
+  let current = root;
+  for (const key of gridPath) {
+    const child = current.children.find(entry => entry.key === key && entry.isFolder);
+    if (!child) return valid;
+    valid.push(key);
+    current = child;
+  }
+  return valid;
+}
+
 function resolveGridBreadcrumbs(root: TreeNode | null, gridPath: string[]): GridBreadcrumb[] {
   if (!root) return [ROOT_BREADCRUMB];
   const crumbs: GridBreadcrumb[] = [ROOT_BREADCRUMB];
@@ -423,7 +436,7 @@ function resolveGridBreadcrumbs(root: TreeNode | null, gridPath: string[]): Grid
   for (let i = 0; i < gridPath.length; i++) {
     const key = gridPath[i];
     const child = current.children.find(entry => entry.key === key && entry.isFolder);
-    if (!child) return [ROOT_BREADCRUMB];
+    if (!child) return crumbs;
     crumbs.push({ key: child.key, label: child.name, depth: i + 1 });
     current = child;
   }
@@ -435,7 +448,7 @@ function resolveGridFolder(root: TreeNode | null, gridPath: string[]): TreeNode 
   let current = root;
   for (const key of gridPath) {
     const child = current.children.find(entry => entry.key === key && entry.isFolder);
-    if (!child) return root;
+    if (!child) return current;
     current = child;
   }
   return current;
@@ -1124,6 +1137,14 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
   const gridFolder = useMemo(() => resolveGridFolder(sortedTree, gridPath), [sortedTree, gridPath]);
   const gridBreadcrumbs = useMemo(() => resolveGridBreadcrumbs(sortedTree, gridPath), [sortedTree, gridPath]);
 
+  useEffect(() => {
+    if (!tree || isFetching || fetchingRef.current || gridPath.length === 0) return;
+    const valid = resolveValidGridPath(tree, gridPath);
+    if (valid.length !== gridPath.length) {
+      setGridPath(valid);
+    }
+  }, [tree, gridPath, isFetching]);
+
   const gridNodes = useMemo(() => {
     if (isFiltering) return listRows.map(row => row.node);
     return gridFolder?.children ?? [];
@@ -1360,8 +1381,18 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
           missing_on_disk: Boolean(f.missing_on_disk),
         }));
         const newRoot = buildRootFromBrowse(cachedBrowse);
-        setTree(newRoot);
-        setFiles(rootFiles);
+        if (opts?.preserveSelection) {
+          setTree(prev => mergeTreeRoots(prev, newRoot));
+          setFiles(prev => {
+            if (prev.length === 0) return rootFiles;
+            const rootPaths = new Set(rootFiles.map(f => f.path));
+            const extraFiles = prev.filter(f => !rootPaths.has(f.path));
+            return [...rootFiles, ...extraFiles];
+          });
+        } else {
+          setTree(newRoot);
+          setFiles(rootFiles);
+        }
         hasCachedData = true;
       }
     }
@@ -1977,7 +2008,7 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
     }
     if (tree) targetNode = findNode(tree.children);
 
-    if (targetNode && !targetNode.loaded && !targetNode.loading) {
+    if (targetNode && !targetNode.loaded && (!targetNode.loading || !expandingFoldersRef.current.has(nodeKey))) {
       expandingFoldersRef.current.add(nodeKey);
       // Mark loading AND expand key immediately so the loading indicator row is visible
       setTree(prev => prev ? markNodeLoading(prev, nodeKey, true) : prev);
@@ -1999,6 +2030,17 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
           sourceModeRef.current !== sourceSnap ||
           libraryFetchGenRef.current !== expandGen
         ) {
+          // Always clear loading flag if this expand was superseded so the folder
+          // can never stay permanently locked in loading: true.
+          if (restoreMountedRef.current && sourceModeRef.current === sourceSnap) {
+            setTree(prev => prev ? markNodeLoading(prev, nodeKey, false) : prev);
+            setExpandedKeys(prev => {
+              if (!prev.has(nodeKey)) return prev;
+              const next = new Set(prev);
+              next.delete(nodeKey);
+              return next;
+            });
+          }
           return false;
         }
         const childNodes: TreeNode[] = [
@@ -2042,6 +2084,13 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
 
   const handleGridOpenFolder = useCallback(async (node: TreeNode) => {
     if (!node.isFolder) return;
+    const appendValidPath = () => {
+      setGridPath(prev => {
+        const valid = resolveValidGridPath(sortedTree, prev);
+        return valid[valid.length - 1] === node.key ? valid : [...valid, node.key];
+      });
+      listRef.current?.scrollToOffset({ offset: 0, animated: false });
+    };
     if (node.loaded) {
       setExpandedKeys(prev => {
         if (prev.has(node.key)) return prev;
@@ -2049,15 +2098,13 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
         next.add(node.key);
         return next;
       });
-      setGridPath(prev => (prev[prev.length - 1] === node.key ? prev : [...prev, node.key]));
-      listRef.current?.scrollToOffset({ offset: 0, animated: false });
+      appendValidPath();
       return;
     }
     if (await handleToggleExpand(node.key, true)) {
-      setGridPath(prev => (prev[prev.length - 1] === node.key ? prev : [...prev, node.key]));
-      listRef.current?.scrollToOffset({ offset: 0, animated: false });
+      appendValidPath();
     }
-  }, [handleToggleExpand]);
+  }, [handleToggleExpand, sortedTree]);
 
   // Loading state for folder selection fetching
   const [loadingNodeKeys, setLoadingNodeKeys] = useState<Set<string>>(new Set());
