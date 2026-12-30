@@ -527,11 +527,11 @@ function ReelCardBase<T extends ReelCardItem>({
   }, [item, onReact]);
 
   const getSeekRatioFromX = useCallback((x: number) => {
-    const pad = 12;
+    const pad = dockedSeekBar ? 12 : 0;
     const width = Math.max(1, seekBarWidthRef.current || 1);
     const trackWidth = Math.max(1, width - pad * 2);
     return Math.max(0, Math.min(1, (x - pad) / trackWidth));
-  }, []);
+  }, [dockedSeekBar]);
 
   const getActiveDuration = useCallback(() => {
     const p = playerRef.current;
@@ -637,7 +637,9 @@ function ReelCardBase<T extends ReelCardItem>({
   const scrubberBottom = dockedSeekBar ? Math.max(insets.bottom, Spacing.two) + Spacing.two : 0;
   const lowerContentBottom = dockedSeekBar
     ? scrubberBottom + REEL_SEEK_DOCK_HEIGHT + Spacing.two
-    : 46;
+    : 18;
+  const showFlushThumb = isSeeking || (!dockedSeekBar && !isPlaying && duration > 0);
+  const flushTrackLift = !dockedSeekBar ? (isSeeking ? 6 : !isPlaying ? 4 : 0) : 0;
 
   const displayAuthorName = item.is_repost
     ? item.original_author?.display_name || item.original_author?.name || 'Original creator'
@@ -740,7 +742,7 @@ function ReelCardBase<T extends ReelCardItem>({
         <View
           style={[
             styles.speedBadge,
-            { bottom: dockedSeekBar ? scrubberBottom + Spacing.three : 10 },
+            { bottom: dockedSeekBar ? scrubberBottom + Spacing.three : 12 },
           ]}
           pointerEvents="none"
         >
@@ -967,30 +969,6 @@ function ReelCardBase<T extends ReelCardItem>({
           </TouchableOpacity>
         )}
 
-        {/* On-screen Mute toggle (only when viewer top bar is not already showing one) */}
-        {!showViewerTopBar && (
-          <TouchableOpacity
-            style={styles.actionBtn}
-            onPress={() => {
-              hapticSelection();
-              onToggleMute();
-            }}
-            activeOpacity={0.75}
-            accessibilityRole="button"
-            accessibilityLabel={muted ? 'Unmute video' : 'Mute video'}
-          >
-            <View style={styles.actionIconWrap}>
-              <AppIcon
-                androidName={muted ? 'volume_off' : 'volume_up'}
-                iosName={muted ? 'speaker.slash.fill' : 'speaker.wave.2.fill'}
-                color={Colors.onMedia}
-                size={22}
-              />
-            </View>
-            <Text style={styles.actionCount}>{muted ? 'Muted' : 'Sound'}</Text>
-          </TouchableOpacity>
-        )}
-
         <TouchableOpacity
           style={styles.actionBtn}
           onPress={() => {
@@ -1116,7 +1094,7 @@ function ReelCardBase<T extends ReelCardItem>({
       <View
         style={[
           dockedSeekBar ? styles.progressDock : styles.progressWrap,
-          dockedSeekBar && { bottom: scrubberBottom },
+          dockedSeekBar ? { bottom: scrubberBottom } : { paddingBottom: flushTrackLift },
           show2x && styles.fastForwardHidden,
         ]}
         pointerEvents={show2x ? 'none' : 'auto'}
@@ -1130,7 +1108,7 @@ function ReelCardBase<T extends ReelCardItem>({
           <View
             style={[
               styles.seekTimeBubble,
-              { bottom: dockedSeekBar ? REEL_SEEK_DOCK_HEIGHT - Spacing.two : 24 },
+              { bottom: dockedSeekBar ? REEL_SEEK_DOCK_HEIGHT - Spacing.two : 28 },
             ]}
             pointerEvents="none"
           >
@@ -1141,19 +1119,25 @@ function ReelCardBase<T extends ReelCardItem>({
         )}
 
         <View
-          style={[reelProgressStyles.track, isSeeking && reelProgressStyles.trackActive]}
+          style={[
+            reelProgressStyles.track,
+            !dockedSeekBar && styles.flushTrack,
+            isSeeking && (dockedSeekBar ? reelProgressStyles.trackActive : styles.flushTrackActive),
+          ]}
         >
           <View
             style={[
               reelProgressStyles.fill,
-              isSeeking && reelProgressStyles.fillActive,
+              !dockedSeekBar && styles.flushFill,
+              isSeeking && (dockedSeekBar ? reelProgressStyles.fillActive : styles.flushFillActive),
               { width: `${Math.min(100, Math.max(0, activeProgress * 100))}%` },
             ]}
           />
-          {(duration > 0 || isSeeking) && (
+          {(dockedSeekBar ? (duration > 0 || isSeeking) : showFlushThumb) && (
             <View
               style={[
                 reelProgressStyles.thumb,
+                !dockedSeekBar && styles.flushThumb,
                 isSeeking && reelProgressStyles.thumbActive,
                 { left: `${Math.min(100, Math.max(0, activeProgress * 100))}%` },
               ]}
@@ -1226,12 +1210,37 @@ const styles = StyleSheet.create({
     bottom: 0,
     left: 0,
     right: 0,
-    height: 44,
-    paddingHorizontal: 12,
-    paddingBottom: 10,
+    height: 34,
+    paddingHorizontal: 0,
+    paddingBottom: 0,
     justifyContent: 'flex-end',
     zIndex: 45,
     elevation: 45,
+  },
+  flushTrack: {
+    height: 2.5,
+    borderRadius: 0,
+    backgroundColor: 'rgba(255, 255, 255, 0.24)',
+  },
+  flushTrackActive: {
+    height: 4.5,
+    borderRadius: 0,
+    backgroundColor: 'rgba(255, 255, 255, 0.38)',
+  },
+  flushFill: {
+    borderRadius: 0,
+    backgroundColor: 'rgba(255, 255, 255, 0.92)',
+  },
+  flushFillActive: {
+    borderRadius: 0,
+    backgroundColor: Colors.white,
+  },
+  flushThumb: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    marginTop: -5,
+    marginLeft: -5,
   },
   progressDock: {
     position: 'absolute',

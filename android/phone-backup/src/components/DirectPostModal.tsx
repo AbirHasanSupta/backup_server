@@ -298,7 +298,9 @@ export function DirectPostModal({
           </View>
 
           <ScrollView
-            showsVerticalScrollIndicator={false}
+            style={styles.scrollView}
+            showsVerticalScrollIndicator={true}
+            nestedScrollEnabled
             keyboardShouldPersistTaps="handled"
             contentContainerStyle={styles.scrollContent}
           >
@@ -413,37 +415,46 @@ export function DirectPostModal({
             </View>
           </ScrollView>
 
-          <TouchableOpacity
-            onPress={handlePost}
-            disabled={!canPost}
-            style={[
-              styles.submitBtn,
-              {
-                backgroundColor: canPost ? colors.primary : colors.surfaceSoft,
-              },
-            ]}
-            activeOpacity={0.85}
-          >
-            {posting ? (
-              <View style={styles.postingRow}>
-                <ActivityIndicator color={Colors.white} size="small" />
-                <Text style={styles.postingText}>{postProgressText || 'Uploading & Sharing…'}</Text>
-              </View>
-            ) : (
-              <View style={styles.postingRow}>
-                <AppIcon androidName="send" iosName="paperplane.fill" color={Colors.white} size={18} />
-                <Text style={styles.submitBtnText}>
-                  {canPost
-                    ? `Post ${selectedFiles.length} ${selectedFiles.length === 1 ? 'file' : 'files'} to Feed`
-                    : loadingDevices
-                      ? 'Loading devices…'
-                      : devices.length === 0
-                        ? 'No target devices available'
-                        : 'Select files and devices to post'}
-                </Text>
-              </View>
-            )}
-          </TouchableOpacity>
+          <View style={[styles.footer, { borderTopColor: colors.surfaceBorder, backgroundColor: colors.surface }]}>
+            <TouchableOpacity
+              onPress={handlePost}
+              disabled={!canPost}
+              style={[
+                styles.submitBtn,
+                {
+                  backgroundColor: canPost ? colors.primary : colors.surfaceSoft,
+                },
+              ]}
+              activeOpacity={0.85}
+              accessibilityRole="button"
+              accessibilityState={{ disabled: !canPost, busy: posting }}
+            >
+              {posting ? (
+                <View style={styles.postingRow}>
+                  <ActivityIndicator color={Colors.white} size="small" />
+                  <Text style={styles.postingText}>{postProgressText || 'Uploading & Sharing…'}</Text>
+                </View>
+              ) : (
+                <View style={styles.postingRow}>
+                  <AppIcon
+                    androidName="send"
+                    iosName="paperplane.fill"
+                    color={canPost ? Colors.white : colors.textMuted}
+                    size={18}
+                  />
+                  <Text style={[styles.submitBtnText, { color: canPost ? Colors.white : colors.textMuted }]}>
+                    {canPost
+                      ? `Post ${selectedFiles.length} ${selectedFiles.length === 1 ? 'file' : 'files'} to Feed`
+                      : loadingDevices
+                        ? 'Loading devices…'
+                        : devices.length === 0
+                          ? 'No target devices available'
+                          : 'Select files and devices to post'}
+                  </Text>
+                </View>
+              )}
+            </TouchableOpacity>
+          </View>
       </View>
     </AppBottomSheet>
   );
@@ -451,8 +462,19 @@ export function DirectPostModal({
 
 const styles = StyleSheet.create({
   sheetBody: {
+    flexShrink: 1,
+    paddingTop: Spacing.three,
+  },
+  scrollView: {
+    flexGrow: 0,
+    flexShrink: 1,
+  },
+  footer: {
+    flexShrink: 0,
+    borderTopWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: Spacing.four,
     paddingTop: Spacing.three,
+    paddingBottom: Spacing.one,
   },
   fileRemoveBadge: {
     position: 'absolute',
@@ -482,7 +504,8 @@ const styles = StyleSheet.create({
     ...Shadows.card,
   },
   scrollContent: {
-    paddingBottom: Spacing.two,
+    paddingHorizontal: Spacing.four,
+    paddingBottom: Spacing.three,
   },
   handle: {
     alignSelf: 'center',
@@ -515,6 +538,7 @@ const styles = StyleSheet.create({
     paddingVertical: Spacing.two,
     borderRadius: Radius.lg,
     borderWidth: 1,
+    marginHorizontal: Spacing.four,
     marginBottom: Spacing.two,
   },
   folderBadgeLeft: {
@@ -654,11 +678,12 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   submitBtn: {
+    minHeight: 48,
     borderRadius: Radius.full,
+    paddingHorizontal: Spacing.three,
     paddingVertical: Spacing.three,
     alignItems: 'center',
     justifyContent: 'center',
-    marginTop: Spacing.two,
   },
   postingRow: {
     flexDirection: 'row',

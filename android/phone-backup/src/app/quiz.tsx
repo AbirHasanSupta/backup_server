@@ -332,6 +332,16 @@ export default function QuizScreen() {
     return specs;
   }, [answers, items, serverConfig]);
 
+  const currentDeviceId = serverConfig?.deviceId;
+  const shareExcludeDeviceIds = useMemo(
+    () => (currentDeviceId ? [currentDeviceId] : []),
+    [currentDeviceId],
+  );
+
+  const handleCloseShareModal = useCallback(() => {
+    if (!sharing) setFeedShareVisible(false);
+  }, [sharing]);
+
   const handleFeedShareSubmit = async (targetIds: string[], caption: string) => {
     if (!serverConfig || sharing || !items.length) return;
     setSharing(true);
@@ -627,7 +637,7 @@ export default function QuizScreen() {
         </View>
       ) : null}
 
-      {sharing ? (
+      {sharing && !feedShareVisible ? (
         <Animated.View entering={FadeIn.duration(160)} style={styles.sharingOverlay}>
           <ActivityIndicator size="large" color={Colors.onMedia} />
           <Text style={styles.sharingText}>Preparing {items.length + 1} result cards…</Text>
@@ -650,8 +660,8 @@ export default function QuizScreen() {
         visible={feedShareVisible}
         count={items.length + 1}
         colors={colors}
-        excludeDeviceIds={serverConfig?.deviceId ? [serverConfig.deviceId] : []}
-        onClose={() => { if (!sharing) setFeedShareVisible(false); }}
+        excludeDeviceIds={shareExcludeDeviceIds}
+        onClose={handleCloseShareModal}
         onSubmit={handleFeedShareSubmit}
       />
     </View>

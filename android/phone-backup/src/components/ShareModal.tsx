@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Dimensions,
@@ -57,15 +57,36 @@ export function ShareModal({
   const [caption, setCaption] = useState('');
   const [sending, setSending] = useState(false);
 
+  const excludeKey = useMemo(
+    () => (excludeDeviceIds ?? []).filter(Boolean).slice().sort().join('\u0000'),
+    [excludeDeviceIds],
+  );
+  const prevVisibleRef = useRef(false);
+  const sendingRef = useRef(false);
   useEffect(() => {
-    if (!visible) return;
+    sendingRef.current = sending;
+  }, [sending]);
+
+  useEffect(() => {
+    if (!visible) {
+      prevVisibleRef.current = false;
+      return;
+    }
+    const justOpened = !prevVisibleRef.current;
+    prevVisibleRef.current = true;
+    // Never reset or re-fetch while submitting a share.
+    if (!justOpened && sendingRef.current) return;
+
     let active = true;
-    setLoading(true);
-    setSelected(new Set());
-    setCaption('');
+    if (justOpened) {
+      setLoading(true);
+      setSelected(new Set());
+      setCaption('');
+    }
+    const excludedIds = excludeKey ? excludeKey.split('\u0000') : [];
     Promise.all([
       listShareTargetDevices(),
-      resolveExcludedShareRecipientIds(excludeDeviceIds),
+      resolveExcludedShareRecipientIds(excludedIds),
     ])
       .then(([res, excluded]) => {
         if (!active) return;
@@ -73,11 +94,19 @@ export function ShareModal({
         excluded.add(DESKTOP_SHARE_DEVICE_ID);
         const filtered = filterShareRecipientDevices(list, excluded);
         setDevices(filtered);
-        // Only auto-select when there is a single peer; prevent accidental broadcasts.
-        setSelected(filtered.length === 1 ? new Set([filtered[0].device_id]) : new Set());
+        if (justOpened) {
+          // Only auto-select when there is a single peer; prevent accidental broadcasts.
+          setSelected(filtered.length === 1 ? new Set([filtered[0].device_id]) : new Set());
+        } else {
+          setSelected((prev) => {
+            const validIds = new Set(filtered.map((d) => d.device_id));
+            const next = new Set(Array.from(prev).filter((id) => validIds.has(id)));
+            return next.size === prev.size ? prev : next;
+          });
+        }
       })
       .catch(() => {
-        if (active) setDevices([]);
+        if (active && justOpened) setDevices([]);
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -85,7 +114,7 @@ export function ShareModal({
     return () => {
       active = false;
     };
-  }, [visible, excludeDeviceIds]);
+  }, [visible, excludeKey]);
 
   const toggle = useCallback((id: string) => {
     setSelected((prev) => {
@@ -160,9 +189,10 @@ export function ShareModal({
         />
 
         <ScrollView
-          style={{ maxHeight: keyboardHeight > 0 ? SCREEN_H * 0.28 : SCREEN_H * 0.48 }}
+          style={[styles.listScroll, { maxHeight: keyboardHeight > 0 ? SCREEN_H * 0.28 : SCREEN_H * 0.48 }]}
           contentContainerStyle={styles.listContent}
           keyboardShouldPersistTaps="handled"
+          nestedScrollEnabled
           showsVerticalScrollIndicator={false}
         >
           <DeviceRecipientPicker
@@ -209,8 +239,13 @@ export function ShareModal({
 
 const styles = StyleSheet.create({
   body: {
+    flexShrink: 1,
     paddingHorizontal: Spacing.four,
     paddingTop: Spacing.three,
+  },
+  listScroll: {
+    flexGrow: 0,
+    flexShrink: 1,
   },
   sectionHeader: {
     flexDirection: 'row',

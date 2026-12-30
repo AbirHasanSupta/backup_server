@@ -245,4 +245,5 @@ export function getShadows(isDark: boolean) {
 }
 
 export const BottomTabInset = Platform.select({ ios: 88, android: 82 }) ?? 0;
+export const ReelsTabBarBaseHeight = Platform.select({ ios: 60, android: 64 }) ?? 64;
 export const MaxContentWidth = 800;

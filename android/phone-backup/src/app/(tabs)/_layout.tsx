@@ -9,7 +9,7 @@ import Animated, {
   interpolateColor,
 } from 'react-native-reanimated';
 import { getPendingBackupSummary } from '../../../pendingBackup';
-import { AppColors, Radius, Shadows, TextScale } from '@/constants/theme';
+import { AppColors, Colors, Radius, ReelsTabBarBaseHeight, Shadows, TextScale } from '@/constants/theme';
 import { AppIcon } from '@/components/AppIcon';
 import { useAppTheme } from '@/hooks/use-app-theme';
 
@@ -39,6 +39,7 @@ type TabIconProps = {
   focused: boolean;
   showDot?: boolean;
   dotColor?: string;
+  onMedia?: boolean;
   colors: AppColors;
   styles: ReturnType<typeof createStyles>;
 };
@@ -51,6 +52,7 @@ function TabIcon({
   focused,
   showDot = false,
   dotColor,
+  onMedia = false,
   colors,
   styles,
 }: TabIconProps) {
@@ -62,7 +64,11 @@ function TabIcon({
 
   const iconAnimStyle = useAnimatedStyle(() => ({
     transform: [{ scale: 0.9 + scale.value * 0.1 }],
-    backgroundColor: interpolateColor(scale.value, [0, 1], ['transparent', colors.primarySoft]),
+    backgroundColor: interpolateColor(
+      scale.value,
+      [0, 1],
+      ['transparent', onMedia ? 'rgba(255, 255, 255, 0.14)' : colors.primarySoft],
+    ),
   }));
 
   const resolvedAndroidName = focused && androidNameFocused ? androidNameFocused : androidName;
@@ -78,7 +84,15 @@ function TabIcon({
         androidName={resolvedAndroidName}
         iosName={resolvedIosName}
         size={22}
-        color={focused ? colors.primary : colors.textSecondary}
+        color={
+          onMedia
+            ? focused
+              ? Colors.onMedia
+              : 'rgba(255, 255, 255, 0.56)'
+            : focused
+              ? colors.primary
+              : colors.textSecondary
+        }
         weight={focused ? 'bold' : 'regular'}
         fallback="*"
       />
@@ -86,7 +100,10 @@ function TabIcon({
         <View
           style={[
             styles.tabBadgeDot,
-            { backgroundColor: dotColor ?? colors.primary, borderColor: colors.surface },
+            {
+              backgroundColor: dotColor ?? colors.primary,
+              borderColor: onMedia ? Colors.mediaBg : colors.surface,
+            },
           ]}
         />
       )}
@@ -99,6 +116,7 @@ export default function TabsLayout() {
   const insets = useSafeAreaInsets();
   const styles = useMemo(() => createStyles(colors, insets.bottom), [colors, insets.bottom]);
   const pathname = usePathname();
+  const isReelsTab = pathname === '/reels';
   const [hasPendingFiles, setHasPendingFiles] = useState(false);
   const [hasNewFeedPosts, setHasNewFeedPosts] = useState(false);
 
@@ -134,18 +152,20 @@ export default function TabsLayout() {
         tabBarShowLabel: true,
         tabBarHideOnKeyboard: true,
         animation: 'fade',
-        tabBarStyle: styles.tabBar,
+        tabBarStyle: isReelsTab ? styles.tabBarReels : styles.tabBar,
         tabBarBackground: () =>
-          glassAvailable && GlassViewComp ? (
+          isReelsTab ? (
+            <View style={styles.tabBarBgReels} />
+          ) : glassAvailable && GlassViewComp ? (
             <GlassViewComp glassEffectStyle="regular" style={styles.tabBarBgGlass} />
           ) : (
             <View style={styles.tabBarBg} />
           ),
-        tabBarLabelStyle: styles.tabLabel,
-        tabBarActiveTintColor: colors.primary,
-        tabBarInactiveTintColor: colors.textSecondary,
-        tabBarIconStyle: styles.tabIcon,
-        tabBarItemStyle: styles.tabItem,
+        tabBarLabelStyle: isReelsTab ? styles.tabLabelReels : styles.tabLabel,
+        tabBarActiveTintColor: isReelsTab ? Colors.onMedia : colors.primary,
+        tabBarInactiveTintColor: isReelsTab ? 'rgba(255, 255, 255, 0.56)' : colors.textSecondary,
+        tabBarIconStyle: isReelsTab ? styles.tabIconReels : styles.tabIcon,
+        tabBarItemStyle: isReelsTab ? styles.tabItemReels : styles.tabItem,
         freezeOnBlur: true,
       }}
     >
@@ -164,6 +184,7 @@ export default function TabsLayout() {
               focused={focused}
               showDot={hasPendingFiles && !focused}
               dotColor={colors.warning}
+              onMedia={isReelsTab}
               colors={colors}
               styles={styles}
             />
@@ -181,6 +202,7 @@ export default function TabsLayout() {
               iosName="icloud.and.arrow.down"
               iosNameFocused="icloud.and.arrow.down.fill"
               focused={focused}
+              onMedia={isReelsTab}
               colors={colors}
               styles={styles}
             />
@@ -198,6 +220,7 @@ export default function TabsLayout() {
               iosName="play.rectangle"
               iosNameFocused="play.rectangle.fill"
               focused={focused}
+              onMedia={isReelsTab}
               colors={colors}
               styles={styles}
             />
@@ -218,6 +241,7 @@ export default function TabsLayout() {
               focused={focused}
               showDot={hasNewFeedPosts && !focused}
               dotColor={colors.accentPink}
+              onMedia={isReelsTab}
               colors={colors}
               styles={styles}
             />
@@ -235,6 +259,7 @@ export default function TabsLayout() {
               iosName="gearshape"
               iosNameFocused="gearshape.fill"
               focused={focused}
+              onMedia={isReelsTab}
               colors={colors}
               styles={styles}
             />
@@ -260,12 +285,30 @@ const createStyles = (colors: AppColors, bottomInset: number) =>
       backgroundColor: glassAvailable ? 'transparent' : colors.surface,
       ...Shadows.card,
     },
+    tabBarReels: {
+      position: 'absolute',
+      bottom: 0,
+      left: 0,
+      right: 0,
+      height: ReelsTabBarBaseHeight + bottomInset,
+      paddingTop: 0,
+      paddingBottom: bottomInset,
+      borderTopWidth: 0,
+      borderRadius: 0,
+      backgroundColor: Colors.mediaBg,
+      elevation: 0,
+      shadowOpacity: 0,
+    },
     tabBarBg: {
       flex: 1,
       borderRadius: Radius.xxl,
       backgroundColor: colors.surface,
       borderWidth: 1,
       borderColor: colors.surfaceBorder,
+    },
+    tabBarBgReels: {
+      flex: 1,
+      backgroundColor: Colors.mediaBg,
     },
     tabBarBgGlass: {
       flex: 1,
@@ -281,9 +324,21 @@ const createStyles = (colors: AppColors, bottomInset: number) =>
       paddingTop: 8,
       paddingBottom: Platform.OS === 'android' ? 10 : 8,
     },
+    tabItemReels: {
+      flex: 1,
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingTop: 5,
+      paddingBottom: 5,
+    },
     tabIcon: {
       width: 44,
       height: 34,
+      marginBottom: 0,
+    },
+    tabIconReels: {
+      width: 42,
+      height: 30,
       marginBottom: 0,
     },
     iconWrapper: {
@@ -308,5 +363,11 @@ const createStyles = (colors: AppColors, bottomInset: number) =>
       fontWeight: '700',
       marginTop: 1,
       paddingBottom: 1,
+    },
+    tabLabelReels: {
+      fontSize: 10.5,
+      fontWeight: '700',
+      marginTop: 1,
+      paddingBottom: 0,
     },
   });

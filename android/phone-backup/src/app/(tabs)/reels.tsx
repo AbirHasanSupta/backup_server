@@ -19,7 +19,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect, useNavigation, useRouter, useLocalSearchParams } from 'expo-router';
 import { getCustomReelsSession, clearCustomReelsSession } from '@/utils/customReelsQueue';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { ColorSchemes, Colors, Spacing, Radius, TextScale, Shadows } from '@/constants/theme';
+import { ColorSchemes, Colors, Spacing, Radius, ReelsTabBarBaseHeight, TextScale, Shadows } from '@/constants/theme';
 import { AppIcon } from '@/components/AppIcon';
 import { ReelCard } from '@/components/ReelCard';
 import { CommentsSheet } from '@/components/CommentsSheet';
@@ -60,9 +60,7 @@ export type { ReelItem, ReelAuthorInfo };
 
 const { width: SCREEN_W, height: SCREEN_H } = Dimensions.get('window');
 
-// Tab bar height matching _layout.tsx
-const TAB_BAR_HEIGHT = Platform.OS === 'android' ? 74 : 80;
-const TAB_BAR_MIN_BOTTOM_OFFSET = 10;
+// Tab bar height matching _layout.tsx docked Instagram-style Reels bar
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -173,8 +171,8 @@ export default function ReelsScreen() {
     }
   }, [params.custom]);
 
-  // Match _layout.tsx floating tab bar position: bottom = max(insets.bottom, 10), height = TAB_BAR_HEIGHT
-  const tabBarClearance = Math.max(insets.bottom, TAB_BAR_MIN_BOTTOM_OFFSET) + TAB_BAR_HEIGHT;
+  // Match _layout.tsx docked full-width Reels tab bar height exactly (zero gap)
+  const tabBarClearance = ReelsTabBarBaseHeight + insets.bottom;
 
   // Full vertical viewport extending behind the overlaid header so vertical reels
   // fill 100% phone width with zero left/right black bars.
