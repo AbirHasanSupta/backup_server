@@ -338,7 +338,7 @@ const createStyles = (colors: AppColors, bottomInset: number) =>
     },
     tabIconReels: {
       width: 42,
-      height: 30,
+      height: 32,
       marginBottom: 0,
     },
     iconWrapper: {
