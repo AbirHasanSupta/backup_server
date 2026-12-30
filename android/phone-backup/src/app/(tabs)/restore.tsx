@@ -3246,6 +3246,7 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
                 name={node.name}
                 isFolder={node.isFolder}
                 fileCount={node.fileCount}
+                showFolderCount={isPhoneBackupMode}
                 fileSizeText={formatSize(file?.size || 0)}
                 category={category}
                 categoryIcon={meta.icon}

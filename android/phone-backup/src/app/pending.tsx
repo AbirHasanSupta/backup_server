@@ -123,6 +123,7 @@ export default function PendingBackupScreen() {
   const [sortOption, setSortOption] = useState<PendingSort>('newest');
   const [sortSheetVisible, setSortSheetVisible] = useState(false);
   const [scanning, setScanning] = useState(false);
+  const [pullRefreshing, setPullRefreshing] = useState(false);
   const [backingUp, setBackingUp] = useState(false);
   const [cancelingUpload, setCancelingUpload] = useState(false);
   const [backupProgress, setBackupProgress] = useState({ done: 0, total: 0, currentName: '' });
@@ -184,7 +185,7 @@ export default function PendingBackupScreen() {
     }, [loadCachedSnapshot])
   );
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (fromPull = false) => {
     const syncState = await getCurrentSyncState().catch(() => null);
     if (syncState?.active) {
       showToast({ type: 'warning', message: 'Sync in progress — wait for it to finish, then refresh.' });
@@ -193,6 +194,7 @@ export default function PendingBackupScreen() {
 
     const gen = ++genRef.current;
     abortRef.current = false;
+    if (fromPull) setPullRefreshing(true);
     setScanning(true);
     setScanStatus('Scanning folders…');
 
@@ -232,10 +234,19 @@ export default function PendingBackupScreen() {
     } finally {
       if (gen === genRef.current) {
         setScanning(false);
+        setPullRefreshing(false);
         setScanStatus('');
       }
     }
   }, [showToast]);
+
+  const handlePullRefresh = useCallback(() => {
+    void refresh(true);
+  }, [refresh]);
+
+  const handleManualRefresh = useCallback(() => {
+    void refresh(false);
+  }, [refresh]);
 
   useEffect(() => {
     const onSyncCompleted = () => {
@@ -491,16 +502,13 @@ export default function PendingBackupScreen() {
           </Text>
         </View>
         <TouchableOpacity
-          style={styles.refreshBtn}
-          onPress={() => { hapticMedium(); refresh(); }}
+          style={[styles.refreshBtn, busy && { opacity: 0.45 }]}
+          onPress={() => { hapticMedium(); handleManualRefresh(); }}
           disabled={busy}
+          accessibilityRole="button"
           accessibilityLabel="Refresh file list"
         >
-          {scanning ? (
-            <ActivityIndicator size="small" color={colors.primary} />
-          ) : (
-            <AppIcon androidName="refresh" iosName="arrow.clockwise" color={colors.primary} size={22} />
-          )}
+          <AppIcon androidName="refresh" iosName="arrow.clockwise" color={colors.primary} size={22} />
         </TouchableOpacity>
       </View>
 
@@ -604,7 +612,7 @@ export default function PendingBackupScreen() {
         <ScrollView
           contentContainerStyle={styles.emptyScrollContent}
           refreshControl={
-            <RefreshControl refreshing={scanning} onRefresh={refresh} tintColor={colors.primary} colors={[colors.primary]} />
+            <RefreshControl refreshing={pullRefreshing} onRefresh={handlePullRefresh} tintColor={colors.primary} colors={[colors.primary]} />
           }
         >
           <View style={[styles.emptyIconWrap, { backgroundColor: colors.primarySoft }]}>
@@ -614,26 +622,21 @@ export default function PendingBackupScreen() {
           <Text style={styles.emptySubtitle}>
             Pull down or tap refresh to scan your backup folders and find files that haven&apos;t been uploaded yet.
           </Text>
-          <AnimatedPressable style={[styles.emptyCta, { backgroundColor: colors.primary }]} onPress={refresh} scaleDown={0.96}>
+          <AnimatedPressable style={[styles.emptyCta, { backgroundColor: colors.primary }]} onPress={handleManualRefresh} scaleDown={0.96}>
             <AppIcon androidName="refresh" iosName="arrow.clockwise" color={colors.white} size={18} />
             <Text style={styles.emptyCtaText}>Scan Now</Text>
           </AnimatedPressable>
         </ScrollView>
       ) : scanning && files.length === 0 ? (
-        <ScrollView
-          contentContainerStyle={styles.emptyScrollContent}
-          refreshControl={
-            <RefreshControl refreshing={scanning} onRefresh={refresh} tintColor={colors.primary} colors={[colors.primary]} />
-          }
-        >
+        <View style={styles.emptyScrollContent}>
           <ActivityIndicator size="large" color={colors.primary} />
           <Text style={styles.loadingText}>{scanStatus || 'Scanning folders…'}</Text>
-        </ScrollView>
+        </View>
       ) : files.length === 0 ? (
         <ScrollView
           contentContainerStyle={styles.emptyScrollContent}
           refreshControl={
-            <RefreshControl refreshing={scanning} onRefresh={refresh} tintColor={colors.primary} colors={[colors.primary]} />
+            <RefreshControl refreshing={pullRefreshing} onRefresh={handlePullRefresh} tintColor={colors.primary} colors={[colors.primary]} />
           }
         >
           <View style={[styles.emptyIconWrap, { backgroundColor: colors.successSoft }]}>
@@ -666,8 +669,8 @@ export default function PendingBackupScreen() {
           }
           refreshControl={
             <RefreshControl
-              refreshing={scanning}
-              onRefresh={refresh}
+              refreshing={pullRefreshing}
+              onRefresh={handlePullRefresh}
               tintColor={colors.primary}
               colors={[colors.primary]}
             />

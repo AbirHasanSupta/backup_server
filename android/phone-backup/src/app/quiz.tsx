@@ -3,7 +3,7 @@ import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator, StatusBar,
 import Animated, { FadeIn, FadeInDown, runOnJS } from 'react-native-reanimated';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { Image } from 'expo-image';
-import { useRouter, useFocusEffect } from 'expo-router';
+import { useRouter, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as FileSystem from 'expo-file-system';
 
@@ -55,6 +55,18 @@ function getScoreMessage(score: number, total: number): string {
 
 export default function QuizScreen() {
   const router = useRouter();
+  const params = useLocalSearchParams<{
+    relative_path?: string;
+    source_type?: string;
+    source_id?: string;
+    correct_year?: string;
+    options?: string;
+    selected_year?: string;
+    state?: string;
+    capture_time?: string;
+    streak?: string;
+    best_streak?: string;
+  }>();
   const insets = useSafeAreaInsets();
   const { colors } = useAppTheme();
   const { showToast } = useToast();
@@ -80,8 +92,52 @@ export default function QuizScreen() {
 
   const { shotRef, spec: captureSpec, captureCards, cancelCapture, onQuestionImageLoad, onQuestionImageError } = useQuizCardCapture();
   const skipNextFocusLoadRef = useRef(false);
+  const handledWidgetQuizKeyRef = useRef<string | null>(null);
   const mountedRef = useRef(true);
   const roundGenRef = useRef(0);
+
+  const widgetQuizSeed = useMemo(() => {
+    const rel = typeof params.relative_path === 'string' ? params.relative_path.trim() : '';
+    const correctYear = params.correct_year != null ? Number(params.correct_year) : 0;
+    const rawOptions = typeof params.options === 'string'
+      ? params.options.split(',').map((v) => Number(v.trim())).filter((n) => Number.isFinite(n) && n > 0)
+      : [];
+    if (!rel || !Number.isFinite(correctYear) || correctYear <= 0 || rawOptions.length < 2) {
+      return null;
+    }
+    const selectedYearNum = params.selected_year != null ? Number(params.selected_year) : null;
+    const answered = params.state === 'answered' && selectedYearNum != null && Number.isFinite(selectedYearNum) && selectedYearNum > 0;
+    const capNum = params.capture_time != null ? Number(params.capture_time) : null;
+    const streakNum = params.streak != null ? Number(params.streak) : 0;
+    const bestStreakNum = params.best_streak != null ? Number(params.best_streak) : 0;
+    const item: QuizItem = {
+      source_type: params.source_type === 'shared' ? 'shared' : 'phone',
+      source_id: typeof params.source_id === 'string' ? params.source_id : '',
+      relative_path: rel,
+      correct_year: correctYear,
+      capture_time: capNum != null && Number.isFinite(capNum) && capNum > 0 ? capNum : null,
+      options: rawOptions,
+    };
+    return {
+      key: `${rel}|${params.state || 'question'}|${selectedYearNum ?? ''}`,
+      item,
+      answered,
+      selectedYear: answered ? selectedYearNum! : null,
+      streak: Number.isFinite(streakNum) && streakNum >= 0 ? streakNum : 0,
+      bestStreak: Number.isFinite(bestStreakNum) && bestStreakNum >= 0 ? bestStreakNum : 0,
+    };
+  }, [
+    params.relative_path,
+    params.source_type,
+    params.source_id,
+    params.correct_year,
+    params.options,
+    params.selected_year,
+    params.state,
+    params.capture_time,
+    params.streak,
+    params.best_streak,
+  ]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -136,15 +192,41 @@ export default function QuizScreen() {
 
   useFocusEffect(
     useCallback(() => {
-      // Keep a completed round intact so the user can share after switching tabs.
-      if (finished || sharing) return undefined;
+      // Open directly on the exact photo/state shown in the Quiz widget instead of replacing it.
+      if (widgetQuizSeed && handledWidgetQuizKeyRef.current !== widgetQuizSeed.key) {
+        handledWidgetQuizKeyRef.current = widgetQuizSeed.key;
+        roundGenRef.current += 1;
+        const isCorrect = widgetQuizSeed.answered && widgetQuizSeed.selectedYear === widgetQuizSeed.item.correct_year;
+        cancelCapture();
+        setError(null);
+        setFinished(false);
+        setItems([widgetQuizSeed.item]);
+        setRoundIdx(0);
+        setScore(isCorrect ? 1 : 0);
+        setStreak(widgetQuizSeed.streak);
+        setBestStreak(widgetQuizSeed.bestStreak);
+        setSelectedYear(widgetQuizSeed.selectedYear);
+        setAnswerState(widgetQuizSeed.answered ? (isCorrect ? 'correct' : 'wrong') : 'unanswered');
+        setAnswers(widgetQuizSeed.answered ? [widgetQuizSeed.selectedYear] : []);
+        setLoading(false);
+        getConfig()
+          .then((cfg) => {
+            if (mountedRef.current) setServerConfig(cfg);
+          })
+          .catch(() => {});
+        return undefined;
+      }
+      // Keep an active widget seed or completed round intact across focus changes.
+      if (finished || sharing || (widgetQuizSeed && handledWidgetQuizKeyRef.current === widgetQuizSeed.key && items.length > 0)) {
+        return undefined;
+      }
       if (skipNextFocusLoadRef.current) {
         skipNextFocusLoadRef.current = false;
         return undefined;
       }
       void loadRound();
       return undefined;
-    }, [loadRound, finished, sharing]),
+    }, [loadRound, finished, sharing, widgetQuizSeed, cancelCapture, items.length]),
   );
 
   useEffect(() => {
@@ -193,6 +275,11 @@ export default function QuizScreen() {
 
   const handleNext = useCallback(() => {
     hapticLight();
+    if (widgetQuizSeed && items.length === 1) {
+      // After answering the single question launched from the widget, continue into a fresh round.
+      void loadRound();
+      return;
+    }
     if (roundIdx + 1 >= items.length) {
       setFinished(true);
       return;
@@ -200,7 +287,7 @@ export default function QuizScreen() {
     setRoundIdx(i => i + 1);
     setSelectedYear(null);
     setAnswerState('unanswered');
-  }, [roundIdx, items.length]);
+  }, [roundIdx, items.length, widgetQuizSeed, loadRound]);
 
   // Keep latest values in refs so the PanResponder callbacks (created once)
   // always see up-to-date state without needing to recreate the responder.
@@ -529,9 +616,9 @@ export default function QuizScreen() {
                   style={styles.nextBtn}
                   onPress={handleNext}
                   accessibilityRole="button"
-                  accessibilityLabel={roundIdx + 1 >= items.length ? 'See final score' : 'Next question'}
+                  accessibilityLabel={widgetQuizSeed && items.length === 1 ? 'Start next round' : (roundIdx + 1 >= items.length ? 'See final score' : 'Next question')}
                 >
-                  <Text style={styles.nextBtnText}>{roundIdx + 1 >= items.length ? 'See Score' : 'Next'}</Text>
+                  <Text style={styles.nextBtnText}>{widgetQuizSeed && items.length === 1 ? 'Next' : (roundIdx + 1 >= items.length ? 'See Score' : 'Next')}</Text>
                   <AppIcon androidName="arrow_forward" iosName="arrow.right" color={Colors.mediaBg} size={16} />
                 </TouchableOpacity>
               </Animated.View>

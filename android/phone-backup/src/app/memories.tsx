@@ -222,7 +222,22 @@ export default function MemoriesScreen() {
   const routerRef = useRef(router);
 
   // Flashback state
-  const params = useLocalSearchParams<{ flashback?: string; recap?: string; recapYear?: string; recapMonth?: string }>();
+  const params = useLocalSearchParams<{
+    flashback?: string;
+    today?: string;
+    relative_path?: string;
+    source_type?: string;
+    source_id?: string;
+    source_label?: string;
+    size?: string;
+    capture_time?: string;
+    is_video?: string;
+    year?: string;
+    years_ago?: string;
+    recap?: string;
+    recapYear?: string;
+    recapMonth?: string;
+  }>();
   const [flashbackVisible, setFlashbackVisible] = useState(false);
   const [flashbackLoading, setFlashbackLoading] = useState(false);
   const [flashbackHistory, setFlashbackHistory] = useState<FlashbackItem[]>([]);
@@ -602,15 +617,78 @@ export default function MemoriesScreen() {
 
   useEffect(() => () => clearRewindPoll(), [clearRewindPoll]);
 
-  const handledFlashbackParamRef = useRef(false);
+  const widgetItemFromParams = useMemo<FlashbackItem | null>(() => {
+    const rel = typeof params.relative_path === 'string' ? params.relative_path.trim() : '';
+    if (!rel) return null;
+    const capNum = params.capture_time != null ? Number(params.capture_time) : null;
+    const yearNum = params.year != null ? Number(params.year) : 0;
+    const yearsAgoNum = params.years_ago != null ? Number(params.years_ago) : 0;
+    return {
+      source_type: params.source_type === 'shared' ? 'shared' : 'phone',
+      source_id: typeof params.source_id === 'string' ? params.source_id : '',
+      source_label: typeof params.source_label === 'string' && params.source_label ? params.source_label : 'Memory',
+      relative_path: rel,
+      size: params.size != null ? Number(params.size) || 0 : 0,
+      capture_time: capNum != null && Number.isFinite(capNum) && capNum > 0 ? capNum : null,
+      is_video: params.is_video === '1' || params.is_video === 'true',
+      year: Number.isFinite(yearNum) && yearNum > 0 ? yearNum : new Date().getFullYear(),
+      years_ago: Number.isFinite(yearsAgoNum) && yearsAgoNum >= 0 ? yearsAgoNum : 0,
+    };
+  }, [
+    params.relative_path,
+    params.source_type,
+    params.source_id,
+    params.source_label,
+    params.size,
+    params.capture_time,
+    params.is_video,
+    params.year,
+    params.years_ago,
+  ]);
+
+  const handledFlashbackParamRef = useRef<string | null>(null);
   useEffect(() => {
-    if (params.flashback === '1' && !handledFlashbackParamRef.current) {
-      handledFlashbackParamRef.current = true;
-      queueMicrotask(() => {
-        openFlashback();
-      });
+    if (params.flashback !== '1') return;
+    const key = widgetItemFromParams?.relative_path || '__random__';
+    if (handledFlashbackParamRef.current === key) return;
+    handledFlashbackParamRef.current = key;
+    queueMicrotask(() => {
+      void openFlashback(widgetItemFromParams);
+    });
+  }, [params.flashback, widgetItemFromParams, openFlashback]);
+
+  const handledTodayParamRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (params.today !== '1' || !widgetItemFromParams) return;
+    const key = widgetItemFromParams.relative_path;
+    if (handledTodayParamRef.current === key) return;
+
+    // If today's groups are loaded and contain the exact item, open directly in the story viewer.
+    const today = data?.days?.[0];
+    if (today && Array.isArray(today.groups)) {
+      for (let gIdx = 0; gIdx < today.groups.length; gIdx++) {
+        const items = today.groups[gIdx].items || [];
+        const iIdx = items.findIndex((it) => it.relative_path === key);
+        if (iIdx >= 0) {
+          handledTodayParamRef.current = key;
+          queueMicrotask(() => {
+            setActiveDayIdx(0);
+            setActiveGroupIdx(gIdx);
+            setActiveItemIdx(iIdx);
+            setProgressRatio(0);
+            setIsPaused(false);
+          });
+          return;
+        }
+      }
     }
-  }, [params.flashback, openFlashback]);
+
+    // Otherwise open the exact widget memory directly without waiting or replacing it.
+    handledTodayParamRef.current = key;
+    queueMicrotask(() => {
+      void openFlashback(widgetItemFromParams);
+    });
+  }, [params.today, widgetItemFromParams, data, openFlashback]);
 
   const handledRecapParamRef = useRef<string | null>(null);
   useEffect(() => {

@@ -11,7 +11,7 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { Image } from 'expo-image';
-import { useRouter, useFocusEffect } from 'expo-router';
+import { useRouter, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as MediaLibrary from 'expo-media-library/legacy';
@@ -94,6 +94,16 @@ function safeCall(fn: () => void) {
 
 export default function RouletteScreen() {
   const router = useRouter();
+  const params = useLocalSearchParams<{
+    relative_path?: string;
+    source_type?: string;
+    source_id?: string;
+    source_label?: string;
+    size?: string;
+    capture_time?: string;
+    is_video?: string;
+    year?: string;
+  }>();
   const insets = useSafeAreaInsets();
   const { colors } = useAppTheme();
   const { showToast } = useToast();
@@ -115,6 +125,33 @@ export default function RouletteScreen() {
   useEffect(() => { itemRef.current = item; }, [item]);
   const spinGenRef = useRef(0);
   const isFocusedRef = useRef(false);
+  const handledWidgetPathRef = useRef<string | null>(null);
+
+  const widgetRouletteItem = useMemo<RouletteItem | null>(() => {
+    const rel = typeof params.relative_path === 'string' ? params.relative_path.trim() : '';
+    if (!rel) return null;
+    const capNum = params.capture_time != null ? Number(params.capture_time) : null;
+    const yearNum = params.year != null ? Number(params.year) : null;
+    return {
+      source_type: params.source_type === 'shared' ? 'shared' : 'phone',
+      source_id: typeof params.source_id === 'string' ? params.source_id : '',
+      source_label: typeof params.source_label === 'string' && params.source_label ? params.source_label : 'Memory',
+      relative_path: rel,
+      size: params.size != null ? Number(params.size) || 0 : 0,
+      capture_time: capNum != null && Number.isFinite(capNum) && capNum > 0 ? capNum : null,
+      is_video: params.is_video === '1' || params.is_video === 'true',
+      year: yearNum != null && Number.isFinite(yearNum) && yearNum > 0 ? yearNum : null,
+    };
+  }, [
+    params.relative_path,
+    params.source_type,
+    params.source_id,
+    params.source_label,
+    params.size,
+    params.capture_time,
+    params.is_video,
+    params.year,
+  ]);
 
   const spinRotate = useSharedValue(0);
   const revealScale = useSharedValue(0.88);
@@ -243,6 +280,15 @@ export default function RouletteScreen() {
     useCallback(() => {
       isFocusedRef.current = true;
       setUIPriorityMode(true);
+      if (widgetRouletteItem && handledWidgetPathRef.current !== widgetRouletteItem.relative_path) {
+        handledWidgetPathRef.current = widgetRouletteItem.relative_path;
+        stopSpinAnimation();
+        setErrorMsg(null);
+        setItem(widgetRouletteItem);
+        setPhase('revealed');
+        revealScale.value = 1;
+        revealOpacity.value = 1;
+      }
       return () => {
         isFocusedRef.current = false;
         spinGenRef.current += 1;
@@ -252,7 +298,7 @@ export default function RouletteScreen() {
         setItem(null);
         setErrorMsg(null);
       };
-    }, [stopSpinAnimation]),
+    }, [stopSpinAnimation, widgetRouletteItem, revealScale, revealOpacity]),
   );
 
 

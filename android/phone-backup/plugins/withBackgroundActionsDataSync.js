@@ -397,6 +397,14 @@ public class BackupWidgetProvider extends AppWidgetProvider {
   private static final String KEY_LAST_SUBTITLE = "memories_widget_last_subtitle";
   private static final String KEY_LAST_DEEPLINK = "memories_widget_last_deeplink";
   private static final String KEY_LAST_SOURCE = "memories_widget_last_source";
+  private static final String KEY_LAST_SOURCE_TYPE = "memories_widget_last_source_type";
+  private static final String KEY_LAST_SOURCE_ID = "memories_widget_last_source_id";
+  private static final String KEY_LAST_SOURCE_LABEL = "memories_widget_last_source_label";
+  private static final String KEY_LAST_SIZE = "memories_widget_last_size";
+  private static final String KEY_LAST_CAPTURE_TIME = "memories_widget_last_capture_time";
+  private static final String KEY_LAST_IS_VIDEO = "memories_widget_last_is_video";
+  private static final String KEY_LAST_YEAR = "memories_widget_last_year";
+  private static final String KEY_LAST_YEARS_AGO = "memories_widget_last_years_ago";
   private static final String MODE_AUTO = "auto";
   private static final String MODE_RANDOM = "random";
   private static final String CACHE_FILE = "memories_widget_thumb.jpg";
@@ -466,6 +474,14 @@ public class BackupWidgetProvider extends AppWidgetProvider {
         .remove(KEY_LAST_SUBTITLE)
         .remove(KEY_LAST_DEEPLINK)
         .remove(KEY_LAST_SOURCE)
+        .remove(KEY_LAST_SOURCE_TYPE)
+        .remove(KEY_LAST_SOURCE_ID)
+        .remove(KEY_LAST_SOURCE_LABEL)
+        .remove(KEY_LAST_SIZE)
+        .remove(KEY_LAST_CAPTURE_TIME)
+        .remove(KEY_LAST_IS_VIDEO)
+        .remove(KEY_LAST_YEAR)
+        .remove(KEY_LAST_YEARS_AGO)
         .apply();
       File cacheFile = new File(context.getCacheDir(), CACHE_FILE);
       if (cacheFile.exists()) {
@@ -613,6 +629,14 @@ public class BackupWidgetProvider extends AppWidgetProvider {
     String deepLink;
     String relativePath;
     String source;
+    String sourceType;
+    String sourceId;
+    String sourceLabel;
+    long size;
+    long captureTime;
+    boolean isVideo;
+    int year;
+    int yearsAgo;
   }
 
   private static WidgetContent fetchWidgetContent(Context context, String mode, boolean forceNew) {
@@ -839,18 +863,87 @@ public class BackupWidgetProvider extends AppWidgetProvider {
       if (bitmap == null) return null;
 
       String subtitle = formatCaptureDate(item.optLong("capture_time", 0L), isVideo);
+      String sourceLabel = item.optString("source_label", "");
+      long size = item.optLong("size", 0L);
+      long captureTime = item.optLong("capture_time", 0L);
+      int year = item.optInt("year", 0);
+      int yearsAgo = item.optInt("years_ago", 0);
+      if (year <= 0 && captureTime > 0) {
+        long ms = captureTime > 100000000000L ? captureTime : captureTime * 1000L;
+        Calendar c = Calendar.getInstance();
+        c.setTimeInMillis(ms);
+        year = c.get(Calendar.YEAR);
+      }
+
+      String exactDeepLink = buildItemDeepLink(
+        source,
+        deepLink,
+        relativePath,
+        sourceType,
+        sourceId,
+        sourceLabel,
+        size,
+        captureTime,
+        isVideo,
+        year,
+        yearsAgo
+      );
 
       WidgetContent content = new WidgetContent();
       content.bitmap = bitmap;
       content.label = label;
       content.subtitle = subtitle;
-      content.deepLink = deepLink;
+      content.deepLink = exactDeepLink;
       content.relativePath = relativePath;
       content.source = source;
+      content.sourceType = sourceType;
+      content.sourceId = sourceId;
+      content.sourceLabel = sourceLabel;
+      content.size = size;
+      content.captureTime = captureTime;
+      content.isVideo = isVideo;
+      content.year = year;
+      content.yearsAgo = yearsAgo;
       return content;
     } catch (Exception ignored) {
       return null;
     }
+  }
+
+  private static String buildItemDeepLink(
+    String source,
+    String baseLink,
+    String relativePath,
+    String sourceType,
+    String sourceId,
+    String sourceLabel,
+    long size,
+    long captureTime,
+    boolean isVideo,
+    int year,
+    int yearsAgo
+  ) {
+    if (relativePath == null || relativePath.length() == 0) {
+      return baseLink;
+    }
+    StringBuilder sb = new StringBuilder();
+    if ("roulette".equals(source)) {
+      sb.append("phonebackup://roulette?");
+    } else if ("today".equals(source)) {
+      sb.append("phonebackup://memories?today=1&");
+    } else {
+      sb.append("phonebackup://memories?flashback=1&");
+    }
+    sb.append("relative_path=").append(encodeQueryParam(relativePath));
+    sb.append("&source_type=").append(encodeQueryParam(sourceType == null ? "phone" : sourceType));
+    sb.append("&source_id=").append(encodeQueryParam(sourceId == null ? "" : sourceId));
+    sb.append("&source_label=").append(encodeQueryParam(sourceLabel == null ? "" : sourceLabel));
+    sb.append("&size=").append(Math.max(0L, size));
+    sb.append("&capture_time=").append(Math.max(0L, captureTime));
+    sb.append("&is_video=").append(isVideo ? "1" : "0");
+    if (year > 0) sb.append("&year=").append(year);
+    if (yearsAgo > 0) sb.append("&years_ago=").append(yearsAgo);
+    return sb.toString();
   }
 
   private static String formatCaptureDate(long epochSeconds, boolean isVideo) {
@@ -874,6 +967,14 @@ public class BackupWidgetProvider extends AppWidgetProvider {
         .putString(KEY_LAST_SUBTITLE, content.subtitle == null ? "" : content.subtitle)
         .putString(KEY_LAST_DEEPLINK, content.deepLink == null ? "phonebackup://memories" : content.deepLink)
         .putString(KEY_LAST_SOURCE, content.source == null ? "today" : content.source)
+        .putString(KEY_LAST_SOURCE_TYPE, content.sourceType == null ? "phone" : content.sourceType)
+        .putString(KEY_LAST_SOURCE_ID, content.sourceId == null ? "" : content.sourceId)
+        .putString(KEY_LAST_SOURCE_LABEL, content.sourceLabel == null ? "" : content.sourceLabel)
+        .putLong(KEY_LAST_SIZE, Math.max(0L, content.size))
+        .putLong(KEY_LAST_CAPTURE_TIME, Math.max(0L, content.captureTime))
+        .putBoolean(KEY_LAST_IS_VIDEO, content.isVideo)
+        .putInt(KEY_LAST_YEAR, content.year)
+        .putInt(KEY_LAST_YEARS_AGO, content.yearsAgo)
         .apply();
       if (content.bitmap != null) {
         File cacheFile = new File(context.getCacheDir(), CACHE_FILE);
@@ -902,9 +1003,34 @@ public class BackupWidgetProvider extends AppWidgetProvider {
       content.bitmap = bitmap;
       content.label = prefs.getString(KEY_LAST_LABEL, "Memories");
       content.subtitle = prefs.getString(KEY_LAST_SUBTITLE, "Tap to open");
-      content.deepLink = prefs.getString(KEY_LAST_DEEPLINK, "phonebackup://memories");
       content.relativePath = prefs.getString(KEY_LAST_PATH, "");
       content.source = prefs.getString(KEY_LAST_SOURCE, "today");
+      content.sourceType = prefs.getString(KEY_LAST_SOURCE_TYPE, "phone");
+      content.sourceId = prefs.getString(KEY_LAST_SOURCE_ID, "");
+      content.sourceLabel = prefs.getString(KEY_LAST_SOURCE_LABEL, "");
+      content.size = prefs.getLong(KEY_LAST_SIZE, 0L);
+      content.captureTime = prefs.getLong(KEY_LAST_CAPTURE_TIME, 0L);
+      content.isVideo = prefs.getBoolean(KEY_LAST_IS_VIDEO, false);
+      content.year = prefs.getInt(KEY_LAST_YEAR, 0);
+      content.yearsAgo = prefs.getInt(KEY_LAST_YEARS_AGO, 0);
+      String storedLink = prefs.getString(KEY_LAST_DEEPLINK, "phonebackup://memories");
+      if (content.relativePath != null && content.relativePath.length() > 0 && !storedLink.contains("relative_path=")) {
+        content.deepLink = buildItemDeepLink(
+          content.source,
+          storedLink,
+          content.relativePath,
+          content.sourceType,
+          content.sourceId,
+          content.sourceLabel,
+          content.size,
+          content.captureTime,
+          content.isVideo,
+          content.year,
+          content.yearsAgo
+        );
+      } else {
+        content.deepLink = storedLink;
+      }
       return content;
     } catch (Exception ignored) {
       return null;
@@ -1062,6 +1188,9 @@ public class QuizWidgetProvider extends AppWidgetProvider {
 
   private static final String KEY_STATE = "quiz_widget_state";
   private static final String KEY_LAST_PATH = "quiz_widget_last_path";
+  private static final String KEY_SOURCE_TYPE = "quiz_widget_source_type";
+  private static final String KEY_SOURCE_ID = "quiz_widget_source_id";
+  private static final String KEY_CAPTURE_TIME = "quiz_widget_capture_time";
   private static final String KEY_CORRECT_YEAR = "quiz_widget_correct_year";
   private static final String KEY_SELECTED_YEAR = "quiz_widget_selected_year";
   private static final String KEY_OPT_PREFIX = "quiz_widget_opt_";
@@ -1100,6 +1229,9 @@ public class QuizWidgetProvider extends AppWidgetProvider {
       SharedPreferences.Editor editor = prefs.edit();
       editor.remove(KEY_STATE)
         .remove(KEY_LAST_PATH)
+        .remove(KEY_SOURCE_TYPE)
+        .remove(KEY_SOURCE_ID)
+        .remove(KEY_CAPTURE_TIME)
         .remove(KEY_CORRECT_YEAR)
         .remove(KEY_SELECTED_YEAR);
       for (int i = 0; i < 4; i++) {
@@ -1235,6 +1367,9 @@ public class QuizWidgetProvider extends AppWidgetProvider {
   private static class QuizState {
     String state = "empty";
     String lastPath = "";
+    String sourceType = "phone";
+    String sourceId = "";
+    long captureTime = 0L;
     int correctYear = -1;
     int selectedYear = -1;
     int[] options = new int[4];
@@ -1248,6 +1383,9 @@ public class QuizWidgetProvider extends AppWidgetProvider {
     QuizState s = new QuizState();
     s.state = prefs.getString(KEY_STATE, "empty");
     s.lastPath = prefs.getString(KEY_LAST_PATH, "");
+    s.sourceType = prefs.getString(KEY_SOURCE_TYPE, "phone");
+    s.sourceId = prefs.getString(KEY_SOURCE_ID, "");
+    s.captureTime = prefs.getLong(KEY_CAPTURE_TIME, 0L);
     s.correctYear = prefs.getInt(KEY_CORRECT_YEAR, -1);
     s.selectedYear = prefs.getInt(KEY_SELECTED_YEAR, -1);
     for (int i = 0; i < 4; i++) {
@@ -1305,6 +1443,7 @@ public class QuizWidgetProvider extends AppWidgetProvider {
       String relativePath = item.optString("relative_path", "");
       String sourceType = item.optString("source_type", "phone");
       String sourceId = item.optString("source_id", "");
+      long captureTime = item.optLong("capture_time", 0L);
       int correctYear = item.optInt("correct_year", -1);
       JSONArray optionsArr = item.optJSONArray("options");
       if (correctYear <= 0 || optionsArr == null || optionsArr.length() < 4) {
@@ -1345,6 +1484,9 @@ public class QuizWidgetProvider extends AppWidgetProvider {
       SharedPreferences.Editor editor = prefs.edit();
       editor.putString(KEY_STATE, "question");
       editor.putString(KEY_LAST_PATH, relativePath);
+      editor.putString(KEY_SOURCE_TYPE, sourceType);
+      editor.putString(KEY_SOURCE_ID, sourceId);
+      editor.putLong(KEY_CAPTURE_TIME, Math.max(0L, captureTime));
       editor.putInt(KEY_CORRECT_YEAR, correctYear);
       editor.putInt(KEY_SELECTED_YEAR, -1);
       for (int i = 0; i < 4; i++) {
@@ -1365,8 +1507,32 @@ public class QuizWidgetProvider extends AppWidgetProvider {
       flags |= PendingIntent.FLAG_IMMUTABLE;
     }
 
-    // Tap photo -> open full Quiz screen
-    Intent openIntent = new Intent(Intent.ACTION_VIEW, Uri.parse("phonebackup://quiz"));
+    boolean answered = "answered".equals(s.state);
+    boolean hasQuestion = ("question".equals(s.state) || answered) && s.options[0] > 0;
+
+    // Tap photo -> open full Quiz screen on the exact photo/state shown on the widget
+    String quizDeepLink = "phonebackup://quiz";
+    if (hasQuestion && s.lastPath != null && s.lastPath.length() > 0 && s.correctYear > 0) {
+      StringBuilder optsSb = new StringBuilder();
+      for (int i = 0; i < 4; i++) {
+        if (s.options[i] > 0) {
+          if (optsSb.length() > 0) optsSb.append(",");
+          optsSb.append(s.options[i]);
+        }
+      }
+      quizDeepLink = "phonebackup://quiz"
+        + "?relative_path=" + BackupWidgetProvider.encodeQueryParam(s.lastPath)
+        + "&source_type=" + BackupWidgetProvider.encodeQueryParam(s.sourceType == null ? "phone" : s.sourceType)
+        + "&source_id=" + BackupWidgetProvider.encodeQueryParam(s.sourceId == null ? "" : s.sourceId)
+        + "&correct_year=" + s.correctYear
+        + "&options=" + BackupWidgetProvider.encodeQueryParam(optsSb.toString())
+        + "&state=" + (answered ? "answered" : "question")
+        + "&selected_year=" + (answered && s.selectedYear > 0 ? s.selectedYear : 0)
+        + "&capture_time=" + Math.max(0L, s.captureTime)
+        + "&streak=" + Math.max(0, s.streak)
+        + "&best_streak=" + Math.max(0, s.bestStreak);
+    }
+    Intent openIntent = new Intent(Intent.ACTION_VIEW, Uri.parse(quizDeepLink));
     openIntent.setPackage(context.getPackageName());
     openIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
     PendingIntent openPending = PendingIntent.getActivity(context, REQ_OPEN_QUIZ, openIntent, flags);
@@ -1390,9 +1556,6 @@ public class QuizWidgetProvider extends AppWidgetProvider {
     } else {
       views.setImageViewResource(R.id.quiz_photo, R.mipmap.ic_launcher);
     }
-
-    boolean answered = "answered".equals(s.state);
-    boolean hasQuestion = ("question".equals(s.state) || answered) && s.options[0] > 0;
 
     if (isLoading) {
       views.setTextViewText(R.id.quiz_status, "Loading next photo...");

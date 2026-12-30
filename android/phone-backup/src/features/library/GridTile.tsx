@@ -8,6 +8,7 @@ export type GridTileProps = {
   name: string;
   isFolder: boolean;
   fileCount: number;
+  showFolderCount?: boolean;
   fileSizeText: string;
   category: 'image' | 'video' | 'audio' | 'other';
   categoryIcon: string;
@@ -29,6 +30,7 @@ export const GridTile = React.memo(function GridTile({
   name,
   isFolder,
   fileCount,
+  showFolderCount = true,
   fileSizeText,
   category,
   categoryIcon,
@@ -131,9 +133,11 @@ export const GridTile = React.memo(function GridTile({
       <Text style={[styles.gridTileName, { color: colors.text }]} numberOfLines={2}>
         {name}
       </Text>
-      <Text style={[styles.gridTileMeta, { color: colors.textMuted }]} numberOfLines={1}>
-        {isFolder ? `${fileCount} ${fileCount === 1 ? 'file' : 'files'}` : fileSizeText}
-      </Text>
+      {(!isFolder || showFolderCount) && (
+        <Text style={[styles.gridTileMeta, { color: colors.textMuted }]} numberOfLines={1}>
+          {isFolder ? `${fileCount} ${fileCount === 1 ? 'file' : 'files'}` : fileSizeText}
+        </Text>
+      )}
     </Pressable>
   );
 });
