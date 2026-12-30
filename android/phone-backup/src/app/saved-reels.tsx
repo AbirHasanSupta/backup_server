@@ -26,7 +26,7 @@ import { formatReelTime } from '@/components/ReelVideoPlayer';
 import { CommentsSheet } from '@/components/CommentsSheet';
 import { ReactorsListSheet } from '@/components/ReactorsListSheet';
 import { ReelSettingsSheet } from '@/components/ReelSettingsSheet';
-import { ConfirmDialog, GradientScrim, useToast } from '@/components/ui';
+import { ConfirmDialog, DownloadProgressPill, GradientScrim, useToast } from '@/components/ui';
 import { formatRelativeOrLocal } from '@/utils/dateFormat';
 import { ShareModal } from '@/components/ShareModal';
 import { useAppTheme } from '@/hooks/use-app-theme';
@@ -1131,6 +1131,7 @@ export default function SavedReelsScreen() {
                 />
               )}
             />
+            <DownloadProgressPill topOffset={insets.top + 60} onMedia />
           </GestureHandlerRootView>
         </Modal>
       )}

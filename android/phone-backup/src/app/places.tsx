@@ -518,6 +518,7 @@ export default function PlacesScreen() {
       fileName: displayName,
       message: 'Preparing download…',
     });
+    let tmpUri = '';
     try {
       const { status } = await MediaLibrary.requestPermissionsAsync();
       if (status !== 'granted') {
@@ -545,14 +546,13 @@ export default function PlacesScreen() {
         bytesWritten: 0,
         bytesTotal: activeViewerItem.size || 0,
       });
-      const tmpUri = buildTempMediaUri('media_save', activeViewerItem.relative_path);
+      tmpUri = buildTempMediaUri('media_save', activeViewerItem.relative_path);
       if (activeViewerItem.source_type === 'shared') {
         await downloadSharedFile(activeViewerItem.source_id, activeViewerItem.relative_path, tmpUri, onProg);
       } else {
         await downloadFile(activeViewerItem.relative_path, tmpUri, onProg);
       }
       await MediaLibrary.saveToLibraryAsync(tmpUri);
-      await FileSystem.deleteAsync(tmpUri, { idempotent: true }).catch(() => {});
       hapticSuccess();
       finishDownloadProgress(progressId, {
         status: 'success',
@@ -565,6 +565,9 @@ export default function PlacesScreen() {
         message: sanitizeErrorMessage(err, 'Could not save file to device.'),
       });
     } finally {
+      if (tmpUri) {
+        await FileSystem.deleteAsync(tmpUri, { idempotent: true }).catch(() => {});
+      }
       setSaving(false);
     }
   };

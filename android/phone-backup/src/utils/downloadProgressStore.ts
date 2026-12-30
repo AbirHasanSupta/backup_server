@@ -178,6 +178,8 @@ export function finishDownloadProgress(
     const notifStatus =
       opts.status === 'error' ? 'error' : opts.status === 'warning' ? 'warning' : 'success';
     void showDownloadCompleteNotification(opts.message, notifStatus);
+  } else {
+    void dismissDownloadNotification();
   }
 
   const duration = opts.durationMs ?? (opts.status === 'error' ? 3200 : 2400);

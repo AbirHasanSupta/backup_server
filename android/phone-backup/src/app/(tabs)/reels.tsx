@@ -284,6 +284,7 @@ export default function ReelsScreen() {
   const offsetRef = useRef(0);
   const loadingMoreRef = useRef(false);
   const reloadInFlightRef = useRef(false);
+  const savingDirectReelRef = useRef(false);
   const loadingSectionRef = useRef<ReelSection | null>(null);
   const seedRef = useRef(0);
   const telemetryBatchRef = useRef<PlaybackTelemetryEvent[]>([]);
@@ -709,7 +710,8 @@ export default function ReelsScreen() {
   }, [loadReels]);
 
   const handleSaveToDeviceDirect = useCallback(async (item: ReelItem) => {
-    if (!item) return;
+    if (!item || savingDirectReelRef.current) return;
+    savingDirectReelRef.current = true;
     const displayName = item.path?.split(/[/\\]/).pop() || 'Reel video';
     const progressId = startDownloadProgress({
       total: 1,
@@ -739,6 +741,8 @@ export default function ReelsScreen() {
         status: 'error',
         message: err?.message || 'Could not save video to device.',
       });
+    } finally {
+      savingDirectReelRef.current = false;
     }
   }, []);
 

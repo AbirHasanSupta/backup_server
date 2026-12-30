@@ -721,6 +721,7 @@ export default function MemoriesScreen() {
       fileName: displayName,
       message: 'Preparing download…',
     });
+    let tmpUri = '';
     try {
       const { status } = await MediaLibrary.requestPermissionsAsync();
       if (status !== 'granted') {
@@ -735,7 +736,7 @@ export default function MemoriesScreen() {
 
       const cacheDir = FileSystem.cacheDirectory ?? '';
       const safeName = displayName.replace(/[^a-zA-Z0-9._-]/g, '_');
-      const tmpUri = `${cacheDir}flashback_save_${Date.now()}_${safeName}`;
+      tmpUri = `${cacheDir}flashback_save_${Date.now()}_${safeName}`;
       const onProg = (written: number, totalBytes: number) => {
         updateDownloadProgress(progressId, {
           current: 0,
@@ -760,7 +761,6 @@ export default function MemoriesScreen() {
       }
 
       await MediaLibrary.saveToLibraryAsync(tmpUri);
-      await FileSystem.deleteAsync(tmpUri, { idempotent: true }).catch(() => {});
       hapticSuccess();
       finishDownloadProgress(progressId, {
         status: 'success',
@@ -773,6 +773,9 @@ export default function MemoriesScreen() {
         message: sanitizeErrorMessage(err, 'Could not save file to device.'),
       });
     } finally {
+      if (tmpUri) {
+        await FileSystem.deleteAsync(tmpUri, { idempotent: true }).catch(() => {});
+      }
       setFlashbackSaving(false);
     }
   };
@@ -914,6 +917,7 @@ export default function MemoriesScreen() {
       fileName: displayName,
       message: 'Saving Rewind Reel…',
     });
+    let tmpUri = '';
     try {
       const { status } = await MediaLibrary.requestPermissionsAsync();
       if (status !== 'granted') {
@@ -923,11 +927,10 @@ export default function MemoriesScreen() {
           notify: false,
         });
         Alert.alert('Permission Needed', 'Media library permission is required to save videos.');
-        setRewindSaving(false);
         return;
       }
       const cacheDir = FileSystem.cacheDirectory || FileSystem.documentDirectory || '';
-      const tmpUri = `${cacheDir}rewind_${rewindYear}_${rewindMonth || 'y'}_${Date.now()}.mp4`;
+      tmpUri = `${cacheDir}rewind_${rewindYear}_${rewindMonth || 'y'}_${Date.now()}.mp4`;
       await downloadRewindReel(rewindYear, rewindMonth ?? undefined, tmpUri, (written: number, totalBytes: number) => {
         updateDownloadProgress(progressId, {
           current: 0,
@@ -939,7 +942,6 @@ export default function MemoriesScreen() {
         });
       });
       await MediaLibrary.saveToLibraryAsync(tmpUri);
-      await FileSystem.deleteAsync(tmpUri, { idempotent: true }).catch(() => {});
       hapticSuccess();
       finishDownloadProgress(progressId, {
         status: 'success',
@@ -952,6 +954,9 @@ export default function MemoriesScreen() {
         message: sanitizeErrorMessage(err, 'Could not save the reel to device.'),
       });
     } finally {
+      if (tmpUri) {
+        await FileSystem.deleteAsync(tmpUri, { idempotent: true }).catch(() => {});
+      }
       setRewindSaving(false);
     }
   };
@@ -991,6 +996,7 @@ export default function MemoriesScreen() {
       fileName: displayName,
       message: 'Preparing download…',
     });
+    let tmpUri = '';
     try {
       const { status } = await MediaLibrary.requestPermissionsAsync();
       if (status !== 'granted') {
@@ -1000,12 +1006,11 @@ export default function MemoriesScreen() {
           notify: false,
         });
         Alert.alert('Permission Needed', 'Media library permission is required to save photos and videos.');
-        setSavingItem(false);
         return;
       }
 
       const cacheDir = FileSystem.cacheDirectory || FileSystem.documentDirectory || '';
-      const tmpUri = `${cacheDir}memory_save_${Date.now()}_${displayName}`;
+      tmpUri = `${cacheDir}memory_save_${Date.now()}_${displayName}`;
       const onProg = (written: number, totalBytes: number) => {
         updateDownloadProgress(progressId, {
           current: 0,
@@ -1030,7 +1035,6 @@ export default function MemoriesScreen() {
       }
 
       await MediaLibrary.saveToLibraryAsync(tmpUri);
-      await FileSystem.deleteAsync(tmpUri, { idempotent: true }).catch(() => {});
       hapticSuccess();
       finishDownloadProgress(progressId, {
         status: 'success',
@@ -1043,6 +1047,9 @@ export default function MemoriesScreen() {
         message: sanitizeErrorMessage(err, 'Could not save file to device.'),
       });
     } finally {
+      if (tmpUri) {
+        await FileSystem.deleteAsync(tmpUri, { idempotent: true }).catch(() => {});
+      }
       setSavingItem(false);
     }
   };
