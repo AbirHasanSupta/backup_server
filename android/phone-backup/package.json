@@ -1,7 +1,7 @@
 {
   "name": "phone-backup",
   "main": "index.js",
-  "version": "5.5.1",
+  "version": "5.5.2",
   "dependencies": {
     "@expo-google-fonts/inter": "^0.4.3",
     "@expo/ui": "~57.0.26",
