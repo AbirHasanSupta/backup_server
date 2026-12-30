@@ -405,6 +405,7 @@ public class BackupWidgetProvider extends AppWidgetProvider {
   private static final String KEY_LAST_IS_VIDEO = "memories_widget_last_is_video";
   private static final String KEY_LAST_YEAR = "memories_widget_last_year";
   private static final String KEY_LAST_YEARS_AGO = "memories_widget_last_years_ago";
+  private static final String KEY_LAST_DAY = "memories_widget_last_day";
   private static final String MODE_AUTO = "auto";
   private static final String MODE_RANDOM = "random";
   private static final String CACHE_FILE = "memories_widget_thumb.jpg";
@@ -482,6 +483,7 @@ public class BackupWidgetProvider extends AppWidgetProvider {
         .remove(KEY_LAST_IS_VIDEO)
         .remove(KEY_LAST_YEAR)
         .remove(KEY_LAST_YEARS_AGO)
+        .remove(KEY_LAST_DAY)
         .apply();
       File cacheFile = new File(context.getCacheDir(), CACHE_FILE);
       if (cacheFile.exists()) {
@@ -517,6 +519,17 @@ public class BackupWidgetProvider extends AppWidgetProvider {
     }
   }
 
+  private static String todayKey() {
+    Calendar cal = Calendar.getInstance();
+    return String.format(
+      Locale.US,
+      "%04d-%02d-%02d",
+      cal.get(Calendar.YEAR),
+      cal.get(Calendar.MONTH) + 1,
+      cal.get(Calendar.DAY_OF_MONTH)
+    );
+  }
+
   private static void updateWidgetsInternal(
     final Context appContext,
     final AppWidgetManager appWidgetManager,
@@ -529,6 +542,21 @@ public class BackupWidgetProvider extends AppWidgetProvider {
       public void run() {
         try {
           String mode = getMode(appContext);
+          // Preserve the currently displayed widget photo across passive app-open /
+          // onUpdate refreshes so tapping the widget never swaps the photo behind the user.
+          if (!forceNew) {
+            SharedPreferences prefs = appContext.getSharedPreferences(BackupWidgetModule.PREFS_NAME, Context.MODE_PRIVATE);
+            String lastDay = prefs.getString(KEY_LAST_DAY, "");
+            WidgetContent cached = loadCachedContent(appContext);
+            if (cached != null && cached.bitmap != null && todayKey().equals(lastDay)) {
+              for (int appWidgetId : appWidgetIds) {
+                RemoteViews views = buildRemoteViews(appContext, cached, mode, false, false);
+                appWidgetManager.updateAppWidget(appWidgetId, views);
+              }
+              return;
+            }
+          }
+
           WidgetContent content = fetchWidgetContent(appContext, mode, forceNew);
           boolean offlineFallback = false;
           if (content != null) {
@@ -602,7 +630,7 @@ public class BackupWidgetProvider extends AppWidgetProvider {
     // Tap photo -> deep-link straight to Memories / Flashback / Roulette
     Intent openIntent = new Intent(Intent.ACTION_VIEW, Uri.parse(deepLink));
     openIntent.setPackage(context.getPackageName());
-    openIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+    openIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
     PendingIntent openPending = PendingIntent.getActivity(context, REQ_OPEN, openIntent, flags);
     views.setOnClickPendingIntent(R.id.widget_thumbnail, openPending);
     views.setOnClickPendingIntent(R.id.widget_label_wrap, openPending);
@@ -975,6 +1003,7 @@ public class BackupWidgetProvider extends AppWidgetProvider {
         .putBoolean(KEY_LAST_IS_VIDEO, content.isVideo)
         .putInt(KEY_LAST_YEAR, content.year)
         .putInt(KEY_LAST_YEARS_AGO, content.yearsAgo)
+        .putString(KEY_LAST_DAY, todayKey())
         .apply();
       if (content.bitmap != null) {
         File cacheFile = new File(context.getCacheDir(), CACHE_FILE);
@@ -1534,7 +1563,7 @@ public class QuizWidgetProvider extends AppWidgetProvider {
     }
     Intent openIntent = new Intent(Intent.ACTION_VIEW, Uri.parse(quizDeepLink));
     openIntent.setPackage(context.getPackageName());
-    openIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+    openIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
     PendingIntent openPending = PendingIntent.getActivity(context, REQ_OPEN_QUIZ, openIntent, flags);
     views.setOnClickPendingIntent(R.id.quiz_photo, openPending);
 
@@ -1663,7 +1692,7 @@ final class BackupRewindNotifier {
       Intent launchIntent = context.getPackageManager().getLaunchIntentForPackage(context.getPackageName());
       PendingIntent contentIntent = null;
       if (launchIntent != null) {
-        launchIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        launchIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         int flags = PendingIntent.FLAG_UPDATE_CURRENT;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
           flags |= PendingIntent.FLAG_IMMUTABLE;

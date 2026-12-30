@@ -1465,8 +1465,10 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
         showToast({ type: 'error', message: sanitizeErrorMessage(error, 'Could not fetch files from server.') });
       }
     } finally {
-      fetchingRef.current = false;
-      if (restoreMountedRef.current) setIsFetching(false);
+      if (fetchGen === libraryFetchGenRef.current) {
+        fetchingRef.current = false;
+        if (restoreMountedRef.current) setIsFetching(false);
+      }
     }
   }, [isOffline, isDownloading, sourceMode, selectedSourceId, isFeedMode, sortField, sortDir, loadServerConfig, isLocalDriveSelection, showToast]);
 

@@ -1000,6 +1000,8 @@ export function MediaLightbox({
             height > 0 &&
             (Math.abs(width - layoutSize.width) > 1 || Math.abs(height - layoutSize.height) > 1)
           ) {
+            cancelAnimation(dragX);
+            dragX.value = 0;
             setLayoutSize({ width, height });
           }
         }}
