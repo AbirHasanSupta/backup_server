@@ -169,6 +169,43 @@ function ReelCardBase<T extends ReelCardItem>({
   const [retryToken, setRetryToken] = useState(0);
   const [showControls, setShowControls] = useState(false);
   const [show2x, setShow2x] = useState(false);
+  const [mediaAspect, setMediaAspect] = useState<number | null>(null);
+  const aspectFromThumbRef = useRef(false);
+
+  useEffect(() => {
+    setMediaAspect(null);
+    aspectFromThumbRef.current = false;
+  }, [item.reel_id]);
+
+  const handleThumbLoad = useCallback((e: any) => {
+    const w = Number(e?.source?.width || 0);
+    const h = Number(e?.source?.height || 0);
+    if (w > 0 && h > 0) {
+      aspectFromThumbRef.current = true;
+      setMediaAspect(w / h);
+    }
+  }, []);
+
+  const handleVideoSize = useCallback((w: number, h: number) => {
+    // Prefer EXIF/display-rotated thumbnail aspect when available, since
+    // Media3 videoTrack.size can omit container rotation on some devices.
+    if (!aspectFromThumbRef.current && w > 0 && h > 0) {
+      setMediaAspect(w / h);
+    }
+  }, []);
+
+  const resolvedContentFit: 'contain' | 'cover' = useMemo(() => {
+    if (!mediaAspect || cardWidth <= 0 || cardHeight <= 0) return 'contain';
+    // Instagram Reels edge-to-edge behavior: cover the full reel viewport for
+    // vertical videos whenever cropping stays modest (<=32% of either axis).
+    // That removes black letterbox bars behind the status bar, caption, More
+    // action, and seek/control bar so the black bar begins exactly at the
+    // bottom navigation tab bar edge. Square/landscape clips stay uncropped.
+    if (mediaAspect > 0.85) return 'contain';
+    const viewportAspect = cardWidth / cardHeight;
+    const visibleFraction = Math.min(mediaAspect / viewportAspect, viewportAspect / mediaAspect);
+    return visibleFraction >= 0.68 ? 'cover' : 'contain';
+  }, [mediaAspect, cardWidth, cardHeight]);
 
   // Double-tap heart burst (UI thread via Reanimated — zero extra re-renders)
   const heartScale = useSharedValue(0);
@@ -637,7 +674,7 @@ function ReelCardBase<T extends ReelCardItem>({
   const scrubberBottom = dockedSeekBar ? Math.max(insets.bottom, Spacing.two) + Spacing.two : 0;
   const lowerContentBottom = dockedSeekBar
     ? scrubberBottom + REEL_SEEK_DOCK_HEIGHT + Spacing.two
-    : 18;
+    : 20;
   const showFlushThumb = isSeeking || (!dockedSeekBar && !isPlaying && duration > 0);
   const flushTrackLift = !dockedSeekBar ? (isSeeking ? 6 : !isPlaying ? 4 : 0) : 0;
 
@@ -649,14 +686,15 @@ function ReelCardBase<T extends ReelCardItem>({
 
   return (
     <View style={[styles.reel, { width: cardWidth, height: cardHeight }]}>
-      {/* Contain thumbnail placeholder until video is ready */}
+      {/* Full-bleed thumbnail placeholder until video is ready */}
       {(!isExpoVideoAvailable || !videoUrl || !isMounted || isLoading) && thumbUrl ? (
         <Image
           source={{ uri: thumbUrl }}
           style={StyleSheet.absoluteFill}
-          contentFit="contain"
+          contentFit={resolvedContentFit}
           transition={0}
           cachePolicy="memory-disk"
+          onLoad={handleThumbLoad}
         />
       ) : null}
 
@@ -670,10 +708,12 @@ function ReelCardBase<T extends ReelCardItem>({
           speed={speed}
           muted={muted}
           autoScroll={autoScroll}
+          contentFit={resolvedContentFit}
           onPlaybackComplete={onPlaybackComplete}
           onProgress={handleProgress}
           onReady={handleReady}
           onError={handlePlaybackError}
+          onVideoSize={handleVideoSize}
           playerRef={playerRef}
         />
       ) : null}
@@ -684,7 +724,7 @@ function ReelCardBase<T extends ReelCardItem>({
         height={showViewerTopBar ? insets.top + 84 : insets.top + 82}
         maxOpacity={0.58}
       />
-      <GradientScrim direction="bottom" height={220} maxOpacity={0.78} />
+      <GradientScrim direction="bottom" height={240} maxOpacity={0.82} />
 
       {/* Full transparent touch receiver overlay */}
       <Pressable

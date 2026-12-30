@@ -13,6 +13,11 @@ import { AppIcon } from '@/components/AppIcon';
 import { AppBottomSheet, useToast } from '@/components/ui';
 import { Colors, AppColors, Radius, Spacing, TextScale } from '@/constants/theme';
 import { hapticError, hapticSelection, hapticSuccess } from '@/utils/haptics';
+import {
+  startDownloadProgress,
+  updateDownloadProgress,
+  finishDownloadProgress,
+} from '@/utils/downloadProgressStore';
 import { buildShareDownloadUrl, getConfig, saveReelToDevice } from '../../downloader';
 
 export type ReelSettingsTarget = {
@@ -137,6 +142,12 @@ export function ReelSettingsSheet({
     setSaving(true);
     setSaveProgress(0);
     setSaveSuccess(false);
+    const displayName = item.path?.split(/[/\\]/).pop() || 'Reel video';
+    const progressId = startDownloadProgress({
+      total: 1,
+      fileName: displayName,
+      message: 'Saving reel…',
+    });
     try {
       const sourceUrl =
         item.download_url ||
@@ -144,13 +155,27 @@ export function ReelSettingsSheet({
         (item.uri && !item.uri.startsWith('http') ? item.uri : undefined);
       await saveReelToDevice(item.share_id, item.path, (p) => {
         setSaveProgress(p);
+        updateDownloadProgress(progressId, {
+          current: 0,
+          total: 1,
+          fileName: displayName,
+          bytesWritten: Math.round(Math.max(0, Math.min(1, p)) * 100),
+          bytesTotal: 100,
+          message: 'Saving reel',
+        });
       }, sourceUrl);
       setSaveSuccess(true);
       hapticSuccess();
-      showToast({ type: 'success', message: 'Saved reel to your gallery' });
+      finishDownloadProgress(progressId, {
+        status: 'success',
+        message: 'Saved reel to your gallery',
+      });
     } catch (err: any) {
       hapticError();
-      showToast({ type: 'error', message: err?.message || 'Could not save video to device.' });
+      finishDownloadProgress(progressId, {
+        status: 'error',
+        message: err?.message || 'Could not save video to device.',
+      });
     } finally {
       setSaving(false);
     }

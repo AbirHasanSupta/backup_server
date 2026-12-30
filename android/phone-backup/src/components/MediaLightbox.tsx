@@ -26,6 +26,8 @@ import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-g
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppIcon } from '@/components/AppIcon';
 import { GradientScrim } from '@/components/ui/GradientScrim';
+import { DownloadProgressPill } from '@/components/ui/DownloadProgressPill';
+import { useDownloadProgress } from '@/utils/downloadProgressStore';
 import { Colors, Radius, Spacing, TextScale } from '@/constants/theme';
 import { hapticLight } from '@/utils/haptics';
 
@@ -973,6 +975,8 @@ export function MediaLightbox({
 
   const activeItem = items[activeIndex] ?? null;
   const videoBottomExclude = insets.bottom + 150;
+  const dlProgress = useDownloadProgress();
+  const isDownloadingActive = dlProgress?.status === 'preparing' || dlProgress?.status === 'downloading';
 
   if (!visible || items.length === 0) return null;
 
@@ -1123,13 +1127,18 @@ export function MediaLightbox({
               {activeItem && onDownload ? (
                 <TouchableOpacity
                   onPress={() => onDownload(activeItem, activeIndex)}
+                  disabled={isDownloadingActive}
                   style={styles.iconBtn}
                   hitSlop={8}
                   activeOpacity={0.7}
                   accessibilityRole="button"
-                  accessibilityLabel="Save to device"
+                  accessibilityLabel={isDownloadingActive ? 'Saving to device' : 'Save to device'}
                 >
-                  <AppIcon androidName="download" iosName="arrow.down.circle" color={Colors.onMedia} size={21} />
+                  {isDownloadingActive ? (
+                    <ActivityIndicator size="small" color={Colors.onMedia} />
+                  ) : (
+                    <AppIcon androidName="download" iosName="arrow.down.circle" color={Colors.onMedia} size={21} />
+                  )}
                 </TouchableOpacity>
               ) : null}
             </View>
@@ -1154,6 +1163,8 @@ export function MediaLightbox({
             </View>
           </Animated.View>
         ) : null}
+        {/* Floating download progress pill visible directly inside the preview modal */}
+        <DownloadProgressPill topOffset={insets.top + 66} onMedia />
       </GestureHandlerRootView>
     </Modal>
   );

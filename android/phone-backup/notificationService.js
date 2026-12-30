@@ -24,6 +24,8 @@ const STREAK_NOTIFICATION_ID = 'streak-risk';
 const RECAP_CHANNEL_ID = 'recap';
 const RECAP_NOTIFICATION_ID = 'monthly-recap-ready';
 const SHARED_POST_CHANNEL_ID = 'shared-posts';
+const DOWNLOAD_CHANNEL_ID = 'media-downloads';
+const DOWNLOAD_NOTIFICATION_ID = 'media-download-progress';
 const APP_PRIMARY_COLOR = '#2563EB';
 
 const MONTH_NAMES = [
@@ -116,6 +118,14 @@ export async function setupNotifications() {
       await N.setNotificationChannelAsync(SHARED_POST_CHANNEL_ID, {
         name: 'Shared Posts',
         importance: N.AndroidImportance.DEFAULT,
+        lightColor: APP_PRIMARY_COLOR,
+        showBadge: false,
+      });
+      await N.setNotificationChannelAsync(DOWNLOAD_CHANNEL_ID, {
+        name: 'Downloads',
+        importance: N.AndroidImportance.LOW,
+        vibrationPattern: [0, 0],
+        enableVibrate: false,
         lightColor: APP_PRIMARY_COLOR,
         showBadge: false,
       });
@@ -558,6 +568,68 @@ export async function dismissSyncNotification() {
     await N.dismissNotificationAsync(SYNC_NOTIFICATION_ID).catch(() => {});
   } catch (e) {
     console.warn('[Notifications] dismissSyncNotification failed:', e?.message);
+  }
+}
+
+export async function showDownloadProgressNotification(current, total, fileName, percent) {
+  if (!N) return;
+  try {
+    const safeTotal = Math.max(1, total || 1);
+    const safeCurrent = Math.min(Math.max(1, current || 1), safeTotal);
+    const pct = Math.max(0, Math.min(100, Math.round(percent || 0)));
+    const title = safeTotal > 1
+      ? `Downloading ${safeCurrent}/${safeTotal} (${pct}%)`
+      : `Downloading (${pct}%)`;
+    const body = fileName || 'Saving to device…';
+    const trigger = Platform.OS === 'android' ? { channelId: DOWNLOAD_CHANNEL_ID } : null;
+
+    await N.scheduleNotificationAsync({
+      identifier: DOWNLOAD_NOTIFICATION_ID,
+      content: {
+        title,
+        body,
+        data: { type: 'download_progress' },
+        sticky: false,
+        autoDismiss: false,
+      },
+      trigger,
+    });
+  } catch (e) {
+    console.warn('[Notifications] showDownloadProgressNotification failed:', e?.message);
+  }
+}
+
+export async function showDownloadCompleteNotification(message, status = 'success') {
+  if (!N) return;
+  try {
+    const trigger = Platform.OS === 'android' ? { channelId: DOWNLOAD_CHANNEL_ID } : null;
+    const title = status === 'error'
+      ? 'Download failed'
+      : status === 'warning'
+        ? 'Download finished with issues'
+        : 'Download complete';
+    await N.scheduleNotificationAsync({
+      identifier: DOWNLOAD_NOTIFICATION_ID,
+      content: {
+        title,
+        body: message || 'Saved to your device',
+        data: { type: 'download_complete' },
+        sticky: false,
+        autoDismiss: true,
+      },
+      trigger,
+    });
+  } catch (e) {
+    console.warn('[Notifications] showDownloadCompleteNotification failed:', e?.message);
+  }
+}
+
+export async function dismissDownloadNotification() {
+  if (!N) return;
+  try {
+    await N.dismissNotificationAsync(DOWNLOAD_NOTIFICATION_ID).catch(() => {});
+  } catch (e) {
+    console.warn('[Notifications] dismissDownloadNotification failed:', e?.message);
   }
 }
 

@@ -4,6 +4,8 @@ export { ConfirmDialog } from './ConfirmDialog';
 export type { ConfirmDialogProps } from './ConfirmDialog';
 export { ToastProvider, useToast } from './Toast';
 export type { ToastOptions, ToastType } from './Toast';
+export { DownloadProgressPill } from './DownloadProgressPill';
+export type { DownloadProgressPillProps } from './DownloadProgressPill';
 export { GradientScrim } from './GradientScrim';
 export type { GradientScrimProps } from './GradientScrim';
 export { EmptyState } from './EmptyState';

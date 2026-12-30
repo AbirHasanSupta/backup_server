@@ -30,6 +30,11 @@ import { AnimatedListItem } from '@/components/AnimatedListItem';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { sanitizeErrorMessage } from '@/utils/errorUtils';
 import { hapticMedium, hapticLight, hapticSuccess, hapticError } from '@/utils/haptics';
+import {
+  startDownloadProgress,
+  updateDownloadProgress,
+  finishDownloadProgress,
+} from '@/utils/downloadProgressStore';
 import { formatCaptureDateTime } from '@/utils/dateFormat';
 import { getPlaceName } from '@/utils/geocode';
 import { ShareModal } from '@/components/ShareModal';
@@ -507,25 +512,58 @@ export default function PlacesScreen() {
   const handleSaveViewerItem = async () => {
     if (!activeViewerItem || saving) return;
     setSaving(true);
+    const displayName = activeViewerItem.relative_path.split(/[/\\]/).pop() ?? 'media';
+    const progressId = startDownloadProgress({
+      total: 1,
+      fileName: displayName,
+      message: 'Preparing download…',
+    });
     try {
       const { status } = await MediaLibrary.requestPermissionsAsync();
       if (status !== 'granted') {
+        finishDownloadProgress(progressId, {
+          status: 'warning',
+          message: 'Media library permission is required to save files.',
+          notify: false,
+        });
         Alert.alert('Permission Needed', 'Media library permission is required to save photos and videos.');
         return;
       }
+      const onProg = (written: number, totalBytes: number) => {
+        updateDownloadProgress(progressId, {
+          current: 0,
+          total: 1,
+          fileName: displayName,
+          bytesWritten: written,
+          bytesTotal: totalBytes > 0 ? totalBytes : (activeViewerItem.size || 0),
+        });
+      };
+      updateDownloadProgress(progressId, {
+        current: 0,
+        total: 1,
+        fileName: displayName,
+        bytesWritten: 0,
+        bytesTotal: activeViewerItem.size || 0,
+      });
       const tmpUri = buildTempMediaUri('media_save', activeViewerItem.relative_path);
       if (activeViewerItem.source_type === 'shared') {
-        await downloadSharedFile(activeViewerItem.source_id, activeViewerItem.relative_path, tmpUri);
+        await downloadSharedFile(activeViewerItem.source_id, activeViewerItem.relative_path, tmpUri, onProg);
       } else {
-        await downloadFile(activeViewerItem.relative_path, tmpUri);
+        await downloadFile(activeViewerItem.relative_path, tmpUri, onProg);
       }
       await MediaLibrary.saveToLibraryAsync(tmpUri);
       await FileSystem.deleteAsync(tmpUri, { idempotent: true }).catch(() => {});
       hapticSuccess();
-      showToast({ type: 'success', message: 'Saved to your gallery' });
+      finishDownloadProgress(progressId, {
+        status: 'success',
+        message: 'Saved to your gallery',
+      });
     } catch (err: any) {
       hapticError();
-      showToast({ type: 'error', message: sanitizeErrorMessage(err, 'Could not save file to device.') });
+      finishDownloadProgress(progressId, {
+        status: 'error',
+        message: sanitizeErrorMessage(err, 'Could not save file to device.'),
+      });
     } finally {
       setSaving(false);
     }

@@ -33,7 +33,12 @@ import * as Sharing from 'expo-sharing';
 import { Colors, AppColors, Spacing, Radius, TextScale, BottomTabInset } from '@/constants/theme';
 import { AppIcon } from '@/components/AppIcon';
 import { AnimatedPressable } from '@/components/AnimatedPressable';
-import { AppBottomSheet, GradientScrim, Skeleton, useToast } from '@/components/ui';
+import { AppBottomSheet, DownloadProgressPill, GradientScrim, Skeleton, useToast } from '@/components/ui';
+import {
+  startDownloadProgress,
+  updateDownloadProgress,
+  finishDownloadProgress,
+} from '@/utils/downloadProgressStore';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { sanitizeErrorMessage } from '@/utils/errorUtils';
 import { hapticLight, hapticMedium, hapticSelection, hapticSuccess, hapticError } from '@/utils/haptics';
@@ -710,31 +715,63 @@ export default function MemoriesScreen() {
   const handleSaveFlashback = async () => {
     if (!flashbackItem || flashbackSaving) return;
     setFlashbackSaving(true);
+    const displayName = flashbackItem.relative_path.split(/[/\\\\]/).pop() ?? `flashback_${Date.now()}`;
+    const progressId = startDownloadProgress({
+      total: 1,
+      fileName: displayName,
+      message: 'Preparing download…',
+    });
     try {
       const { status } = await MediaLibrary.requestPermissionsAsync();
       if (status !== 'granted') {
+        finishDownloadProgress(progressId, {
+          status: 'warning',
+          message: 'Storage permission is required to save photos.',
+          notify: false,
+        });
         Alert.alert('Permission Denied', 'Storage permission is required to save photos.');
         return;
       }
 
       const cacheDir = FileSystem.cacheDirectory ?? '';
-      const displayName = flashbackItem.relative_path.split(/[/\\\\]/).pop() ?? `flashback_${Date.now()}`;
       const safeName = displayName.replace(/[^a-zA-Z0-9._-]/g, '_');
       const tmpUri = `${cacheDir}flashback_save_${Date.now()}_${safeName}`;
+      const onProg = (written: number, totalBytes: number) => {
+        updateDownloadProgress(progressId, {
+          current: 0,
+          total: 1,
+          fileName: displayName,
+          bytesWritten: written,
+          bytesTotal: totalBytes,
+        });
+      };
+      updateDownloadProgress(progressId, {
+        current: 0,
+        total: 1,
+        fileName: displayName,
+        bytesWritten: 0,
+        bytesTotal: 0,
+      });
 
       if (flashbackItem.source_type === 'shared') {
-        await downloadSharedFile(flashbackItem.source_id, flashbackItem.relative_path, tmpUri);
+        await downloadSharedFile(flashbackItem.source_id, flashbackItem.relative_path, tmpUri, onProg);
       } else {
-        await downloadFile(flashbackItem.relative_path, tmpUri);
+        await downloadFile(flashbackItem.relative_path, tmpUri, onProg);
       }
 
       await MediaLibrary.saveToLibraryAsync(tmpUri);
       await FileSystem.deleteAsync(tmpUri, { idempotent: true }).catch(() => {});
       hapticSuccess();
-      showToast({ type: 'success', message: 'Saved to your gallery' });
+      finishDownloadProgress(progressId, {
+        status: 'success',
+        message: 'Saved to your gallery',
+      });
     } catch (err: any) {
       hapticError();
-      showToast({ type: 'error', message: sanitizeErrorMessage(err, 'Could not save file to device.') });
+      finishDownloadProgress(progressId, {
+        status: 'error',
+        message: sanitizeErrorMessage(err, 'Could not save file to device.'),
+      });
     } finally {
       setFlashbackSaving(false);
     }
@@ -871,23 +908,49 @@ export default function MemoriesScreen() {
   const handleSaveRewind = async () => {
     if (!rewindYear || rewindSaving) return;
     setRewindSaving(true);
+    const displayName = `Rewind_${rewindYear}${rewindMonth ? `_${MONTH_NAMES[rewindMonth - 1]}` : ''}.mp4`;
+    const progressId = startDownloadProgress({
+      total: 1,
+      fileName: displayName,
+      message: 'Saving Rewind Reel…',
+    });
     try {
       const { status } = await MediaLibrary.requestPermissionsAsync();
       if (status !== 'granted') {
+        finishDownloadProgress(progressId, {
+          status: 'warning',
+          message: 'Media library permission is required to save videos.',
+          notify: false,
+        });
         Alert.alert('Permission Needed', 'Media library permission is required to save videos.');
         setRewindSaving(false);
         return;
       }
       const cacheDir = FileSystem.cacheDirectory || FileSystem.documentDirectory || '';
       const tmpUri = `${cacheDir}rewind_${rewindYear}_${rewindMonth || 'y'}_${Date.now()}.mp4`;
-      await downloadRewindReel(rewindYear, rewindMonth ?? undefined, tmpUri);
+      await downloadRewindReel(rewindYear, rewindMonth ?? undefined, tmpUri, (written: number, totalBytes: number) => {
+        updateDownloadProgress(progressId, {
+          current: 0,
+          total: 1,
+          fileName: displayName,
+          bytesWritten: written,
+          bytesTotal: totalBytes,
+          message: 'Saving Rewind Reel',
+        });
+      });
       await MediaLibrary.saveToLibraryAsync(tmpUri);
       await FileSystem.deleteAsync(tmpUri, { idempotent: true }).catch(() => {});
       hapticSuccess();
-      showToast({ type: 'success', message: 'Rewind Reel saved to your gallery' });
+      finishDownloadProgress(progressId, {
+        status: 'success',
+        message: 'Rewind Reel saved to your gallery',
+      });
     } catch (err: any) {
       hapticError();
-      showToast({ type: 'error', message: sanitizeErrorMessage(err, 'Could not save the reel to device.') });
+      finishDownloadProgress(progressId, {
+        status: 'error',
+        message: sanitizeErrorMessage(err, 'Could not save the reel to device.'),
+      });
     } finally {
       setRewindSaving(false);
     }
@@ -922,31 +985,63 @@ export default function MemoriesScreen() {
   const handleSaveItem = async (item: MemoryItem) => {
     if (savingItem) return;
     setSavingItem(true);
+    const displayName = item.relative_path.split(/[/\\]/).pop() ?? `memory_${Date.now()}`;
+    const progressId = startDownloadProgress({
+      total: 1,
+      fileName: displayName,
+      message: 'Preparing download…',
+    });
     try {
       const { status } = await MediaLibrary.requestPermissionsAsync();
       if (status !== 'granted') {
+        finishDownloadProgress(progressId, {
+          status: 'warning',
+          message: 'Media library permission is required to save photos and videos.',
+          notify: false,
+        });
         Alert.alert('Permission Needed', 'Media library permission is required to save photos and videos.');
         setSavingItem(false);
         return;
       }
 
-      const displayName = item.relative_path.split(/[/\\]/).pop() ?? `memory_${Date.now()}`;
       const cacheDir = FileSystem.cacheDirectory || FileSystem.documentDirectory || '';
       const tmpUri = `${cacheDir}memory_save_${Date.now()}_${displayName}`;
+      const onProg = (written: number, totalBytes: number) => {
+        updateDownloadProgress(progressId, {
+          current: 0,
+          total: 1,
+          fileName: displayName,
+          bytesWritten: written,
+          bytesTotal: totalBytes,
+        });
+      };
+      updateDownloadProgress(progressId, {
+        current: 0,
+        total: 1,
+        fileName: displayName,
+        bytesWritten: 0,
+        bytesTotal: 0,
+      });
 
       if (item.source_type === 'shared') {
-        await downloadSharedFile(item.source_id, item.relative_path, tmpUri);
+        await downloadSharedFile(item.source_id, item.relative_path, tmpUri, onProg);
       } else {
-        await downloadFile(item.relative_path, tmpUri);
+        await downloadFile(item.relative_path, tmpUri, onProg);
       }
 
       await MediaLibrary.saveToLibraryAsync(tmpUri);
       await FileSystem.deleteAsync(tmpUri, { idempotent: true }).catch(() => {});
       hapticSuccess();
-      showToast({ type: 'success', message: 'Saved to your gallery' });
+      finishDownloadProgress(progressId, {
+        status: 'success',
+        message: 'Saved to your gallery',
+      });
     } catch (err: any) {
       hapticError();
-      showToast({ type: 'error', message: sanitizeErrorMessage(err, 'Could not save file to device.') });
+      finishDownloadProgress(progressId, {
+        status: 'error',
+        message: sanitizeErrorMessage(err, 'Could not save file to device.'),
+      });
     } finally {
       setSavingItem(false);
     }
@@ -1701,6 +1796,7 @@ export default function MemoriesScreen() {
                 )}
               </TouchableOpacity>
             </View>
+            <DownloadProgressPill topOffset={Math.max(insets.top, 16) + 106} onMedia />
           </GestureHandlerRootView>
         </Modal>
       )}
@@ -1883,6 +1979,7 @@ export default function MemoriesScreen() {
               </View>
             </>
           )}
+          <DownloadProgressPill topOffset={Math.max(insets.top, 16) + 106} onMedia />
         </GestureHandlerRootView>
       </Modal>
 
@@ -2031,6 +2128,7 @@ export default function MemoriesScreen() {
               </TouchableOpacity>
             </View>
           )}
+          <DownloadProgressPill topOffset={Math.max(insets.top, 16) + 106} onMedia />
         </View>
       </Modal>
 

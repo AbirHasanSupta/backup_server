@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  ActivityIndicator,
   FlatList,
   Modal,
   StyleSheet,
@@ -11,6 +12,8 @@ import {
 import { Image } from 'expo-image';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppIcon } from '@/components/AppIcon';
+import { DownloadProgressPill } from '@/components/ui/DownloadProgressPill';
+import { useDownloadProgress } from '@/utils/downloadProgressStore';
 import { Colors, AppColors, Radius, Spacing, TextScale } from '@/constants/theme';
 
 export type PostGridItem = {
@@ -47,6 +50,8 @@ export function PostItemsModal<T extends PostGridItem>({
   const insets = useSafeAreaInsets();
   const { width: windowWidth, fontScale } = useWindowDimensions();
   const iconOnlyActions = windowWidth < 360 || fontScale > 1.25;
+  const dlProgress = useDownloadProgress();
+  const isDownloadingActive = dlProgress?.status === 'preparing' || dlProgress?.status === 'downloading';
   if (!visible) return null;
 
   return (
@@ -95,20 +100,28 @@ export function PostItemsModal<T extends PostGridItem>({
               style={[
                 styles.actionPill,
                 iconOnlyActions && styles.actionPillIconOnly,
-                { backgroundColor: colors.primary },
+                { backgroundColor: colors.primary, opacity: isDownloadingActive ? 0.8 : 1 },
               ]}
               onPress={() => {
-                onClose();
                 onDownloadPost(items);
               }}
+              disabled={isDownloadingActive}
               activeOpacity={0.75}
               hitSlop={6}
               accessibilityRole="button"
               accessibilityLabel={`Download all ${items.length} post items`}
             >
-              <AppIcon androidName="download" iosName="arrow.down.circle" color={colors.white} size={16} />
+              {isDownloadingActive ? (
+                <ActivityIndicator size="small" color={colors.white} />
+              ) : (
+                <AppIcon androidName="download" iosName="arrow.down.circle" color={colors.white} size={16} />
+              )}
               {!iconOnlyActions && (
-                <Text style={[styles.actionPillText, { color: colors.white }]}>Save all</Text>
+                <Text style={[styles.actionPillText, { color: colors.white }]}>
+                  {isDownloadingActive && dlProgress
+                    ? `${dlProgress.percent}%`
+                    : 'Save all'}
+                </Text>
               )}
             </TouchableOpacity>
             <TouchableOpacity
@@ -176,6 +189,7 @@ export function PostItemsModal<T extends PostGridItem>({
             );
           }}
         />
+        <DownloadProgressPill topOffset={Math.max(insets.top, 12) + 56} />
       </View>
     </Modal>
   );

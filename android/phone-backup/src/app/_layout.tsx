@@ -52,6 +52,7 @@ import {
 import { syncWidgetServerConfig } from '../../widget';
 import { AppThemeProvider, useAppTheme } from '@/hooks/use-app-theme';
 import { ToastProvider } from '@/components/ui/Toast';
+import { DownloadProgressPill } from '@/components/ui/DownloadProgressPill';
 import { P2PPairingRequestSheet } from '@/components/P2PPairingRequestSheet';
 
 export const unstable_settings = {
@@ -170,6 +171,7 @@ export default function RootLayout() {
         <AppThemeProvider>
           <ToastProvider>
             <RootLayoutContent />
+            <DownloadProgressPill />
             <P2PPairingRequestSheet />
           </ToastProvider>
         </AppThemeProvider>

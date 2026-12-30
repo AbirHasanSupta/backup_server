@@ -79,10 +79,12 @@ export type ReelVideoPlayerProps = {
   speed: number;
   muted: boolean;
   autoScroll?: boolean;
+  contentFit?: 'contain' | 'cover';
   onPlaybackComplete?: () => void;
   onProgress: (current: number, total: number) => void;
   onReady: () => void;
   onError?: () => void;
+  onVideoSize?: (width: number, height: number) => void;
   playerRef?: React.RefObject<any>;
 };
 
@@ -98,10 +100,12 @@ export function ReelVideoPlayer({
   speed,
   muted,
   autoScroll = false,
+  contentFit = 'contain',
   onPlaybackComplete,
   onProgress,
   onReady,
   onError,
+  onVideoSize,
   playerRef,
 }: ReelVideoPlayerProps) {
   if (!expoVideoModule) return null;
@@ -114,10 +118,12 @@ export function ReelVideoPlayer({
       speed={speed}
       muted={muted}
       autoScroll={autoScroll}
+      contentFit={contentFit}
       onPlaybackComplete={onPlaybackComplete}
       onProgress={onProgress}
       onReady={onReady}
       onError={onError}
+      onVideoSize={onVideoSize}
       playerRef={playerRef}
     />
   );
@@ -131,10 +137,12 @@ function NativeReelVideoPlayer({
   speed,
   muted,
   autoScroll = false,
+  contentFit = 'contain',
   onPlaybackComplete,
   onProgress,
   onReady,
   onError,
+  onVideoSize,
   playerRef,
 }: ReelVideoPlayerProps & { videoModule: ExpoVideoModule }) {
   const [player, setPlayer] = useState<VideoPlayer | null>(null);
@@ -145,6 +153,8 @@ function NativeReelVideoPlayer({
   const onErrorRef = useRef(onError);
   const onProgressRef = useRef(onProgress);
   const onPlaybackCompleteRef = useRef(onPlaybackComplete);
+  const onVideoSizeRef = useRef(onVideoSize);
+  const reportedSizeKeyRef = useRef('');
   const completionFiredRef = useRef(false);
   const hasFinishedRef = useRef(false);
   const initialMutedRef = useRef(muted);
@@ -164,7 +174,8 @@ function NativeReelVideoPlayer({
     onErrorRef.current = onError;
     onProgressRef.current = onProgress;
     onPlaybackCompleteRef.current = onPlaybackComplete;
-  }, [onReady, onError, onProgress, onPlaybackComplete]);
+    onVideoSizeRef.current = onVideoSize;
+  }, [onReady, onError, onProgress, onPlaybackComplete, onVideoSize]);
 
   // Create player explicitly and defer native release on cleanup so Android
   // Fabric never tries to apply 'player' prop to a detached view using an
@@ -204,10 +215,31 @@ function NativeReelVideoPlayer({
     readyFiredRef.current = false;
     completionFiredRef.current = false;
     hasFinishedRef.current = false;
+    reportedSizeKeyRef.current = '';
+
+    const reportVideoSize = (track: any) => {
+      const w = Number(track?.size?.width || 0);
+      const h = Number(track?.size?.height || 0);
+      if (w > 0 && h > 0) {
+        const key = `${w}x${h}`;
+        if (key !== reportedSizeKeyRef.current) {
+          reportedSizeKeyRef.current = key;
+          onVideoSizeRef.current?.(w, h);
+        }
+      }
+    };
 
     const statusSub = (activeInstance as any)?.addListener?.('statusChange', (payload: { status?: string }) => {
       if (alive && payload?.status) {
         setStatus(payload.status);
+        if (payload.status === 'readyToPlay') {
+          try { reportVideoSize((activeInstance as any).videoTrack); } catch {}
+        }
+      }
+    });
+    const videoTrackSub = (activeInstance as any)?.addListener?.('videoTrackChange', (payload: { videoTrack?: any }) => {
+      if (alive) {
+        reportVideoSize(payload?.videoTrack);
       }
     });
 
@@ -217,6 +249,7 @@ function NativeReelVideoPlayer({
     setPlayer(activeInstance);
     try {
       setStatus(activeInstance.status ?? 'idle');
+      reportVideoSize((activeInstance as any).videoTrack);
     } catch {
       setStatus('idle');
     }
@@ -225,6 +258,9 @@ function NativeReelVideoPlayer({
       alive = false;
       try {
         statusSub?.remove?.();
+      } catch {}
+      try {
+        videoTrackSub?.remove?.();
       } catch {}
       if (playerRef && playerRef.current === activeInstance) {
         playerRef.current = null;
@@ -360,7 +396,7 @@ function NativeReelVideoPlayer({
     <videoModule.VideoView
       player={player}
       style={StyleSheet.absoluteFill}
-      contentFit="contain"
+      contentFit={contentFit}
       nativeControls={false}
       surfaceType="textureView"
     />

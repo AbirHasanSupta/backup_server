@@ -55,6 +55,11 @@ import {
   createDefaultState,
 } from '@/utils/reelEngine';
 import { hapticLight, hapticSuccess, hapticError, hapticSelection } from '@/utils/haptics';
+import {
+  startDownloadProgress,
+  updateDownloadProgress,
+  finishDownloadProgress,
+} from '@/utils/downloadProgressStore';
 
 export type { ReelItem, ReelAuthorInfo };
 
@@ -705,16 +710,37 @@ export default function ReelsScreen() {
 
   const handleSaveToDeviceDirect = useCallback(async (item: ReelItem) => {
     if (!item) return;
+    const displayName = item.path?.split(/[/\\]/).pop() || 'Reel video';
+    const progressId = startDownloadProgress({
+      total: 1,
+      fileName: displayName,
+      message: 'Saving reel…',
+    });
     try {
       const sourceUrl = item.download_url || (item.is_local_drive ? item.uri || undefined : undefined) || (item.uri && !item.uri.startsWith('http') ? item.uri : undefined);
-      await saveReelToDevice(item.share_id, item.path, () => {}, sourceUrl);
+      await saveReelToDevice(item.share_id, item.path, (p: number) => {
+        updateDownloadProgress(progressId, {
+          current: 0,
+          total: 1,
+          fileName: displayName,
+          bytesWritten: Math.round(Math.max(0, Math.min(1, p)) * 100),
+          bytesTotal: 100,
+          message: 'Saving reel',
+        });
+      }, sourceUrl);
       hapticSuccess();
-      showToast({ type: 'success', message: 'Saved to your photo gallery' });
+      finishDownloadProgress(progressId, {
+        status: 'success',
+        message: 'Saved to your photo gallery',
+      });
     } catch (err: any) {
       hapticError();
-      showToast({ type: 'error', message: err?.message || 'Could not save video to device.' });
+      finishDownloadProgress(progressId, {
+        status: 'error',
+        message: err?.message || 'Could not save video to device.',
+      });
     }
-  }, [showToast]);
+  }, []);
 
   const handleReact = useCallback(async (item: ReelItem, emoji: string) => {
     if (item.media_id == null) return;

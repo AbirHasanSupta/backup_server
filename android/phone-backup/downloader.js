@@ -1451,7 +1451,8 @@ export async function downloadRewindReel(year, month, destUri, onProgress) {
         onProgress?.(progress.totalBytesWritten, progress.totalBytesExpectedToWrite);
       },
     );
-    return downloadResumable.downloadAsync();
+    const result = await downloadResumable.downloadAsync();
+    return _assertDownloadOk(result, destUri);
   });
 }
 

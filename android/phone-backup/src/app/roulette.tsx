@@ -23,6 +23,11 @@ import { useToast } from '@/components/ui';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { sanitizeErrorMessage } from '@/utils/errorUtils';
 import { hapticLight, hapticMedium, hapticSuccess, hapticError } from '@/utils/haptics';
+import {
+  startDownloadProgress,
+  updateDownloadProgress,
+  finishDownloadProgress,
+} from '@/utils/downloadProgressStore';
 import { ShareModal } from '@/components/ShareModal';
 import { setUIPriorityMode } from '../../backgroundTask';
 import { formatCaptureDateTime } from '@/utils/dateFormat';
@@ -330,27 +335,58 @@ export default function RouletteScreen() {
     if (!item || saving) return;
     setSaving(true);
     let tmpUri = '';
+    const displayName = item.relative_path.split(/[/\\]/).pop() ?? `roulette_${Date.now()}`;
+    const progressId = startDownloadProgress({
+      total: 1,
+      fileName: displayName,
+      message: 'Preparing download…',
+    });
     try {
       const { status } = await MediaLibrary.requestPermissionsAsync();
       if (status !== 'granted') {
-        showToast({ type: 'warning', message: 'Allow photo library permission to save memories.' });
+        finishDownloadProgress(progressId, {
+          status: 'warning',
+          message: 'Allow photo library permission to save memories.',
+          notify: false,
+        });
         return;
       }
-      const displayName = item.relative_path.split(/[/\\]/).pop() ?? `roulette_${Date.now()}`;
       const cacheDir = FileSystem.cacheDirectory || FileSystem.documentDirectory || '';
       tmpUri = `${cacheDir}roulette_${Date.now()}_${displayName}`;
+      const onProg = (written: number, totalBytes: number) => {
+        updateDownloadProgress(progressId, {
+          current: 0,
+          total: 1,
+          fileName: displayName,
+          bytesWritten: written,
+          bytesTotal: totalBytes,
+        });
+      };
+      updateDownloadProgress(progressId, {
+        current: 0,
+        total: 1,
+        fileName: displayName,
+        bytesWritten: 0,
+        bytesTotal: 0,
+      });
 
       if (item.source_type === 'shared') {
-        await downloadSharedFile(item.source_id, item.relative_path, tmpUri);
+        await downloadSharedFile(item.source_id, item.relative_path, tmpUri, onProg);
       } else {
-        await downloadFile(item.relative_path, tmpUri);
+        await downloadFile(item.relative_path, tmpUri, onProg);
       }
       await MediaLibrary.saveToLibraryAsync(tmpUri);
       hapticSuccess();
-      showToast({ type: 'success', message: 'Saved to your gallery' });
+      finishDownloadProgress(progressId, {
+        status: 'success',
+        message: 'Saved to your gallery',
+      });
     } catch (err: any) {
       hapticError();
-      showToast({ type: 'error', message: sanitizeErrorMessage(err, 'Could not save to device.') });
+      finishDownloadProgress(progressId, {
+        status: 'error',
+        message: sanitizeErrorMessage(err, 'Could not save to device.'),
+      });
     } finally {
       if (tmpUri) {
         await FileSystem.deleteAsync(tmpUri, { idempotent: true }).catch(() => {});

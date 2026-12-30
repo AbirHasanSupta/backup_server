@@ -55,6 +55,12 @@ import { ReactorsListSheet } from '@/components/ReactorsListSheet';
 import { DirectPostModal, DeviceFileItem } from '@/components/DirectPostModal';
 import { AnimatedPressable } from '@/components/AnimatedPressable';
 import { setCustomReelsSession } from '@/utils/customReelsQueue';
+import {
+  startDownloadProgress,
+  updateDownloadProgress,
+  finishDownloadProgress,
+  dismissDownloadProgress,
+} from '@/utils/downloadProgressStore';
 import { ReelItem } from '@/utils/reelEngine';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { useCollapsibleHeader } from '@/hooks/useCollapsibleHeader';
@@ -683,16 +689,15 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
   selectedPathsRef.current = selectedPaths;
   const [isFetching, setIsFetching] = useState(isFeedMode);
   const [isDownloading, setIsDownloading] = useState(false);
-  const [downloadProgress, setDownloadProgress] = useState<{ current: number; total: number; fileName: string; bytesWritten: number; bytesTotal: number } | null>(null);
   const [serverStatus, setServerStatus] = useState<'connected' | 'disconnected' | 'unknown' | 'checking'>('unknown');
   const serverStatusRef = useRef(serverStatus);
   serverStatusRef.current = serverStatus;
   const [pairedPeers, setPairedPeers] = useState<any[]>([]);
   const downloadActiveRef = useRef(false);
+  const activeProgressIdRef = useRef<number | null>(null);
   const navigation = useNavigation();
   const listRef = useRef<FlatList<any>>(null);
   const fetchingRef = useRef(false);
-  const downloadSingleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const restoreMountedRef = useRef(true);
 
   // Sort state
@@ -808,9 +813,9 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
     return () => {
       restoreMountedRef.current = false;
       downloadActiveRef.current = false;
-      if (downloadSingleTimerRef.current) {
-        clearTimeout(downloadSingleTimerRef.current);
-        downloadSingleTimerRef.current = null;
+      if (activeProgressIdRef.current != null) {
+        dismissDownloadProgress(activeProgressIdRef.current, { dismissNotification: true });
+        activeProgressIdRef.current = null;
       }
     };
   }, []);
@@ -2276,15 +2281,26 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
     }
   }, [isFiltering, filteredFiles, selectedPaths, files, selectedSourceId]);
 
-  // Download files
-  const handleDownloadFiles = useCallback(async (pathSet: Set<string>, postFiles?: RemoteFile[]) => {
-    const entries = postFiles
-      ? postFiles.filter(file => Boolean(file.path)).map(file => ({ path: file.path, file }))
+  // Download files (non-blocking: keeps user inside preview / post items modal
+  // and mirrors progress to the floating pill + Android notification bar).
+  const handleDownloadFiles = useCallback(async (
+    pathSet: Set<string>,
+    explicitFiles?: RemoteFile[],
+    options?: { isPost?: boolean; clearSelection?: boolean },
+  ) => {
+    const isPost = Boolean(options?.isPost ?? (explicitFiles && explicitFiles.length > 0 && isFeedMode));
+    const clearSelection = options?.clearSelection ?? !explicitFiles;
+    const entries = explicitFiles
+      ? explicitFiles.filter(file => Boolean(file.path)).map(file => ({ path: file.path, file }))
       : Array.from(pathSet).filter(Boolean).map(path => ({ path, file: filesByPath.get(path) }));
     const pathsToDownload = entries.map(entry => entry.path);
-    if (pathsToDownload.length === 0 || downloadActiveRef.current) return;
+    if (pathsToDownload.length === 0) return;
+    if (downloadActiveRef.current) {
+      showToast({ type: 'info', message: 'A download is already in progress.' });
+      return;
+    }
     const hasOnlyLocalFiles = entries.every(entry => Boolean(entry.file?.uri));
-    const isDriveSource = !postFiles && sourceMode === 'shared' && String(selectedSourceId || '').startsWith('local_drive_');
+    const isDriveSource = !isPost && sourceMode === 'shared' && String(selectedSourceId || '').startsWith('local_drive_');
     if (!hasOnlyLocalFiles && !isDriveSource && (serverStatusRef.current === 'disconnected' || serverStatusRef.current === 'unknown')) {
       const reachableNow = await checkServerReachable({ timeoutMs: 2000 }).catch(() => false);
       if (!restoreMountedRef.current || downloadActiveRef.current) return;
@@ -2297,18 +2313,16 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
     }
     downloadActiveRef.current = true;
     const total = pathsToDownload.length;
-    // Set progress immediately so the banner mounts with isDownloading and
-    // the layout never flips between "downloading chrome" and an empty gap.
-    setDownloadProgress({
-      current: 0,
+    const progressId = startDownloadProgress({
       total,
-      fileName: 'Preparing…',
-      bytesWritten: 0,
-      bytesTotal: 0,
+      fileName: total === 1 ? (pathsToDownload[0].split(/[/\\]/).pop() ?? pathsToDownload[0]) : 'Preparing…',
+      message: total > 1 ? `Preparing ${total} items…` : 'Preparing download…',
     });
+    activeProgressIdRef.current = progressId;
     setIsDownloading(true);
 
     let saved = 0;
+    let savedToGalleryCount = 0;
     let skipped = 0;
     let failed = 0;
 
@@ -2319,12 +2333,18 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
       bytesTotal: number,
     ) => {
       if (!downloadActiveRef.current) return;
-      setDownloadProgress({ current, total, fileName, bytesWritten, bytesTotal });
+      updateDownloadProgress(progressId, {
+        current,
+        total,
+        fileName,
+        bytesWritten,
+        bytesTotal,
+      });
     };
 
     try {
       const { status } = await MediaLibrary.requestPermissionsAsync().catch(error => {
-        if (!postFiles) throw error;
+        if (!isPost) throw error;
         return { status: 'denied' as const };
       });
       if (!downloadActiveRef.current) return;
@@ -2339,21 +2359,21 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
         const displayName = path.split(/[/\\]/).pop() ?? path;
         const knownSize = fileInfo?.size || 0;
         const safePath = sanitizeRelativePath(path);
-        const isDriveFile = !postFiles && (String(selectedSourceId || '').startsWith('local_drive_') || sharedSources.some(s => s.id === selectedSourceId && s.type === 'google_drive'));
-        const downloadSourceId = postFiles ? fileInfo?.source_id : (sourceMode === 'shared' ? selectedSourceId : null);
+        const isDriveFile = !isPost && (String(selectedSourceId || '').startsWith('local_drive_') || sharedSources.some(s => s.id === selectedSourceId && s.type === 'google_drive'));
+        const downloadSourceId = isPost ? fileInfo?.source_id : (sourceMode === 'shared' ? selectedSourceId : null);
         const relativePath = isDriveFile ? safePath.split('/').slice(1).join('/') : safePath;
-        const postFolder = postFiles ? `PostDownloads/${String(fileInfo?.share_id ?? completed).replace(/[^a-zA-Z0-9_-]/g, '_')}/` : '';
+        const postFolder = isPost ? `PostDownloads/${String(fileInfo?.share_id ?? completed).replace(/[^a-zA-Z0-9_-]/g, '_')}/` : '';
         const localPath = `${postFolder}${relativePath}`;
         const category = getFileCategory(path);
-        const useGallery = canSaveToGallery && (postFiles ? category === 'image' || category === 'video' : isMediaExtension(relativePath.split('.').pop()?.toLowerCase() ?? ''));
+        const useGallery = canSaveToGallery && (isPost ? category === 'image' || category === 'video' : isMediaExtension(relativePath.split('.').pop()?.toLowerCase() ?? ''));
         publishProgress(completed, displayName, 0, knownSize);
 
         try {
           // If file has a local uri already (from P2P received post/reel)
           const localUri = (fileInfo as any)?.uri;
           if (localUri) {
-            if (postFiles ? useGallery : canSaveToGallery) {
-              if (postFiles && !localUri.startsWith('file://') && FileSystem.cacheDirectory) {
+            if (isPost ? useGallery : canSaveToGallery) {
+              if (isPost && !localUri.startsWith('file://') && FileSystem.cacheDirectory) {
                 const tmpUri = `${FileSystem.cacheDirectory}restore_local_${getCurrentTimestamp()}_${completed}_${displayName.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
                 try {
                   await FileSystem.copyAsync({ from: localUri, to: tmpUri });
@@ -2365,6 +2385,7 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
                 await MediaLibrary.saveToLibraryAsync(localUri);
               }
               saved++;
+              savedToGalleryCount++;
             } else if (FileSystem.documentDirectory) {
               const destUri = FileSystem.documentDirectory + localPath;
               const folderUri = destUri.substring(0, destUri.lastIndexOf('/'));
@@ -2372,14 +2393,14 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
               if (!folderInfo.exists) await FileSystem.makeDirectoryAsync(folderUri, { intermediates: true });
               await FileSystem.copyAsync({ from: localUri, to: destUri });
               saved++;
-            } else if (postFiles) {
+            } else if (isPost) {
               failed++;
             }
             completed++;
             publishProgress(completed, displayName, 0, 0);
             continue;
           }
-          if (!FileSystem.cacheDirectory && (!postFiles || useGallery)) {
+          if (!FileSystem.cacheDirectory && (!isPost || useGallery)) {
             failed++;
             completed++;
             publishProgress(completed, displayName, 0, 0);
@@ -2388,15 +2409,13 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
 
           const onFileProgress = (written: number, totalBytes: number) => {
             if (!downloadActiveRef.current) return;
-            setDownloadProgress(prev =>
-              prev
-                ? {
-                    ...prev,
-                    bytesWritten: written,
-                    bytesTotal: totalBytes > 0 ? totalBytes : prev.bytesTotal,
-                  }
-                : prev,
-            );
+            updateDownloadProgress(progressId, {
+              current: completed,
+              total,
+              fileName: displayName,
+              bytesWritten: written,
+              bytesTotal: totalBytes > 0 ? totalBytes : knownSize,
+            });
           };
 
           if (useGallery) {
@@ -2411,7 +2430,7 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
                 await downloadFile(path, tmpUri, onFileProgress);
               }
             } catch (error) {
-              if (postFiles) await FileSystem.deleteAsync(tmpUri, { idempotent: true }).catch(() => undefined);
+              if (isPost) await FileSystem.deleteAsync(tmpUri, { idempotent: true }).catch(() => undefined);
               throw error;
             }
             if (!downloadActiveRef.current) {
@@ -2421,6 +2440,7 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
             try {
               await MediaLibrary.saveToLibraryAsync(tmpUri);
               saved++;
+              savedToGalleryCount++;
             } finally {
               await FileSystem.deleteAsync(tmpUri, { idempotent: true }).catch(() => undefined);
             }
@@ -2472,41 +2492,49 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
       if (!downloadActiveRef.current) return;
 
       const parts: string[] = [];
-      if (saved > 0) parts.push(`${saved} saved to gallery / storage`);
+      if (saved > 0) {
+        parts.push(
+          total === 1
+            ? (savedToGalleryCount > 0 ? 'Saved to your gallery' : 'Saved to device')
+            : `${saved} saved`,
+        );
+      }
       if (skipped > 0) parts.push(`${skipped} already present`);
       if (failed > 0) parts.push(`${failed} failed`);
       if (saved > 0) hapticSuccess();
       else if (failed > 0) hapticError();
-      showToast({
-        type: failed > 0 ? 'warning' : saved > 0 ? 'success' : 'info',
+      finishDownloadProgress(progressId, {
+        status: failed > 0 ? (saved > 0 ? 'warning' : 'error') : saved > 0 ? 'success' : 'info',
         message: parts.join(' · ') || 'Nothing was downloaded.',
       });
-      setSelectedPaths(new Set());
-      setSelectionMode(false);
+      if (clearSelection) {
+        setSelectedPaths(new Set());
+        setSelectionMode(false);
+      }
     } catch (e) {
       if (!downloadActiveRef.current || !restoreMountedRef.current) return;
       console.warn('Restore download aborted:', e);
       hapticError();
-      showToast({ type: 'error', message: sanitizeErrorMessage(e, 'Could not complete the download.') });
+      finishDownloadProgress(progressId, {
+        status: 'error',
+        message: sanitizeErrorMessage(e, 'Could not complete the download.'),
+      });
     } finally {
       downloadActiveRef.current = false;
+      activeProgressIdRef.current = null;
       if (restoreMountedRef.current) {
         setIsDownloading(false);
-        setDownloadProgress(null);
       }
     }
-  }, [filesByPath, sourceMode, selectedSourceId, sharedSources, showToast]);
+  }, [filesByPath, isFeedMode, sourceMode, selectedSourceId, sharedSources, showToast]);
 
-  const handleDownloadSingle = useCallback(async (file: RemoteFile) => {
-    closePreview();
-    if (downloadSingleTimerRef.current) {
-      clearTimeout(downloadSingleTimerRef.current);
-    }
-    downloadSingleTimerRef.current = setTimeout(() => {
-      downloadSingleTimerRef.current = null;
-      void handleDownloadFiles(new Set([file.path]));
-    }, 300);
-  }, [closePreview, handleDownloadFiles]);
+  const handleDownloadSingle = useCallback((file: RemoteFile) => {
+    hapticLight();
+    void handleDownloadFiles(new Set([file.path]), [file], {
+      isPost: isFeedMode,
+      clearSelection: false,
+    });
+  }, [handleDownloadFiles, isFeedMode]);
 
   const handleDownload = useCallback(() => {
     hapticLight();
@@ -2772,44 +2800,13 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
   const libraryDisplayTotal = Math.max(files.length, treeTotalCount);
   const hasLibraryEntries = files.length > 0 || Boolean(tree?.children.length);
 
-  // Single overall progress: finished files + current file byte fraction.
-  const downloadPercent = useMemo(() => {
-    if (!downloadProgress || downloadProgress.total <= 0) return 0;
-    if (downloadProgress.fileName === 'Preparing…') return 0;
-    const fileFraction =
-      downloadProgress.bytesTotal > 0
-        ? Math.min(downloadProgress.bytesWritten / downloadProgress.bytesTotal, 1)
-        : 0;
-    const overall = (downloadProgress.current + fileFraction) / downloadProgress.total;
-    return Math.max(0, Math.min(Math.round(overall * 100), 100));
-  }, [downloadProgress]);
-
-  const isPreparingDownload = downloadProgress?.fileName === 'Preparing…';
-
   return (
     <View style={[styles.root, { backgroundColor: colors.bg }]}>
       <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} />
       <View style={[statusBarFillStyle, { backgroundColor: colors.bg }]} />
 
-      {/* Download progress banner — replaces page header while restoring */}
-      {isDownloading && downloadProgress ? (
-        <View style={[styles.progressContainer, { paddingTop: insets.top + Spacing.two }]}>
-          <Text style={styles.progressText}>
-            {isPreparingDownload
-              ? 'Preparing download…'
-              : `Downloading ${Math.min(downloadProgress.current + 1, downloadProgress.total)} / ${downloadProgress.total}`}
-          </Text>
-          <Text style={styles.progressSubtext} numberOfLines={1}>
-            {isPreparingDownload ? 'Waiting for permission…' : downloadProgress.fileName}
-          </Text>
-          <View style={styles.progressBarBg}>
-            <View style={[styles.progressBarFill, { width: `${downloadPercent}%` }]} />
-          </View>
-          <Text style={styles.progressPercentText}>{downloadPercent}%</Text>
-        </View>
-      ) : (
-        /* Page Header — absolute+collapsible when browsing */
-        <ReAnimated.View
+      {/* Page Header — always stays calm; download progress lives in the floating pill & notification bar */}
+      <ReAnimated.View
           onLayout={onHeaderLayout}
           style={[
             styles.pageHeader,
@@ -3169,8 +3166,7 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
               </Text>
             </View>
           )}
-        </ReAnimated.View>
-      )}
+      </ReAnimated.View>
 
       <View style={scrollAreaStyle}>
       {/* File Tree or Shared Feed List */}
@@ -3216,6 +3212,7 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
                     ...file,
                     uri: file.download_uri === undefined ? file.uri : file.download_uri,
                   })),
+                  { isPost: true, clearSelection: false },
                 );
               }}
               colors={colors}
@@ -3292,14 +3289,14 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
         contentContainerStyle={[
           styles.listContent,
           {
-            paddingTop: isDownloading ? Spacing.two : containerPaddingTop + Spacing.two,
+            paddingTop: containerPaddingTop + Spacing.two,
             paddingBottom: BottomTabInset + insets.bottom + Spacing.six,
           },
           isFeedMode && { paddingHorizontal: 0 },
           !isFeedMode && libraryViewMode === 'grid' && styles.gridListContent,
         ]}
         showsVerticalScrollIndicator={false}
-        onScroll={isDownloading ? undefined : (e) => {
+        onScroll={(e) => {
           onListScroll(e);
           if (isFeedMode) {
             const y = e?.nativeEvent?.contentOffset?.y ?? 0;
@@ -3309,8 +3306,8 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
             }
           }
         }}
-        onScrollEndDrag={isDownloading ? undefined : onListScrollEndDrag}
-        onMomentumScrollEnd={isDownloading ? undefined : onListMomentumScrollEnd}
+        onScrollEndDrag={onListScrollEndDrag}
+        onMomentumScrollEnd={onListMomentumScrollEnd}
         scrollEventThrottle={16}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
@@ -4241,19 +4238,6 @@ const createStyles = (colors: AppColors) =>
       borderRadius: Radius.full,
     },
     emptyCtaBtnText: { fontSize: TextScale.sm, fontWeight: '800', color: Colors.onMedia },
-
-    progressContainer: {
-      backgroundColor: colors.surface, paddingHorizontal: Spacing.five,
-      paddingBottom: Spacing.three, borderBottomWidth: 1, borderBottomColor: colors.surfaceBorder,
-    },
-    progressText: { fontSize: TextScale.sm, fontWeight: '700', color: colors.text, marginBottom: Spacing.one },
-    progressSubtext: { fontSize: TextScale.xs, color: colors.textSecondary, marginBottom: Spacing.two },
-    progressBarBg: { height: 6, backgroundColor: colors.surfaceBorder, borderRadius: Radius.full, overflow: 'hidden' },
-    progressBarFill: { height: '100%', backgroundColor: colors.primary, borderRadius: Radius.full },
-    progressPercentText: {
-      fontSize: TextScale.xs, fontWeight: '600', color: colors.textSecondary,
-      marginTop: Spacing.one, textAlign: 'right',
-    },
   });
 
 // ─────────────────────────────────────────────────────────────────────────────
