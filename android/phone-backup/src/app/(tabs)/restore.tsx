@@ -1456,6 +1456,7 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
         });
       } else {
         setExpandedKeys(new Set());
+        setGridPath([]);
         setSelectedPaths(new Set());
         setSelectionMode(false);
       }

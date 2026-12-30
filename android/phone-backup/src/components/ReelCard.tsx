@@ -547,7 +547,9 @@ function ReelCardBase<T extends ReelCardItem>({
     return dur;
   }, []);
 
+  const didBeginSeekRef = useRef(false);
   const handleSeekBegin = useCallback((x: number) => {
+    didBeginSeekRef.current = true;
     isSeekingRef.current = true;
     setIsSeeking(true);
     hapticLight();
@@ -573,6 +575,7 @@ function ReelCardBase<T extends ReelCardItem>({
   }, [getActiveDuration, getSeekRatioFromX]);
 
   const handleSeekUpdate = useCallback((x: number) => {
+    if (!didBeginSeekRef.current) return;
     const ratio = getSeekRatioFromX(x);
     seekProgressRef.current = ratio;
     setSeekProgress(ratio);
@@ -589,6 +592,8 @@ function ReelCardBase<T extends ReelCardItem>({
   }, [getActiveDuration, getSeekRatioFromX]);
 
   const handleSeekEnd = useCallback(() => {
+    if (!didBeginSeekRef.current) return;
+    didBeginSeekRef.current = false;
     const finalRatio = seekProgressRef.current;
     const p = playerRef.current;
     const dur = getActiveDuration();

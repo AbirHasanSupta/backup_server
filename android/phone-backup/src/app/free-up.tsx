@@ -1329,7 +1329,7 @@ function NativeFreeUpVideoPreview({
 const stylesShared = StyleSheet.create({
   previewMedia: {
     width: '100%',
-    height: '75%',
+    height: '68%',
   },
   previewFallback: {
     color: Colors.onMedia,

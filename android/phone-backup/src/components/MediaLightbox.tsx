@@ -807,13 +807,13 @@ const CustomMediaSlide = React.memo(function CustomMediaSlide({
         <>
           <GestureDetector gesture={mainSwipeGesture}>
             <View
-              style={[styles.swipeOverlay, { top: 0, height: slideHeight * 0.28 }]}
+              style={[styles.swipeOverlay, { top: 0, height: slideHeight * 0.2 }]}
               collapsable={false}
             />
           </GestureDetector>
           <GestureDetector gesture={secondarySwipeGesture}>
             <View
-              style={[styles.swipeOverlay, { bottom: 0, height: slideHeight * 0.22 }]}
+              style={[styles.swipeOverlay, { bottom: 0, height: slideHeight * 0.16 }]}
               collapsable={false}
             />
           </GestureDetector>

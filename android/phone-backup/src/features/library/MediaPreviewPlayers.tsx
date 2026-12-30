@@ -274,6 +274,7 @@ function NativeVideoPreviewPlayer({
   // Layout width of the seekbar track, measured on layout
   const seekBarWidthRef = useRef(1);
   const wasPlayingBeforeSeekRef = useRef(false);
+  const didBeginSeekRef = useRef(false);
 
   useEffect(() => {
     if (!player || isSeeking || !isPlaying || !isActive) return;
@@ -331,6 +332,7 @@ function NativeVideoPreviewPlayer({
   }, [player]);
 
   const handleSeekBegin = useCallback((x: number) => {
+    didBeginSeekRef.current = true;
     onSeekingChange?.(true);
     let wasPlaying = false;
     if (player) {
@@ -348,6 +350,7 @@ function NativeVideoPreviewPlayer({
   }, [onSeekingChange, player]);
 
   const handleSeekUpdate = useCallback((x: number) => {
+    if (!didBeginSeekRef.current) return;
     const width = Math.max(1, seekBarWidthRef.current);
     const ratio = Math.max(0, Math.min(1, x / width));
     seekProgressRef.current = ratio;
@@ -355,6 +358,8 @@ function NativeVideoPreviewPlayer({
   }, []);
 
   const handleSeekEnd = useCallback(() => {
+    if (!didBeginSeekRef.current) return;
+    didBeginSeekRef.current = false;
     const finalRatio = seekProgressRef.current;
     if (player) {
       let dur = 0;
