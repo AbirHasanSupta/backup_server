@@ -145,7 +145,7 @@ export function DownloadProgressPill({
             <Text style={styles.title} numberOfLines={1}>
               {state.message}
             </Text>
-            {isActive ? (
+            {isActive && (state.bytesTotal > 0 || state.total > 1 || state.percent > 0) ? (
               <Text style={styles.percent}>{state.percent}%</Text>
             ) : null}
           </View>

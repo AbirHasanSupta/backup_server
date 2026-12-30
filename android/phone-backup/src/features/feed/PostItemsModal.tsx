@@ -119,7 +119,7 @@ export function PostItemsModal<T extends PostGridItem>({
               {!iconOnlyActions && (
                 <Text style={[styles.actionPillText, { color: colors.white }]}>
                   {isDownloadingActive && dlProgress
-                    ? `${dlProgress.percent}%`
+                    ? (dlProgress.percent > 0 ? `${dlProgress.percent}%` : 'Saving…')
                     : 'Save all'}
                 </Text>
               )}

@@ -571,66 +571,84 @@ export async function dismissSyncNotification() {
   }
 }
 
-export async function showDownloadProgressNotification(current, total, fileName, percent) {
-  if (!N) return;
-  try {
-    const safeTotal = Math.max(1, total || 1);
-    const safeCurrent = Math.min(Math.max(1, current || 1), safeTotal);
-    const pct = Math.max(0, Math.min(100, Math.round(percent || 0)));
-    const title = safeTotal > 1
-      ? `Downloading ${safeCurrent}/${safeTotal} (${pct}%)`
-      : `Downloading (${pct}%)`;
-    const body = fileName || 'Saving to device…';
-    const trigger = Platform.OS === 'android' ? { channelId: DOWNLOAD_CHANNEL_ID } : null;
+let _downloadNotifChain = Promise.resolve();
+let _downloadNotifSeq = 0;
 
-    await N.scheduleNotificationAsync({
-      identifier: DOWNLOAD_NOTIFICATION_ID,
-      content: {
-        title,
-        body,
-        data: { type: 'download_progress' },
-        sticky: false,
-        autoDismiss: false,
-      },
-      trigger,
-    });
-  } catch (e) {
-    console.warn('[Notifications] showDownloadProgressNotification failed:', e?.message);
-  }
+export function showDownloadProgressNotification(current, total, fileName, percent) {
+  if (!N) return Promise.resolve();
+  const seq = ++_downloadNotifSeq;
+  _downloadNotifChain = _downloadNotifChain.then(async () => {
+    // Drop stale progress updates superseded by a newer update, completion, or dismiss.
+    if (seq !== _downloadNotifSeq) return;
+    try {
+      const safeTotal = Math.max(1, total || 1);
+      const safeCurrent = Math.min(Math.max(1, current || 1), safeTotal);
+      const pct = Math.max(0, Math.min(100, Math.round(percent || 0)));
+      const title = safeTotal > 1
+        ? `Downloading ${safeCurrent}/${safeTotal} (${pct}%)`
+        : `Downloading (${pct}%)`;
+      const body = fileName || 'Saving to device…';
+      const trigger = Platform.OS === 'android' ? { channelId: DOWNLOAD_CHANNEL_ID } : null;
+
+      await N.scheduleNotificationAsync({
+        identifier: DOWNLOAD_NOTIFICATION_ID,
+        content: {
+          title,
+          body,
+          data: { type: 'download_progress' },
+          sticky: false,
+          autoDismiss: false,
+        },
+        trigger,
+      });
+    } catch (e) {
+      console.warn('[Notifications] showDownloadProgressNotification failed:', e?.message);
+    }
+  });
+  return _downloadNotifChain;
 }
 
-export async function showDownloadCompleteNotification(message, status = 'success') {
-  if (!N) return;
-  try {
-    const trigger = Platform.OS === 'android' ? { channelId: DOWNLOAD_CHANNEL_ID } : null;
-    const title = status === 'error'
-      ? 'Download failed'
-      : status === 'warning'
-        ? 'Download finished with issues'
-        : 'Download complete';
-    await N.scheduleNotificationAsync({
-      identifier: DOWNLOAD_NOTIFICATION_ID,
-      content: {
-        title,
-        body: message || 'Saved to your device',
-        data: { type: 'download_complete' },
-        sticky: false,
-        autoDismiss: true,
-      },
-      trigger,
-    });
-  } catch (e) {
-    console.warn('[Notifications] showDownloadCompleteNotification failed:', e?.message);
-  }
+export function showDownloadCompleteNotification(message, status = 'success') {
+  if (!N) return Promise.resolve();
+  const seq = ++_downloadNotifSeq;
+  _downloadNotifChain = _downloadNotifChain.then(async () => {
+    if (seq !== _downloadNotifSeq) return;
+    try {
+      const trigger = Platform.OS === 'android' ? { channelId: DOWNLOAD_CHANNEL_ID } : null;
+      const title = status === 'error'
+        ? 'Download failed'
+        : status === 'warning'
+          ? 'Download finished with issues'
+          : 'Download complete';
+      await N.scheduleNotificationAsync({
+        identifier: DOWNLOAD_NOTIFICATION_ID,
+        content: {
+          title,
+          body: message || 'Saved to your device',
+          data: { type: 'download_complete' },
+          sticky: false,
+          autoDismiss: true,
+        },
+        trigger,
+      });
+    } catch (e) {
+      console.warn('[Notifications] showDownloadCompleteNotification failed:', e?.message);
+    }
+  });
+  return _downloadNotifChain;
 }
 
-export async function dismissDownloadNotification() {
-  if (!N) return;
-  try {
-    await N.dismissNotificationAsync(DOWNLOAD_NOTIFICATION_ID).catch(() => {});
-  } catch (e) {
-    console.warn('[Notifications] dismissDownloadNotification failed:', e?.message);
-  }
+export function dismissDownloadNotification() {
+  if (!N) return Promise.resolve();
+  ++_downloadNotifSeq;
+  _downloadNotifChain = _downloadNotifChain.then(async () => {
+    try {
+      await N.dismissNotificationAsync(DOWNLOAD_NOTIFICATION_ID).catch(() => {});
+    } catch (e) {
+      console.warn('[Notifications] dismissDownloadNotification failed:', e?.message);
+    }
+  });
+  return _downloadNotifChain;
 }
 
 export async function getInitialMemoriesTap() {
