@@ -55,6 +55,7 @@ export function SwipeableRow({
   const resolvedRightColor = rightColor ?? colors.error;
   const translateX = useSharedValue(0);
   const contextX = useSharedValue(0);
+  const isTriggering = useSharedValue(false);
   const canSwipeLeft = !!onSwipeLeft;
   const canSwipeRight = !!onSwipeRight;
 
@@ -72,12 +73,15 @@ export function SwipeableRow({
     () =>
       Gesture.Pan()
         .enabled(enabled && (canSwipeLeft || canSwipeRight))
-        .activeOffsetX([-15, 15])
+        .activeOffsetX([-16, 16])
         .failOffsetY([-10, 10])
         .onBegin(() => {
+          'worklet';
           contextX.value = translateX.value;
+          isTriggering.value = false;
         })
         .onUpdate((e) => {
+          'worklet';
           let nextX = contextX.value + e.translationX;
           if (!canSwipeRight) nextX = Math.min(nextX, 0);
           if (!canSwipeLeft) nextX = Math.max(nextX, 0);
@@ -87,19 +91,36 @@ export function SwipeableRow({
           translateX.value = nextX;
         })
         .onEnd(() => {
+          'worklet';
           if (translateX.value < -SNAP_THRESHOLD && canSwipeLeft) {
+            isTriggering.value = true;
             translateX.value = withTiming(-ACTION_WIDTH, { duration: 180 }, (finished) => {
-              if (!finished) return;
+              if (!finished) {
+                isTriggering.value = false;
+                return;
+              }
               runOnJS(invokeLeft)();
               translateX.value = withSpring(0, SPRING_CONFIG);
+              isTriggering.value = false;
             });
           } else if (translateX.value > SNAP_THRESHOLD && canSwipeRight) {
+            isTriggering.value = true;
             translateX.value = withTiming(ACTION_WIDTH, { duration: 180 }, (finished) => {
-              if (!finished) return;
+              if (!finished) {
+                isTriggering.value = false;
+                return;
+              }
               runOnJS(invokeRight)();
               translateX.value = withSpring(0, SPRING_CONFIG);
+              isTriggering.value = false;
             });
           } else {
+            translateX.value = withSpring(0, SPRING_CONFIG);
+          }
+        })
+        .onFinalize(() => {
+          'worklet';
+          if (!isTriggering.value && translateX.value !== 0) {
             translateX.value = withSpring(0, SPRING_CONFIG);
           }
         }),
@@ -111,6 +132,7 @@ export function SwipeableRow({
       invokeRight,
       translateX,
       contextX,
+      isTriggering,
     ]
   );
 

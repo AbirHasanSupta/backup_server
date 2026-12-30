@@ -278,6 +278,8 @@ export function FeedCard<T extends FeedCardItem>({
           keyExtractor={(it, idx) => (it.share_id != null ? String(it.share_id) : `${it.path}_${idx}`)}
           horizontal
           pagingEnabled
+          directionalLockEnabled
+          nestedScrollEnabled
           showsHorizontalScrollIndicator={false}
           onScroll={(e) => {
             const x = e.nativeEvent.contentOffset.x;

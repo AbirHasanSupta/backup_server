@@ -15,6 +15,7 @@ import { runOnJS } from 'react-native-reanimated';
 import { AppColors, Colors, Radius, Spacing, TextScale } from '@/constants/theme';
 import { AppIcon } from '@/components/AppIcon';
 import { formatCaptureDateTime } from '@/utils/dateFormat';
+import { hapticLight } from '@/utils/haptics';
 
 const { width: SCREEN_W, height: SCREEN_H } = Dimensions.get('window');
 
@@ -98,6 +99,7 @@ function NativeVideoPreviewPlayer({
   const videoViewRef = useRef<InstanceType<ExpoVideoModule['VideoView']> | null>(null);
 
   const enterFullscreen = useCallback(() => {
+    hapticLight();
     safeMediaCall(() => { videoViewRef.current?.enterFullscreen(); });
   }, []);
 
@@ -288,6 +290,7 @@ function NativeVideoPreviewPlayer({
 
   const togglePlay = useCallback(() => {
     if (!player) return;
+    hapticLight();
     safeMediaCall(() => {
       if (player.playing) {
         player.pause();
@@ -299,6 +302,7 @@ function NativeVideoPreviewPlayer({
 
   const toggleMute = useCallback(() => {
     if (!player) return;
+    hapticLight();
     safeMediaCall(() => {
       player.muted = !player.muted;
     });
@@ -306,6 +310,7 @@ function NativeVideoPreviewPlayer({
 
   const skipBackward = useCallback(() => {
     if (!player) return;
+    hapticLight();
     safeMediaCall(() => {
       const next = Math.max(0, (player.currentTime || 0) - 10);
       player.currentTime = next;
@@ -315,6 +320,7 @@ function NativeVideoPreviewPlayer({
 
   const skipForward = useCallback(() => {
     if (!player) return;
+    hapticLight();
     safeMediaCall(() => {
       const dur = player.duration || 0;
       if (dur <= 0) return;
@@ -371,14 +377,17 @@ function NativeVideoPreviewPlayer({
       Gesture.Pan()
         .minDistance(0)
         .shouldCancelWhenOutside(false)
-        .hitSlop({ top: 10, bottom: 8 })
+        .hitSlop({ top: 8, bottom: 4 })
         .onBegin((e) => {
+          'worklet';
           runOnJS(handleSeekBegin)(e.x);
         })
         .onUpdate((e) => {
+          'worklet';
           runOnJS(handleSeekUpdate)(e.x);
         })
         .onFinalize(() => {
+          'worklet';
           runOnJS(handleSeekEnd)();
         }),
     [handleSeekBegin, handleSeekEnd, handleSeekUpdate],
@@ -479,7 +488,9 @@ function NativeVideoPreviewPlayer({
           <TouchableOpacity
             onPress={toggleMute}
             style={pvStyles.videoCtrlBtn}
+            activeOpacity={0.7}
             hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+            accessibilityRole="button"
             accessibilityLabel={isMuted ? 'Unmute' : 'Mute'}
           >
             <AppIcon
@@ -494,7 +505,9 @@ function NativeVideoPreviewPlayer({
           <TouchableOpacity
             onPress={skipBackward}
             style={pvStyles.videoCtrlBtn}
+            activeOpacity={0.7}
             hitSlop={{ top: 10, bottom: 10, left: 8, right: 8 }}
+            accessibilityRole="button"
             accessibilityLabel="Rewind 10 seconds"
           >
             <AppIcon
@@ -510,7 +523,9 @@ function NativeVideoPreviewPlayer({
           <TouchableOpacity
             onPress={togglePlay}
             style={pvStyles.videoPlayBtnLarge}
+            activeOpacity={0.7}
             hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+            accessibilityRole="button"
             accessibilityLabel={isPlaying ? 'Pause' : 'Play'}
           >
             <AppIcon
@@ -525,7 +540,9 @@ function NativeVideoPreviewPlayer({
           <TouchableOpacity
             onPress={skipForward}
             style={pvStyles.videoCtrlBtn}
+            activeOpacity={0.7}
             hitSlop={{ top: 10, bottom: 10, left: 8, right: 8 }}
+            accessibilityRole="button"
             accessibilityLabel="Skip forward 10 seconds"
           >
             <AppIcon
@@ -545,7 +562,9 @@ function NativeVideoPreviewPlayer({
           <TouchableOpacity
             onPress={enterFullscreen}
             style={pvStyles.videoCtrlBtn}
+            activeOpacity={0.7}
             hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+            accessibilityRole="button"
             accessibilityLabel="Play fullscreen"
           >
             <AppIcon androidName="fullscreen" iosName="arrow.up.left.and.arrow.down.right" color={Colors.onMedia} size={20} />
@@ -707,7 +726,14 @@ function NativeAudioPlayer({
         <Text style={pvStyles.audioTime}>{formatMediaTime(durationSec)}</Text>
       </View>
 
-      <TouchableOpacity onPress={togglePlay} style={[pvStyles.audioPlayBtn, { backgroundColor: colors.primary }]}>
+      <TouchableOpacity
+        onPress={togglePlay}
+        hitSlop={10}
+        activeOpacity={0.8}
+        accessibilityRole="button"
+        accessibilityLabel={status.playing ? 'Pause audio' : 'Play audio'}
+        style={[pvStyles.audioPlayBtn, { backgroundColor: colors.primary }]}
+      >
         <AppIcon
           androidName={status.playing ? 'pause' : 'play_arrow'}
           iosName={status.playing ? 'pause.fill' : 'play.fill'}
@@ -819,6 +845,8 @@ export const pvStyles = StyleSheet.create({
     paddingTop: Spacing.three,
     backgroundColor: 'rgba(0,0,0,0.55)',
     gap: Spacing.two,
+    zIndex: 40,
+    elevation: 40,
   },
 
   // Seekbar row
@@ -827,6 +855,7 @@ export const pvStyles = StyleSheet.create({
     alignItems: 'center',
     gap: Spacing.two,
     paddingHorizontal: 2,
+    zIndex: 2,
   },
   videoTimeLabel: {
     color: 'rgba(255,255,255,0.8)',
@@ -890,6 +919,7 @@ export const pvStyles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: Spacing.one,
+    zIndex: 1,
   },
   videoCtrlBtn: {
     width: 40,

@@ -664,7 +664,7 @@ const createStyles = (colors: AppColors, insets: any) =>
       paddingBottom: Spacing.three,
     },
     closeBtn: {
-      width: 36, height: 36, borderRadius: 18,
+      width: 40, height: 40, borderRadius: 20,
       alignItems: 'center', justifyContent: 'center',
       backgroundColor: 'rgba(255,255,255,0.12)',
     },

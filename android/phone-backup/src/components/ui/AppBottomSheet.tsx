@@ -67,6 +67,7 @@ export function AppBottomSheet({
   const { keyboardHeight } = useModalKeyboardHeight();
 
   const translateY = useSharedValue(0);
+  const isDismissing = useSharedValue(false);
 
   const dismiss = useCallback(() => {
     if (!disableDismiss) onClose();
@@ -76,28 +77,40 @@ export function AppBottomSheet({
     if (visible) {
       cancelAnimation(translateY);
       translateY.value = 0;
+      isDismissing.value = false;
     }
-  }, [visible, translateY]);
+  }, [visible, translateY, isDismissing]);
 
-  const panGesture = useMemo(
+  const makeDismissPan = useCallback(
     () =>
       Gesture.Pan()
         .enabled(!disableDismiss)
-        .activeOffsetY([6, 9999])
+        .activeOffsetY([10, 9999])
+        .failOffsetX([-20, 20])
         .onUpdate((e) => {
           translateY.value = e.translationY > 0 ? e.translationY : e.translationY * 0.12;
         })
         .onEnd((e) => {
           if (e.translationY > DISMISS_THRESHOLD || e.velocityY > 550) {
+            isDismissing.value = true;
             translateY.value = withTiming(SCREEN_H, { duration: 220 }, (finished) => {
               if (finished) runOnJS(dismiss)();
+              else isDismissing.value = false;
             });
           } else {
             translateY.value = withSpring(0, { damping: 22, stiffness: 320, mass: 0.7 });
           }
+        })
+        .onFinalize(() => {
+          if (!isDismissing.value && translateY.value !== 0) {
+            translateY.value = withSpring(0, { damping: 22, stiffness: 320, mass: 0.7 });
+          }
         }),
-    [disableDismiss, dismiss, translateY],
+    [disableDismiss, dismiss, translateY, isDismissing],
   );
+
+  const handlePanGesture = useMemo(() => makeDismissPan(), [makeDismissPan]);
+  const titlePanGesture = useMemo(() => makeDismissPan(), [makeDismissPan]);
 
   const sheetAnimStyle = useAnimatedStyle(() => ({
     transform: [{ translateY: Math.max(0, translateY.value) }],
@@ -121,7 +134,7 @@ export function AppBottomSheet({
       onRequestClose={dismiss}
       statusBarTranslucent
     >
-      <GestureHandlerRootView style={styles.root}>
+      <GestureHandlerRootView unstable_forceActive style={styles.root}>
         <KeyboardAvoidingView
           style={styles.root}
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
@@ -150,45 +163,46 @@ export function AppBottomSheet({
               sheetAnimStyle,
             ]}
           >
-            <GestureDetector gesture={panGesture}>
-              <View>
-                <View style={styles.handleWrap}>
-                  <View style={[styles.handle, { backgroundColor: colors.surfaceBorder }]} />
-                </View>
-
-                {(title || showCloseButton || headerRight) && (
-                  <View style={[styles.header, { borderBottomColor: colors.surfaceBorder }]}>
-                    <View style={styles.headerText}>
-                      {title ? (
-                        <Text style={[styles.title, { color: colors.text }]} numberOfLines={1}>
-                          {title}
-                        </Text>
-                      ) : null}
-                      {subtitle ? (
-                        <Text style={[styles.subtitle, { color: colors.textSecondary }]} numberOfLines={2}>
-                          {subtitle}
-                        </Text>
-                      ) : null}
-                    </View>
-                    <View style={styles.headerRight}>
-                      {headerRight}
-                      {showCloseButton ? (
-                        <TouchableOpacity
-                          onPress={dismiss}
-                          disabled={disableDismiss}
-                          hitSlop={10}
-                          style={[styles.closeBtn, { backgroundColor: colors.surfaceSoft }]}
-                          accessibilityRole="button"
-                          accessibilityLabel="Close"
-                        >
-                          <AppIcon androidName="close" iosName="xmark" color={colors.textSecondary} size={18} />
-                        </TouchableOpacity>
-                      ) : null}
-                    </View>
-                  </View>
-                )}
+            <GestureDetector gesture={handlePanGesture}>
+              <View style={styles.handleWrap}>
+                <View style={[styles.handle, { backgroundColor: colors.surfaceBorder }]} />
               </View>
             </GestureDetector>
+
+            {(title || showCloseButton || headerRight) && (
+              <View style={[styles.header, { borderBottomColor: colors.surfaceBorder }]}>
+                <GestureDetector gesture={titlePanGesture}>
+                  <View style={styles.headerText}>
+                    {title ? (
+                      <Text style={[styles.title, { color: colors.text }]} numberOfLines={1}>
+                        {title}
+                      </Text>
+                    ) : null}
+                    {subtitle ? (
+                      <Text style={[styles.subtitle, { color: colors.textSecondary }]} numberOfLines={2}>
+                        {subtitle}
+                      </Text>
+                    ) : null}
+                  </View>
+                </GestureDetector>
+                <View style={styles.headerRight}>
+                  {headerRight}
+                  {showCloseButton ? (
+                    <TouchableOpacity
+                      onPress={dismiss}
+                      disabled={disableDismiss}
+                      hitSlop={10}
+                      activeOpacity={0.7}
+                      style={[styles.closeBtn, { backgroundColor: colors.surfaceSoft }]}
+                      accessibilityRole="button"
+                      accessibilityLabel="Close"
+                    >
+                      <AppIcon androidName="close" iosName="xmark" color={colors.textSecondary} size={18} />
+                    </TouchableOpacity>
+                  ) : null}
+                </View>
+              </View>
+            )}
 
             <View style={[styles.content, contentStyle]}>{children}</View>
           </Animated.View>
@@ -251,11 +265,13 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: Spacing.two,
+    zIndex: 10,
+    elevation: 10,
   },
   closeBtn: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
     alignItems: 'center',
     justifyContent: 'center',
   },

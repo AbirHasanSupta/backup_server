@@ -611,14 +611,17 @@ function ReelCardBase<T extends ReelCardItem>({
       Gesture.Pan()
         .minDistance(0)
         .shouldCancelWhenOutside(false)
-        .hitSlop({ top: 12, bottom: 8 })
+        .hitSlop({ top: 10, bottom: 4 })
         .onBegin((e) => {
+          'worklet';
           runOnJS(handleSeekBegin)(e.x);
         })
         .onUpdate((e) => {
+          'worklet';
           runOnJS(handleSeekUpdate)(e.x);
         })
         .onFinalize(() => {
+          'worklet';
           runOnJS(handleSeekEnd)();
         }),
     [handleSeekBegin, handleSeekEnd, handleSeekUpdate],
@@ -1179,12 +1182,13 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    zIndex: 40,
+    zIndex: 45,
+    elevation: 45,
   },
   viewerIconBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
     backgroundColor: 'rgba(0, 0, 0, 0.5)',
     alignItems: 'center',
     justifyContent: 'center',
@@ -1221,7 +1225,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingBottom: 10,
     justifyContent: 'flex-end',
-    zIndex: 40,
+    zIndex: 45,
+    elevation: 45,
   },
   progressDock: {
     position: 'absolute',
@@ -1233,7 +1238,8 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(0, 0, 0, 0.28)',
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: 'rgba(255, 255, 255, 0.18)',
-    zIndex: 40,
+    zIndex: 45,
+    elevation: 45,
   },
   seekTimeBubble: {
     position: 'absolute',
@@ -1337,7 +1343,8 @@ const styles = StyleSheet.create({
     right: Spacing.three,
     alignItems: 'center',
     gap: 10,
-    zIndex: 35,
+    zIndex: 40,
+    elevation: 40,
   },
   actionBtn: {
     alignItems: 'center',

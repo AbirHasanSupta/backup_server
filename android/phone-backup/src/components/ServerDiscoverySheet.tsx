@@ -9,6 +9,7 @@ import {
   TextInput,
   Dimensions,
   Pressable,
+  TouchableOpacity,
   KeyboardAvoidingView,
   Platform,
 } from 'react-native';
@@ -84,6 +85,7 @@ export function ServerDiscoverySheet({ visible, onSelect, onClose }: Props) {
   }, [keyboardHeight]);
 
   const translateY = useSharedValue(0);
+  const isDismissing = useSharedValue(false);
   const dismiss = useCallback(() => {
     onClose();
   }, [onClose]);
@@ -95,6 +97,7 @@ export function ServerDiscoverySheet({ visible, onSelect, onClose }: Props) {
     if (visible) {
       cancelAnimation(translateY);
       translateY.value = 0;
+      isDismissing.value = false;
     }
     return () => {
       mountedRef.current = false;
@@ -102,13 +105,14 @@ export function ServerDiscoverySheet({ visible, onSelect, onClose }: Props) {
       // Invalidate in-flight scan callbacks on close/unmount.
       scanGeneration.current += 1;
     };
-  }, [visible, translateY]);
+  }, [visible, translateY, isDismissing]);
 
   const panGesture = useMemo(
     () =>
       Gesture.Pan()
         .enabled(!selecting)
-        .activeOffsetY([6, 9999])
+        .activeOffsetY([10, 9999])
+        .failOffsetX([-20, 20])
         .onUpdate((e) => {
           if (e.translationY > 0) {
             translateY.value = e.translationY;
@@ -116,16 +120,24 @@ export function ServerDiscoverySheet({ visible, onSelect, onClose }: Props) {
         })
         .onEnd((e) => {
           if (e.translationY > DISMISS_THRESHOLD || e.velocityY > 500) {
+            isDismissing.value = true;
             translateY.value = withTiming(SCREEN_H, { duration: 250 }, (finished) => {
               if (finished) {
                 runOnJS(dismiss)();
+              } else {
+                isDismissing.value = false;
               }
             });
           } else {
             translateY.value = withSpring(0, { damping: 20, stiffness: 300 });
           }
+        })
+        .onFinalize(() => {
+          if (!isDismissing.value && translateY.value !== 0) {
+            translateY.value = withSpring(0, { damping: 20, stiffness: 300 });
+          }
         }),
-    [dismiss, translateY, selecting]
+    [dismiss, translateY, selecting, isDismissing]
   );
    
 
@@ -225,7 +237,7 @@ export function ServerDiscoverySheet({ visible, onSelect, onClose }: Props) {
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={handleRequestClose} statusBarTranslucent>
-      <GestureHandlerRootView style={styles.modalRoot}>
+      <GestureHandlerRootView unstable_forceActive style={styles.modalRoot}>
         <KeyboardAvoidingView
           style={styles.modalRoot}
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
@@ -262,15 +274,17 @@ export function ServerDiscoverySheet({ visible, onSelect, onClose }: Props) {
                 <Text style={styles.title}>Find your server</Text>
                 <Text style={styles.subtitle}>Scan your local network for Phone Backup Server.</Text>
               </View>
-              <AnimatedPressable
+              <TouchableOpacity
                 onPress={handleRequestClose}
                 style={styles.closeBtn}
-                scaleDown={0.85}
+                hitSlop={10}
+                activeOpacity={0.7}
                 disabled={selecting}
+                accessibilityRole="button"
                 accessibilityLabel="Close discovery"
               >
                 <AppIcon androidName="close" iosName="xmark" color={colors.textSecondary} size={18} fallback="X" />
-              </AnimatedPressable>
+              </TouchableOpacity>
             </View>
 
             <ScrollView
@@ -460,12 +474,14 @@ const createStyles = (colors: AppColors) => StyleSheet.create({
     lineHeight: 19,
   },
   closeBtn: {
-    width: 36,
-    height: 36,
+    width: 40,
+    height: 40,
     borderRadius: Radius.full,
     backgroundColor: colors.surfaceSoft,
     alignItems: 'center',
     justifyContent: 'center',
+    zIndex: 10,
+    elevation: 10,
   },
   progressTrack: {
     height: 5,

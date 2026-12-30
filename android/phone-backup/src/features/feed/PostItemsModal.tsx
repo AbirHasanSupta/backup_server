@@ -72,11 +72,12 @@ export function PostItemsModal<T extends PostGridItem>({
             {compactHeader && (
               <TouchableOpacity
                 onPress={onClose}
+                style={[styles.closeBtn, { backgroundColor: colors.surfaceSoft }]}
                 hitSlop={10}
                 accessibilityRole="button"
                 accessibilityLabel="Close post items"
               >
-                <AppIcon androidName="close" iosName="xmark" color={colors.textSecondary} size={23} />
+                <AppIcon androidName="close" iosName="xmark" color={colors.textSecondary} size={20} />
               </TouchableOpacity>
             )}
           </View>
@@ -110,11 +111,12 @@ export function PostItemsModal<T extends PostGridItem>({
             {!compactHeader && (
               <TouchableOpacity
                 onPress={onClose}
+                style={[styles.closeBtn, { backgroundColor: colors.surfaceSoft }]}
                 hitSlop={10}
                 accessibilityRole="button"
                 accessibilityLabel="Close post items"
               >
-                <AppIcon androidName="close" iosName="xmark" color={colors.textSecondary} size={23} />
+                <AppIcon androidName="close" iosName="xmark" color={colors.textSecondary} size={20} />
               </TouchableOpacity>
             )}
           </View>
@@ -234,6 +236,15 @@ const styles = StyleSheet.create({
   openReelsText: {
     fontSize: TextScale.xs,
     fontWeight: '800',
+  },
+  closeBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 10,
+    elevation: 10,
   },
   grid: {
     padding: Spacing.three,

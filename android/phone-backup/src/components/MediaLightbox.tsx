@@ -2,9 +2,6 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ActivityIndicator,
   Modal,
-  NativeScrollEvent,
-  NativeSyntheticEvent,
-  Platform,
   StatusBar,
   StyleSheet,
   Text,
@@ -14,6 +11,7 @@ import {
 } from 'react-native';
 import { Image } from 'expo-image';
 import Animated, {
+  SharedValue,
   cancelAnimation,
   Extrapolation,
   interpolate,
@@ -24,7 +22,7 @@ import Animated, {
   withSpring,
   withTiming,
 } from 'react-native-reanimated';
-import { FlatList, Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
+import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppIcon } from '@/components/AppIcon';
 import { GradientScrim } from '@/components/ui/GradientScrim';
@@ -59,45 +57,84 @@ export type MediaLightboxProps = {
   loadingCurrent?: boolean;
 };
 
-const SPRING_CONFIG = { damping: 22, stiffness: 280, mass: 0.7 };
+const SPRING_CONFIG = { damping: 24, stiffness: 300, mass: 0.75 };
+const SNAP_TIMING = { duration: 190 };
 const MIN_SCALE = 1;
 const MAX_SCALE = 4.5;
 const DOUBLE_TAP_SCALE = 2.6;
-
-type SlideProps = {
-  item: LightboxMediaItem;
-  index: number;
-  slideWidth: number;
-  slideHeight: number;
-  isActive: boolean;
-  isNearActive: boolean;
-  onZoomChange: (zoomed: boolean) => void;
-  onToggleChrome: () => void;
-  onDismiss: () => void;
-  onSwipeProgress: (ty: number) => void;
-  renderCustomMedia?: (item: LightboxMediaItem, isActive: boolean, index: number) => React.ReactNode;
-  loadingCurrent?: boolean;
-};
+// Pan mode enum stored in a SharedValue (0 = undecided, 1 = zoom pan, 2 = horizontal page, 3 = vertical dismiss)
+const MODE_NONE = 0;
+const MODE_ZOOM_PAN = 1;
+const MODE_HORIZONTAL = 2;
+const MODE_DISMISS = 3;
 
 function clampWorklet(val: number, min: number, max: number) {
   'worklet';
   return Math.max(min, Math.min(max, val));
 }
 
-const ZoomableSlide = React.memo(function ZoomableSlide({
+type ImageSlideProps = {
+  item: LightboxMediaItem;
+  index: number;
+  slideWidth: number;
+  slideHeight: number;
+  isActive: boolean;
+  itemCountSV: SharedValue<number>;
+  baseIndexSV: SharedValue<number>;
+  dragX: SharedValue<number>;
+  dismissTy: SharedValue<number>;
+  isDismissing: SharedValue<boolean>;
+  backdropOpacity: SharedValue<number>;
+  chromeOpacity: SharedValue<number>;
+  chromeVisibleSV: SharedValue<boolean>;
+  onCommitIndex: (idx: number) => void;
+  onToggleChrome: () => void;
+  onDismiss: () => void;
+  loadingCurrent?: boolean;
+};
+
+const SlidePositioner = React.memo(function SlidePositioner({
+  index,
+  slideWidth,
+  baseIndexSV,
+  dragX,
+  children,
+}: {
+  index: number;
+  slideWidth: number;
+  baseIndexSV: SharedValue<number>;
+  dragX: SharedValue<number>;
+  children: React.ReactNode;
+}) {
+  const posStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: (index - baseIndexSV.value) * slideWidth + dragX.value }],
+  }));
+  return (
+    <Animated.View style={[styles.slideSlot, { width: slideWidth }, posStyle]} pointerEvents="box-none">
+      {children}
+    </Animated.View>
+  );
+});
+
+const ZoomableImageSlide = React.memo(function ZoomableImageSlide({
   item,
   index,
   slideWidth,
   slideHeight,
   isActive,
-  isNearActive,
-  onZoomChange,
+  itemCountSV,
+  baseIndexSV,
+  dragX,
+  dismissTy,
+  isDismissing,
+  backdropOpacity,
+  chromeOpacity,
+  chromeVisibleSV,
+  onCommitIndex,
   onToggleChrome,
   onDismiss,
-  onSwipeProgress,
-  renderCustomMedia,
   loadingCurrent,
-}: SlideProps) {
+}: ImageSlideProps) {
   const [imgLoading, setImgLoading] = useState(false);
   const [imgError, setImgError] = useState(false);
 
@@ -107,43 +144,50 @@ const ZoomableSlide = React.memo(function ZoomableSlide({
   const translateY = useSharedValue(0);
   const savedTx = useSharedValue(0);
   const savedTy = useSharedValue(0);
-  const dismissTy = useSharedValue(0);
-  const reportedZoom = useSharedValue(false);
+  const panMode = useSharedValue(MODE_NONE);
+  const isAnimatingPage = useSharedValue(false);
+  const isPinching = useSharedValue(false);
 
   // Reset zoom cleanly when slide moves off-screen
   useEffect(() => {
     if (!isActive) {
-      scale.value = withTiming(1, { duration: 150 });
+      cancelAnimation(scale);
+      cancelAnimation(translateX);
+      cancelAnimation(translateY);
+      scale.value = 1;
       savedScale.value = 1;
-      translateX.value = withTiming(0, { duration: 150 });
-      translateY.value = withTiming(0, { duration: 150 });
+      translateX.value = 0;
+      translateY.value = 0;
       savedTx.value = 0;
       savedTy.value = 0;
-      dismissTy.value = 0;
-      if (reportedZoom.value) {
-        reportedZoom.value = false;
-        onZoomChange(false);
-      }
+      panMode.value = MODE_NONE;
+      isPinching.value = false;
     }
-  }, [isActive, scale, savedScale, translateX, translateY, savedTx, savedTy, dismissTy, reportedZoom, onZoomChange]);
-
-  const [zoomActiveForPan, setZoomActiveForPan] = useState(false);
-
-  const setZoomReported = useCallback((zoomed: boolean) => {
-    setZoomActiveForPan(zoomed);
-    onZoomChange(zoomed);
-  }, [onZoomChange]);
+  }, [isActive, scale, savedScale, translateX, translateY, savedTx, savedTy, panMode, isPinching]);
 
   const pinchGesture = useMemo(
     () =>
       Gesture.Pinch()
-        .enabled(!item.isVideo && !item.isAudio && !item.isUnsupported)
+        .onStart(() => {
+          'worklet';
+          isPinching.value = true;
+          cancelAnimation(scale);
+          cancelAnimation(translateX);
+          cancelAnimation(translateY);
+          savedScale.value = scale.value;
+          savedTx.value = translateX.value;
+          savedTy.value = translateY.value;
+          if (dragX.value !== 0) {
+            dragX.value = withSpring(0, SPRING_CONFIG);
+          }
+        })
         .onUpdate((e) => {
-          const next = clampWorklet(savedScale.value * e.scale, 0.72, 5.2);
-          // Focal-point zoom relative to screen center
+          'worklet';
+          const baseScale = savedScale.value > 0 ? savedScale.value : 1;
+          const next = clampWorklet(baseScale * e.scale, 0.72, 5.2);
           const focalX = e.focalX - slideWidth / 2;
           const focalY = e.focalY - slideHeight / 2;
-          const ratio = next / savedScale.value;
+          const ratio = next / baseScale;
           const maxX = Math.max(0, (slideWidth * (next - 1)) / 2);
           const maxY = Math.max(0, (slideHeight * (next - 1)) / 2);
 
@@ -155,13 +199,10 @@ const ZoomableSlide = React.memo(function ZoomableSlide({
             translateX.value = 0;
             translateY.value = 0;
           }
-          const isZoomed = next > 1.03;
-          if (isZoomed !== reportedZoom.value) {
-            reportedZoom.value = isZoomed;
-            runOnJS(setZoomReported)(isZoomed);
-          }
         })
         .onEnd(() => {
+          'worklet';
+          isPinching.value = false;
           const finalScale = clampWorklet(scale.value, MIN_SCALE, MAX_SCALE);
           if (finalScale <= 1.05) {
             scale.value = withSpring(1, SPRING_CONFIG);
@@ -170,10 +211,6 @@ const ZoomableSlide = React.memo(function ZoomableSlide({
             savedScale.value = 1;
             savedTx.value = 0;
             savedTy.value = 0;
-            if (reportedZoom.value) {
-              reportedZoom.value = false;
-              runOnJS(setZoomReported)(false);
-            }
           } else {
             const maxX = (slideWidth * (finalScale - 1)) / 2;
             const maxY = (slideHeight * (finalScale - 1)) / 2;
@@ -188,110 +225,211 @@ const ZoomableSlide = React.memo(function ZoomableSlide({
           }
         })
         .onFinalize(() => {
-          // Ensure scrollEnabled never stays permanently locked if Android cancels a pinch
-          if (scale.value <= 1.05 && reportedZoom.value) {
+          'worklet';
+          isPinching.value = false;
+          if (scale.value <= 1.05 && scale.value !== 1) {
             scale.value = withSpring(1, SPRING_CONFIG);
             translateX.value = withSpring(0, SPRING_CONFIG);
             translateY.value = withSpring(0, SPRING_CONFIG);
             savedScale.value = 1;
             savedTx.value = 0;
             savedTy.value = 0;
-            reportedZoom.value = false;
-            runOnJS(setZoomReported)(false);
           }
         }),
-    [item.isVideo, item.isAudio, item.isUnsupported, slideWidth, slideHeight, scale, savedScale, translateX, translateY, savedTx, savedTy, reportedZoom, setZoomReported],
+    [slideWidth, slideHeight, scale, savedScale, translateX, translateY, savedTx, savedTy, isPinching, dragX],
   );
 
   const panGesture = useMemo(
     () =>
       Gesture.Pan()
         .minPointers(1)
-        .maxPointers(2)
+        .maxPointers(1)
+        .minDistance(6)
         .onStart(() => {
+          'worklet';
+          if (isPinching.value) return;
           cancelAnimation(translateX);
           cancelAnimation(translateY);
+          cancelAnimation(dragX);
+          cancelAnimation(dismissTy);
           savedTx.value = translateX.value;
           savedTy.value = translateY.value;
+          isAnimatingPage.value = false;
+          if (scale.value > 1.05) {
+            panMode.value = MODE_ZOOM_PAN;
+          } else {
+            panMode.value = MODE_NONE;
+          }
         })
         .onUpdate((e) => {
-          if (scale.value > 1.03) {
-            const maxX = (slideWidth * (scale.value - 1)) / 2;
-            const maxY = (slideHeight * (scale.value - 1)) / 2;
+          'worklet';
+          if (isPinching.value || e.numberOfPointers >= 2) return;
+          if (scale.value > 1.05) {
+            panMode.value = MODE_ZOOM_PAN;
+            if (dragX.value !== 0) dragX.value = withSpring(0, SPRING_CONFIG);
+          }
+          if (panMode.value === MODE_ZOOM_PAN) {
+            const maxX = Math.max(0, (slideWidth * (scale.value - 1)) / 2);
+            const maxY = Math.max(0, (slideHeight * (scale.value - 1)) / 2);
             const rawX = savedTx.value + e.translationX;
             const rawY = savedTy.value + e.translationY;
-            // Subtle rubber-band resistance beyond bounds
-            const rubberX = rawX > maxX ? maxX + (rawX - maxX) * 0.25 : rawX < -maxX ? -maxX + (rawX + maxX) * 0.25 : rawX;
-            const rubberY = rawY > maxY ? maxY + (rawY - maxY) * 0.25 : rawY < -maxY ? -maxY + (rawY + maxY) * 0.25 : rawY;
+            const rubberX =
+              rawX > maxX ? maxX + (rawX - maxX) * 0.25 : rawX < -maxX ? -maxX + (rawX + maxX) * 0.25 : rawX;
+            const rubberY =
+              rawY > maxY ? maxY + (rawY - maxY) * 0.25 : rawY < -maxY ? -maxY + (rawY + maxY) * 0.25 : rawY;
             translateX.value = rubberX;
             translateY.value = rubberY;
-          } else if (e.translationY > 0 && Math.abs(e.translationY) > Math.abs(e.translationX) * 1.1) {
-            dismissTy.value = e.translationY;
-            runOnJS(onSwipeProgress)(e.translationY);
+            return;
           }
-        })
-        .onEnd((e) => {
-          if (scale.value > 1.03) {
-            const maxX = (slideWidth * (scale.value - 1)) / 2;
-            const maxY = (slideHeight * (scale.value - 1)) / 2;
-            translateX.value = withDecay({
-              velocity: e.velocityX,
-              clamp: [-maxX, maxX],
-              deceleration: 0.996,
-            }, (finished) => {
-              if (finished) savedTx.value = translateX.value;
-            });
-            translateY.value = withDecay({
-              velocity: e.velocityY,
-              clamp: [-maxY, maxY],
-              deceleration: 0.996,
-            }, (finished) => {
-              if (finished) savedTy.value = translateY.value;
-            });
-            savedTx.value = clampWorklet(translateX.value, -maxX, maxX);
-            savedTy.value = clampWorklet(translateY.value, -maxY, maxY);
-          } else if (dismissTy.value > 110 || (dismissTy.value > 50 && e.velocityY > 650)) {
-            dismissTy.value = withTiming(slideHeight, { duration: 190 }, (finished) => {
-              if (finished) runOnJS(onDismiss)();
-            });
-          } else if (dismissTy.value > 0) {
-            dismissTy.value = withSpring(0, SPRING_CONFIG);
-            runOnJS(onSwipeProgress)(0);
-          }
-        }),
-    [slideWidth, slideHeight, scale, translateX, translateY, savedTx, savedTy, dismissTy, onDismiss, onSwipeProgress],
-  );
 
-  // Only capture clear vertical swipe-down at 1× so horizontal paging wins immediately
-  const verticalDismissPan = useMemo(
-    () =>
-      Gesture.Pan()
-        .activeOffsetY([16, 9999])
-        .failOffsetX([-8, 8])
-        .onUpdate((e) => {
-          if (scale.value <= 1.03 && e.translationY > 0) {
-            dismissTy.value = e.translationY;
-            runOnJS(onSwipeProgress)(e.translationY);
+          if (panMode.value === MODE_NONE) {
+            const absX = Math.abs(e.translationX);
+            const absY = Math.abs(e.translationY);
+            if (absX > 8 && absX >= absY * 0.9) {
+              panMode.value = MODE_HORIZONTAL;
+            } else if (e.translationY > 10 && absY > absX * 1.05) {
+              panMode.value = MODE_DISMISS;
+            } else {
+              return;
+            }
+          }
+
+          if (panMode.value === MODE_HORIZONTAL) {
+            const cur = baseIndexSV.value;
+            const maxIdx = Math.max(0, itemCountSV.value - 1);
+            const atStart = cur <= 0 && e.translationX > 0;
+            const atEnd = cur >= maxIdx && e.translationX < 0;
+            dragX.value = atStart || atEnd ? e.translationX * 0.28 : e.translationX;
+          } else if (panMode.value === MODE_DISMISS) {
+            const ty = Math.max(0, e.translationY);
+            dismissTy.value = ty;
+            backdropOpacity.value = clampWorklet(1 - ty / (slideHeight * 0.45), 0, 1);
+            if (ty > 10) {
+              chromeOpacity.value = clampWorklet(1 - ty / 80, 0, 1);
+            } else if (chromeVisibleSV.value) {
+              chromeOpacity.value = 1;
+            }
           }
         })
         .onEnd((e) => {
-          if (scale.value > 1.03) return;
-          if (dismissTy.value > 110 || (dismissTy.value > 45 && e.velocityY > 650)) {
-            dismissTy.value = withTiming(slideHeight, { duration: 190 }, (finished) => {
-              if (finished) runOnJS(onDismiss)();
-            });
-          } else {
-            dismissTy.value = withSpring(0, SPRING_CONFIG);
-            runOnJS(onSwipeProgress)(0);
+          'worklet';
+          const mode = panMode.value;
+          panMode.value = MODE_NONE;
+          if (isPinching.value) return;
+
+          if (mode === MODE_ZOOM_PAN) {
+            const maxX = Math.max(0, (slideWidth * (scale.value - 1)) / 2);
+            const maxY = Math.max(0, (slideHeight * (scale.value - 1)) / 2);
+            const clampedX = clampWorklet(translateX.value, -maxX, maxX);
+            const clampedY = clampWorklet(translateY.value, -maxY, maxY);
+            savedTx.value = clampedX;
+            savedTy.value = clampedY;
+            translateX.value = withDecay(
+              { velocity: e.velocityX, clamp: [-maxX, maxX], deceleration: 0.996 },
+              (finished) => {
+                if (finished) savedTx.value = translateX.value;
+              },
+            );
+            translateY.value = withDecay(
+              { velocity: e.velocityY, clamp: [-maxY, maxY], deceleration: 0.996 },
+              (finished) => {
+                if (finished) savedTy.value = translateY.value;
+              },
+            );
+            return;
+          }
+
+          if (mode === MODE_HORIZONTAL) {
+            const cur = baseIndexSV.value;
+            const maxIdx = Math.max(0, itemCountSV.value - 1);
+            const threshold = slideWidth * 0.2;
+            const goNext = cur < maxIdx && (e.translationX < -threshold || e.velocityX < -420);
+            const goPrev = cur > 0 && (e.translationX > threshold || e.velocityX > 420);
+
+            if (goNext) {
+              const target = cur + 1;
+              isAnimatingPage.value = true;
+              dragX.value = withTiming(-slideWidth, SNAP_TIMING, (finished) => {
+                if (finished) {
+                  baseIndexSV.value = target;
+                  dragX.value = 0;
+                  runOnJS(onCommitIndex)(target);
+                }
+                isAnimatingPage.value = false;
+              });
+            } else if (goPrev) {
+              const target = cur - 1;
+              isAnimatingPage.value = true;
+              dragX.value = withTiming(slideWidth, SNAP_TIMING, (finished) => {
+                if (finished) {
+                  baseIndexSV.value = target;
+                  dragX.value = 0;
+                  runOnJS(onCommitIndex)(target);
+                }
+                isAnimatingPage.value = false;
+              });
+            } else {
+              dragX.value = withSpring(0, SPRING_CONFIG);
+            }
+            return;
+          }
+
+          if (mode === MODE_DISMISS) {
+            if (dismissTy.value > 100 || (dismissTy.value > 40 && e.velocityY > 550)) {
+              isDismissing.value = true;
+              backdropOpacity.value = withTiming(0, { duration: 190 });
+              dismissTy.value = withTiming(slideHeight, { duration: 190 }, (finished) => {
+                if (finished) {
+                  runOnJS(onDismiss)();
+                } else {
+                  isDismissing.value = false;
+                }
+              });
+            } else {
+              dismissTy.value = withSpring(0, SPRING_CONFIG);
+              backdropOpacity.value = withTiming(1, { duration: 180 });
+              if (chromeVisibleSV.value) {
+                chromeOpacity.value = withTiming(1, { duration: 180 });
+              }
+            }
           }
         })
         .onFinalize(() => {
-          if (dismissTy.value > 0 && dismissTy.value <= 110) {
+          'worklet';
+          panMode.value = MODE_NONE;
+          if (!isAnimatingPage.value && dragX.value !== 0) {
+            dragX.value = withSpring(0, SPRING_CONFIG);
+          }
+          if (!isDismissing.value && dismissTy.value !== 0) {
             dismissTy.value = withSpring(0, SPRING_CONFIG);
-            runOnJS(onSwipeProgress)(0);
+            backdropOpacity.value = withTiming(1, { duration: 180 });
+            if (chromeVisibleSV.value) {
+              chromeOpacity.value = withTiming(1, { duration: 180 });
+            }
           }
         }),
-    [slideHeight, scale, dismissTy, onDismiss, onSwipeProgress],
+    [
+      slideWidth,
+      slideHeight,
+      scale,
+      translateX,
+      translateY,
+      savedTx,
+      savedTy,
+      panMode,
+      isAnimatingPage,
+      itemCountSV,
+      baseIndexSV,
+      dragX,
+      dismissTy,
+      isDismissing,
+      backdropOpacity,
+      chromeOpacity,
+      chromeVisibleSV,
+      onCommitIndex,
+      onDismiss,
+      isPinching,
+    ],
   );
 
   const doubleTap = useMemo(
@@ -299,9 +437,13 @@ const ZoomableSlide = React.memo(function ZoomableSlide({
       Gesture.Tap()
         .numberOfTaps(2)
         .maxDuration(260)
-        .maxDistance(12)
-        .enabled(!item.isVideo && !item.isAudio && !item.isUnsupported)
-        .onEnd((e) => {
+        .maxDistance(20)
+        .onEnd((e, success) => {
+          'worklet';
+          if (!success) return;
+          cancelAnimation(scale);
+          cancelAnimation(translateX);
+          cancelAnimation(translateY);
           if (scale.value > 1.05) {
             scale.value = withSpring(1, SPRING_CONFIG);
             translateX.value = withSpring(0, SPRING_CONFIG);
@@ -309,8 +451,6 @@ const ZoomableSlide = React.memo(function ZoomableSlide({
             savedScale.value = 1;
             savedTx.value = 0;
             savedTy.value = 0;
-            reportedZoom.value = false;
-            runOnJS(setZoomReported)(false);
           } else {
             const target = DOUBLE_TAP_SCALE;
             const focalX = e.x - slideWidth / 2;
@@ -326,12 +466,10 @@ const ZoomableSlide = React.memo(function ZoomableSlide({
             savedScale.value = target;
             savedTx.value = nextX;
             savedTy.value = nextY;
-            reportedZoom.value = true;
-            runOnJS(setZoomReported)(true);
           }
           runOnJS(hapticLight)();
         }),
-    [item.isVideo, item.isAudio, item.isUnsupported, slideWidth, slideHeight, scale, savedScale, translateX, translateY, savedTx, savedTy, reportedZoom, setZoomReported],
+    [slideWidth, slideHeight, scale, savedScale, translateX, translateY, savedTx, savedTy],
   );
 
   const singleTap = useMemo(
@@ -339,80 +477,38 @@ const ZoomableSlide = React.memo(function ZoomableSlide({
       Gesture.Tap()
         .numberOfTaps(1)
         .maxDistance(12)
-        .onEnd(() => {
+        .onEnd((_e, success) => {
+          'worklet';
+          if (!success) return;
           runOnJS(onToggleChrome)();
         }),
     [onToggleChrome],
   );
 
-  const isStaticImage = !item.isVideo && !item.isAudio && !item.isUnsupported;
-  const finalGesture = useMemo(() => {
-    if (!isStaticImage) return verticalDismissPan;
-    const taps = Gesture.Exclusive(doubleTap, singleTap);
-    if (zoomActiveForPan) {
-      return Gesture.Simultaneous(pinchGesture, panGesture, taps);
-    }
-    return Gesture.Race(
-      taps,
-      Gesture.Simultaneous(pinchGesture, verticalDismissPan),
-    );
-  }, [isStaticImage, zoomActiveForPan, doubleTap, singleTap, pinchGesture, panGesture, verticalDismissPan]);
+  // SINGLE stable composed gesture tree — never changes structure on zoom state,
+  // so RNGH never drops/reattaches handlers mid-gesture!
+  const composedGesture = useMemo(
+    () =>
+      Gesture.Simultaneous(
+        pinchGesture,
+        panGesture,
+        Gesture.Exclusive(doubleTap, singleTap),
+      ),
+    [pinchGesture, panGesture, doubleTap, singleTap],
+  );
 
-  const animatedMediaStyle = useAnimatedStyle(() => {
-    const dismissScale = interpolate(dismissTy.value, [0, slideHeight * 0.6], [1, 0.78], Extrapolation.CLAMP);
-    return {
-      transform: [
-        { translateX: translateX.value },
-        { translateY: translateY.value + dismissTy.value },
-        { scale: scale.value * dismissScale },
-      ],
-    };
-  });
-
-  // Avoid overflow:'hidden' on Android TextureVideoView slides so GPU clip layers
-  // don't fight SurfaceTexture buffer swaps (prevents blinking/pulsing frames).
-  const customAnimatedStyle = useAnimatedStyle(() => {
-    if (dismissTy.value <= 0) {
-      return {};
-    }
-    const dismissScale = interpolate(dismissTy.value, [0, slideHeight * 0.6], [1, 0.78], Extrapolation.CLAMP);
-    return {
-      transform: [
-        { translateY: dismissTy.value },
-        { scale: dismissScale },
-      ],
-    };
-  });
+  const animatedMediaStyle = useAnimatedStyle(() => ({
+    transform: [
+      { translateX: translateX.value },
+      { translateY: translateY.value },
+      { scale: scale.value },
+    ],
+  }));
 
   const slideBoxStyle = useMemo(
     () => ({ width: slideWidth, height: slideHeight }),
     [slideWidth, slideHeight],
   );
-
-  if (renderCustomMedia && (item.isVideo || item.isAudio || item.isUnsupported)) {
-    const shouldMountCustom = item.isVideo ? isActive : isNearActive;
-    return (
-      <GestureDetector gesture={verticalDismissPan}>
-        <Animated.View style={[styles.slideCustom, slideBoxStyle, customAnimatedStyle]}>
-          {shouldMountCustom ? renderCustomMedia(item, isActive, index) : (
-            item.thumbUri ? (
-              <Image
-                source={{ uri: item.thumbUri }}
-                style={slideBoxStyle}
-                contentFit="contain"
-                transition={0}
-                cachePolicy="memory-disk"
-              />
-            ) : (
-              <View style={styles.center}>
-                <AppIcon androidName="videocam" iosName="video" color="rgba(255,255,255,0.45)" size={42} />
-              </View>
-            )
-          )}
-        </Animated.View>
-      </GestureDetector>
-    );
-  }
 
   if (loadingCurrent && isActive && !item.uri && !item.thumbUri) {
     return (
@@ -423,42 +519,44 @@ const ZoomableSlide = React.memo(function ZoomableSlide({
   }
 
   return (
-    <GestureDetector gesture={finalGesture}>
-      <Animated.View style={[styles.slide, slideBoxStyle, animatedMediaStyle]}>
-        {item.uri ? (
-          <Image
-            recyclingKey={item.key}
-            source={{ uri: item.uri }}
-            placeholder={item.thumbUri ? { uri: item.thumbUri } : undefined}
-            placeholderContentFit="contain"
-            style={slideBoxStyle}
-            contentFit="contain"
-            cachePolicy="memory-disk"
-            transition={0}
-            onLoadStart={() => {
-              setImgError(false);
-              if (!item.thumbUri) setImgLoading(true);
-            }}
-            onLoad={() => setImgLoading(false)}
-            onError={() => {
-              setImgLoading(false);
-              setImgError(true);
-            }}
-          />
-        ) : item.thumbUri ? (
-          <Image
-            recyclingKey={`${item.key}-thumb`}
-            source={{ uri: item.thumbUri }}
-            style={slideBoxStyle}
-            contentFit="contain"
-            cachePolicy="memory-disk"
-            transition={0}
-          />
-        ) : (
-          <View style={styles.center}>
-            <AppIcon androidName="broken_image" iosName="photo" color="rgba(255,255,255,0.5)" size={44} />
-          </View>
-        )}
+    <GestureDetector gesture={composedGesture}>
+      <View style={[styles.slide, slideBoxStyle]} collapsable={false}>
+        <Animated.View style={[styles.slideInner, slideBoxStyle, animatedMediaStyle]}>
+          {item.uri ? (
+            <Image
+              recyclingKey={item.key}
+              source={{ uri: item.uri }}
+              placeholder={item.thumbUri ? { uri: item.thumbUri } : undefined}
+              placeholderContentFit="contain"
+              style={slideBoxStyle}
+              contentFit="contain"
+              cachePolicy="memory-disk"
+              transition={0}
+              onLoadStart={() => {
+                setImgError(false);
+                if (!item.thumbUri) setImgLoading(true);
+              }}
+              onLoad={() => setImgLoading(false)}
+              onError={() => {
+                setImgLoading(false);
+                setImgError(true);
+              }}
+            />
+          ) : item.thumbUri ? (
+            <Image
+              recyclingKey={`${item.key}-thumb`}
+              source={{ uri: item.thumbUri }}
+              style={slideBoxStyle}
+              contentFit="contain"
+              cachePolicy="memory-disk"
+              transition={0}
+            />
+          ) : (
+            <View style={styles.center}>
+              <AppIcon androidName="broken_image" iosName="photo" color="rgba(255,255,255,0.5)" size={44} />
+            </View>
+          )}
+        </Animated.View>
 
         {imgLoading && !imgError && isActive ? (
           <View style={styles.cornerSpinner} pointerEvents="none">
@@ -472,17 +570,269 @@ const ZoomableSlide = React.memo(function ZoomableSlide({
             <Text style={styles.errorText}>Could not load image</Text>
           </View>
         ) : null}
-      </Animated.View>
+      </View>
     </GestureDetector>
   );
 });
 
+type CustomSlideProps = {
+  item: LightboxMediaItem;
+  index: number;
+  slideWidth: number;
+  slideHeight: number;
+  isActive: boolean;
+  isNearActive: boolean;
+  bottomExclude: number;
+  itemCountSV: SharedValue<number>;
+  baseIndexSV: SharedValue<number>;
+  dragX: SharedValue<number>;
+  dismissTy: SharedValue<number>;
+  isDismissing: SharedValue<boolean>;
+  backdropOpacity: SharedValue<number>;
+  chromeOpacity: SharedValue<number>;
+  chromeVisibleSV: SharedValue<boolean>;
+  onCommitIndex: (idx: number) => void;
+  onToggleChrome: () => void;
+  onDismiss: () => void;
+  renderCustomMedia: (item: LightboxMediaItem, isActive: boolean, index: number) => React.ReactNode;
+};
+
 /**
- * Zero-blink, gesture-first full-screen MediaLightbox.
- * - No prev/next arrow buttons (horizontal paging swipe).
- * - No zoom buttons (dynamic focal-point pinch + tap-point double-tap + momentum pan).
- * - Swipe down to dismiss with live shrink & backdrop fade.
- * - Stable React keys + thumbnail placeholder = zero blinking splash between photos.
+ * Custom media slide (video / audio / unsupported).
+ * CRITICAL: renderCustomMedia is NEVER wrapped inside a GestureDetector,
+ * so ALL video control buttons (Mute, -10s, Play/Pause, +10s, Fullscreen),
+ * the seekbar, and AudioPlayer's Play/Pause button receive 100% direct native
+ * touches. A transparent sibling GestureDetector covers only the non-control
+ * media zone so horizontal paging, vertical dismiss, and tap-to-toggle-chrome
+ * all work smoothly alongside every control.
+ */
+const CustomMediaSlide = React.memo(function CustomMediaSlide({
+  item,
+  index,
+  slideWidth,
+  slideHeight,
+  isActive,
+  isNearActive,
+  bottomExclude,
+  itemCountSV,
+  baseIndexSV,
+  dragX,
+  dismissTy,
+  isDismissing,
+  backdropOpacity,
+  chromeOpacity,
+  chromeVisibleSV,
+  onCommitIndex,
+  onToggleChrome,
+  onDismiss,
+  renderCustomMedia,
+}: CustomSlideProps) {
+  const panMode = useSharedValue(MODE_NONE);
+  const isAnimatingPage = useSharedValue(false);
+
+  const makeSwipeGesture = useCallback(
+    (allowTap: boolean) => {
+      const pan = Gesture.Pan()
+        .minDistance(10)
+        .onStart(() => {
+          'worklet';
+          cancelAnimation(dragX);
+          cancelAnimation(dismissTy);
+          panMode.value = MODE_NONE;
+          isAnimatingPage.value = false;
+        })
+        .onUpdate((e) => {
+          'worklet';
+          if (panMode.value === MODE_NONE) {
+            const absX = Math.abs(e.translationX);
+            const absY = Math.abs(e.translationY);
+            if (absX > 10 && absX >= absY * 0.9) {
+              panMode.value = MODE_HORIZONTAL;
+            } else if (e.translationY > 12 && absY > absX * 1.05) {
+              panMode.value = MODE_DISMISS;
+            } else {
+              return;
+            }
+          }
+          if (panMode.value === MODE_HORIZONTAL) {
+            const cur = baseIndexSV.value;
+            const maxIdx = Math.max(0, itemCountSV.value - 1);
+            const atStart = cur <= 0 && e.translationX > 0;
+            const atEnd = cur >= maxIdx && e.translationX < 0;
+            dragX.value = atStart || atEnd ? e.translationX * 0.28 : e.translationX;
+          } else if (panMode.value === MODE_DISMISS) {
+            const ty = Math.max(0, e.translationY);
+            dismissTy.value = ty;
+            backdropOpacity.value = clampWorklet(1 - ty / (slideHeight * 0.45), 0, 1);
+            if (ty > 10) {
+              chromeOpacity.value = clampWorklet(1 - ty / 80, 0, 1);
+            } else if (chromeVisibleSV.value) {
+              chromeOpacity.value = 1;
+            }
+          }
+        })
+        .onEnd((e) => {
+          'worklet';
+          const mode = panMode.value;
+          panMode.value = MODE_NONE;
+          if (mode === MODE_HORIZONTAL) {
+            const cur = baseIndexSV.value;
+            const maxIdx = Math.max(0, itemCountSV.value - 1);
+            const threshold = slideWidth * 0.2;
+            const goNext = cur < maxIdx && (e.translationX < -threshold || e.velocityX < -420);
+            const goPrev = cur > 0 && (e.translationX > threshold || e.velocityX > 420);
+            if (goNext) {
+              const target = cur + 1;
+              isAnimatingPage.value = true;
+              dragX.value = withTiming(-slideWidth, SNAP_TIMING, (finished) => {
+                if (finished) {
+                  baseIndexSV.value = target;
+                  dragX.value = 0;
+                  runOnJS(onCommitIndex)(target);
+                }
+                isAnimatingPage.value = false;
+              });
+            } else if (goPrev) {
+              const target = cur - 1;
+              isAnimatingPage.value = true;
+              dragX.value = withTiming(slideWidth, SNAP_TIMING, (finished) => {
+                if (finished) {
+                  baseIndexSV.value = target;
+                  dragX.value = 0;
+                  runOnJS(onCommitIndex)(target);
+                }
+                isAnimatingPage.value = false;
+              });
+            } else {
+              dragX.value = withSpring(0, SPRING_CONFIG);
+            }
+          } else if (mode === MODE_DISMISS) {
+            if (dismissTy.value > 100 || (dismissTy.value > 40 && e.velocityY > 550)) {
+              isDismissing.value = true;
+              backdropOpacity.value = withTiming(0, { duration: 190 });
+              dismissTy.value = withTiming(slideHeight, { duration: 190 }, (finished) => {
+                if (finished) runOnJS(onDismiss)();
+                else isDismissing.value = false;
+              });
+            } else {
+              dismissTy.value = withSpring(0, SPRING_CONFIG);
+              backdropOpacity.value = withTiming(1, { duration: 180 });
+              if (chromeVisibleSV.value) {
+                chromeOpacity.value = withTiming(1, { duration: 180 });
+              }
+            }
+          }
+        })
+        .onFinalize(() => {
+          'worklet';
+          panMode.value = MODE_NONE;
+          if (!isAnimatingPage.value && dragX.value !== 0) {
+            dragX.value = withSpring(0, SPRING_CONFIG);
+          }
+          if (!isDismissing.value && dismissTy.value !== 0) {
+            dismissTy.value = withSpring(0, SPRING_CONFIG);
+            backdropOpacity.value = withTiming(1, { duration: 180 });
+            if (chromeVisibleSV.value) {
+              chromeOpacity.value = withTiming(1, { duration: 180 });
+            }
+          }
+        });
+
+      if (!allowTap) return pan;
+      const tap = Gesture.Tap()
+        .maxDistance(12)
+        .onEnd((_e, success) => {
+          'worklet';
+          if (!success) return;
+          runOnJS(onToggleChrome)();
+        });
+      return Gesture.Race(pan, tap);
+    },
+    [
+      slideWidth,
+      slideHeight,
+      panMode,
+      isAnimatingPage,
+      itemCountSV,
+      baseIndexSV,
+      dragX,
+      dismissTy,
+      isDismissing,
+      backdropOpacity,
+      chromeOpacity,
+      chromeVisibleSV,
+      onCommitIndex,
+      onToggleChrome,
+      onDismiss,
+    ],
+  );
+
+  const mainSwipeGesture = useMemo(() => makeSwipeGesture(true), [makeSwipeGesture]);
+  const secondarySwipeGesture = useMemo(() => makeSwipeGesture(false), [makeSwipeGesture]);
+
+  const slideBoxStyle = useMemo(
+    () => ({ width: slideWidth, height: slideHeight }),
+    [slideWidth, slideHeight],
+  );
+
+  const shouldMountCustom = item.isVideo ? isActive : isNearActive;
+
+  return (
+    <View style={[styles.slideCustom, slideBoxStyle]} collapsable={false}>
+      {shouldMountCustom ? (
+        renderCustomMedia(item, isActive, index)
+      ) : item.thumbUri ? (
+        <Image
+          source={{ uri: item.thumbUri }}
+          style={slideBoxStyle}
+          contentFit="contain"
+          transition={0}
+          cachePolicy="memory-disk"
+        />
+      ) : (
+        <View style={styles.center}>
+          <AppIcon androidName="videocam" iosName="video" color="rgba(255,255,255,0.45)" size={42} />
+        </View>
+      )}
+
+      {/* Non-overlapping transparent swipe overlays: NEVER cover video controls or audio play button */}
+      {isActive && item.isVideo ? (
+        <GestureDetector gesture={mainSwipeGesture}>
+          <View
+            style={[styles.swipeOverlay, { top: 0, bottom: bottomExclude }]}
+            collapsable={false}
+          />
+        </GestureDetector>
+      ) : isActive && item.isAudio ? (
+        <>
+          <GestureDetector gesture={mainSwipeGesture}>
+            <View
+              style={[styles.swipeOverlay, { top: 0, height: slideHeight * 0.28 }]}
+              collapsable={false}
+            />
+          </GestureDetector>
+          <GestureDetector gesture={secondarySwipeGesture}>
+            <View
+              style={[styles.swipeOverlay, { bottom: 0, height: slideHeight * 0.22 }]}
+              collapsable={false}
+            />
+          </GestureDetector>
+        </>
+      ) : isActive ? (
+        <GestureDetector gesture={mainSwipeGesture}>
+          <View style={styles.swipeOverlayFull} collapsable={false} />
+        </GestureDetector>
+      ) : null}
+    </View>
+  );
+});
+
+/**
+ * Zero-blink, gesture-first full-screen MediaLightbox powered by a windowed
+ * 3-slide UI-thread Reanimated pager.
+ * - No FlatList fighting gesture handlers on Android.
+ * - Untransformed GestureDetector with a single stable composed gesture tree.
+ * - Video/audio controls and top/bottom chrome sit OUTSIDE every GestureDetector.
  */
 export function MediaLightbox({
   visible,
@@ -503,37 +853,65 @@ export function MediaLightbox({
   const slideWidth = layoutSize.width > 0 ? layoutSize.width : winW;
   const slideHeight = layoutSize.height > 0 ? layoutSize.height : winH;
 
-  const listRef = useRef<FlatList<LightboxMediaItem>>(null);
-  const [activeIndex, setActiveIndex] = useState(initialIndex);
-  const activeIndexRef = useRef(activeIndex);
-  useEffect(() => {
-    activeIndexRef.current = activeIndex;
-  }, [activeIndex]);
-  const [isZoomed, setIsZoomed] = useState(false);
+  const safeInitial = Math.max(0, Math.min(initialIndex, Math.max(0, items.length - 1)));
+  const [activeIndex, setActiveIndex] = useState(safeInitial);
   const [chromeVisible, setChromeVisible] = useState(true);
 
+  const itemCountSV = useSharedValue(items.length);
+  const baseIndexSV = useSharedValue(safeInitial);
+  const dragX = useSharedValue(0);
+  const dismissTy = useSharedValue(0);
+  const isDismissing = useSharedValue(false);
   const backdropOpacity = useSharedValue(1);
   const chromeOpacity = useSharedValue(1);
+  const chromeVisibleSV = useSharedValue(true);
+
+  useEffect(() => {
+    itemCountSV.value = items.length;
+  }, [items.length, itemCountSV]);
 
   const wasVisibleRef = useRef(false);
   useEffect(() => {
     if (visible && !wasVisibleRef.current) {
       const safe = Math.max(0, Math.min(initialIndex, Math.max(0, items.length - 1)));
-      activeIndexRef.current = safe;
+      cancelAnimation(dragX);
+      cancelAnimation(dismissTy);
+      cancelAnimation(backdropOpacity);
+      cancelAnimation(chromeOpacity);
       setActiveIndex(safe);
-      setIsZoomed(false);
+      baseIndexSV.value = safe;
+      dragX.value = 0;
+      dismissTy.value = 0;
+      isDismissing.value = false;
       setChromeVisible(true);
+      chromeVisibleSV.value = true;
       backdropOpacity.value = 1;
       chromeOpacity.value = 1;
     }
     wasVisibleRef.current = visible;
-  }, [visible, initialIndex, items.length, backdropOpacity, chromeOpacity]);
+  }, [
+    visible,
+    initialIndex,
+    items.length,
+    baseIndexSV,
+    dragX,
+    dismissTy,
+    isDismissing,
+    backdropOpacity,
+    chromeOpacity,
+    chromeVisibleSV,
+  ]);
 
   // Keep activeIndex in bounds if items are deleted while the lightbox is open
   useEffect(() => {
     if (!visible || items.length === 0) return;
-    setActiveIndex((prev) => (prev >= items.length ? items.length - 1 : prev));
-  }, [visible, items.length]);
+    if (activeIndex >= items.length) {
+      const next = items.length - 1;
+      setActiveIndex(next);
+      baseIndexSV.value = next;
+      dragX.value = 0;
+    }
+  }, [visible, items.length, activeIndex, baseIndexSV, dragX]);
 
   // Prefetch adjacent images (i-2 .. i+2) for instant zero-blink swiping
   useEffect(() => {
@@ -546,60 +924,31 @@ export function MediaLightbox({
     }
   }, [visible, activeIndex, items]);
 
-  const toggleChrome = useCallback(() => {
-    setChromeVisible((prev) => {
-      const next = !prev;
-      chromeOpacity.value = withTiming(next ? 1 : 0, { duration: 190 });
-      return next;
-    });
-  }, [chromeOpacity]);
-
-  const handleSwipeProgress = useCallback((ty: number) => {
-    const next = Math.max(0, Math.min(1, 1 - ty / (slideHeight * 0.45)));
-    backdropOpacity.value = next;
-    if (ty > 10) chromeOpacity.value = Math.max(0, 1 - ty / 80);
-    else if (chromeVisible) chromeOpacity.value = 1;
-  }, [slideHeight, backdropOpacity, chromeOpacity, chromeVisible]);
-
-  const itemsLengthRef = useRef(items.length);
   const onIndexChangeRef = useRef(onIndexChange);
-  useEffect(() => {
-    itemsLengthRef.current = items.length;
-  }, [items.length]);
   useEffect(() => {
     onIndexChangeRef.current = onIndexChange;
   }, [onIndexChange]);
 
+  const itemsLengthRef = useRef(items.length);
+  useEffect(() => {
+    itemsLengthRef.current = items.length;
+  }, [items.length]);
+
   const commitIndex = useCallback((idx: number) => {
-    if (typeof idx === 'number' && idx >= 0 && idx < itemsLengthRef.current && idx !== activeIndexRef.current) {
-      activeIndexRef.current = idx;
+    if (typeof idx === 'number' && idx >= 0 && idx < itemsLengthRef.current) {
       setActiveIndex(idx);
       onIndexChangeRef.current?.(idx);
     }
   }, []);
 
-  const commitIndexRef = useRef(commitIndex);
-  useEffect(() => {
-    commitIndexRef.current = commitIndex;
-  }, [commitIndex]);
-
-  const onViewableItemsChanged = useRef(
-    ({ viewableItems }: { viewableItems: { index: number | null }[] }) => {
-      const idx = viewableItems[0]?.index;
-      if (typeof idx === 'number') {
-        commitIndexRef.current(idx);
-      }
-    },
-  ).current;
-
-  const handleMomentumScrollEnd = useCallback((e: NativeSyntheticEvent<NativeScrollEvent>) => {
-    if (slideWidth <= 0) return;
-    const rawIdx = Math.round(e.nativeEvent.contentOffset.x / slideWidth);
-    const clamped = Math.max(0, Math.min(rawIdx, Math.max(0, itemsLengthRef.current - 1)));
-    commitIndex(clamped);
-  }, [slideWidth, commitIndex]);
-
-  const viewabilityConfig = useMemo(() => ({ itemVisiblePercentThreshold: 55 }), []);
+  const toggleChrome = useCallback(() => {
+    setChromeVisible((prev) => {
+      const next = !prev;
+      chromeVisibleSV.value = next;
+      chromeOpacity.value = withTiming(next ? 1 : 0, { duration: 190 });
+      return next;
+    });
+  }, [chromeOpacity, chromeVisibleSV]);
 
   const backdropStyle = useAnimatedStyle(() => ({
     opacity: backdropOpacity.value,
@@ -609,9 +958,29 @@ export function MediaLightbox({
     opacity: chromeOpacity.value,
   }));
 
+  const pagerDismissStyle = useAnimatedStyle(() => {
+    if (dismissTy.value <= 0) {
+      return { transform: [{ translateY: 0 }, { scale: 1 }] };
+    }
+    const dismissScale = interpolate(dismissTy.value, [0, slideHeight * 0.6], [1, 0.78], Extrapolation.CLAMP);
+    return {
+      transform: [
+        { translateY: dismissTy.value },
+        { scale: dismissScale },
+      ],
+    };
+  });
+
   const activeItem = items[activeIndex] ?? null;
+  const videoBottomExclude = insets.bottom + 150;
 
   if (!visible || items.length === 0) return null;
+
+  // Render strictly activeIndex - 1 .. activeIndex + 1 for instant swiping + low memory
+  const visibleIndices: number[] = [];
+  for (let i = Math.max(0, activeIndex - 1); i <= Math.min(items.length - 1, activeIndex + 1); i++) {
+    visibleIndices.push(i);
+  }
 
   return (
     <Modal
@@ -622,10 +991,15 @@ export function MediaLightbox({
       statusBarTranslucent
     >
       <GestureHandlerRootView
+        unstable_forceActive
         style={styles.root}
         onLayout={(e) => {
           const { width, height } = e.nativeEvent.layout;
-          if (width > 0 && height > 0 && (Math.abs(width - layoutSize.width) > 1 || Math.abs(height - layoutSize.height) > 1)) {
+          if (
+            width > 0 &&
+            height > 0 &&
+            (Math.abs(width - layoutSize.width) > 1 || Math.abs(height - layoutSize.height) > 1)
+          ) {
             setLayoutSize({ width, height });
           }
         }}
@@ -634,70 +1008,90 @@ export function MediaLightbox({
 
         <Animated.View style={[styles.backdrop, backdropStyle]} />
 
-        <FlatList
-          ref={listRef}
-          data={items}
-          keyExtractor={(item) => item.key}
-          horizontal
-          pagingEnabled
-          directionalLockEnabled
-          scrollEnabled={!isZoomed}
-          showsHorizontalScrollIndicator={false}
-          initialScrollIndex={Math.max(0, Math.min(initialIndex, items.length - 1))}
-          getItemLayout={(_, index) => ({
-            length: slideWidth,
-            offset: slideWidth * index,
-            index,
-          })}
-          onScrollToIndexFailed={(info) => {
-            setTimeout(() => {
-              listRef.current?.scrollToOffset({ offset: info.index * slideWidth, animated: false });
-            }, 60);
-          }}
-          windowSize={5}
-          initialNumToRender={2}
-          maxToRenderPerBatch={2}
-          removeClippedSubviews={Platform.OS === 'android' ? false : true}
-          onViewableItemsChanged={onViewableItemsChanged}
-          onMomentumScrollEnd={handleMomentumScrollEnd}
-          viewabilityConfig={viewabilityConfig}
-          extraData={`${activeIndex}:${slideWidth}:${slideHeight}`}
-          renderItem={({ item, index }) => (
-            <ZoomableSlide
-              item={item}
-              index={index}
-              slideWidth={slideWidth}
-              slideHeight={slideHeight}
-              isActive={index === activeIndex}
-              isNearActive={Math.abs(index - activeIndex) <= 1}
-              onZoomChange={setIsZoomed}
-              onToggleChrome={toggleChrome}
-              onDismiss={onClose}
-              onSwipeProgress={handleSwipeProgress}
-              renderCustomMedia={renderCustomMedia}
-              loadingCurrent={loadingCurrent}
-            />
-          )}
-        />
+        {/* Windowed 3-slide UI-thread horizontal pager */}
+        <Animated.View style={[styles.pagerLayer, pagerDismissStyle]} pointerEvents="box-none">
+          {visibleIndices.map((idx) => {
+            const item = items[idx];
+            if (!item) return null;
+            const isActive = idx === activeIndex;
+            const isNearActive = Math.abs(idx - activeIndex) <= 1;
+            const isCustom = Boolean(renderCustomMedia && (item.isVideo || item.isAudio || item.isUnsupported));
 
-        {/* Minimal gesture-first top bar (no zoom buttons, no arrows) */}
+            return (
+              <SlidePositioner
+                key={item.key}
+                index={idx}
+                slideWidth={slideWidth}
+                baseIndexSV={baseIndexSV}
+                dragX={dragX}
+              >
+                {isCustom ? (
+                  <CustomMediaSlide
+                    item={item}
+                    index={idx}
+                    slideWidth={slideWidth}
+                    slideHeight={slideHeight}
+                    isActive={isActive}
+                    isNearActive={isNearActive}
+                    bottomExclude={videoBottomExclude}
+                    itemCountSV={itemCountSV}
+                    baseIndexSV={baseIndexSV}
+                    dragX={dragX}
+                    dismissTy={dismissTy}
+                    isDismissing={isDismissing}
+                    backdropOpacity={backdropOpacity}
+                    chromeOpacity={chromeOpacity}
+                    chromeVisibleSV={chromeVisibleSV}
+                    onCommitIndex={commitIndex}
+                    onToggleChrome={toggleChrome}
+                    onDismiss={onClose}
+                    renderCustomMedia={renderCustomMedia!}
+                  />
+                ) : (
+                  <ZoomableImageSlide
+                    item={item}
+                    index={idx}
+                    slideWidth={slideWidth}
+                    slideHeight={slideHeight}
+                    isActive={isActive}
+                    itemCountSV={itemCountSV}
+                    baseIndexSV={baseIndexSV}
+                    dragX={dragX}
+                    dismissTy={dismissTy}
+                    isDismissing={isDismissing}
+                    backdropOpacity={backdropOpacity}
+                    chromeOpacity={chromeOpacity}
+                    chromeVisibleSV={chromeVisibleSV}
+                    onCommitIndex={commitIndex}
+                    onToggleChrome={toggleChrome}
+                    onDismiss={onClose}
+                    loadingCurrent={loadingCurrent}
+                  />
+                )}
+              </SlidePositioner>
+            );
+          })}
+        </Animated.View>
+
+        {/* Minimal gesture-first top bar (OUTSIDE every GestureDetector) */}
         <Animated.View
           pointerEvents={chromeVisible ? 'box-none' : 'none'}
           style={[styles.topOverlay, chromeStyle]}
         >
           <GradientScrim direction="top" height={insets.top + 88} maxOpacity={0.78} />
-          <View style={[styles.topBar, { paddingTop: insets.top + Spacing.two }]}>
+          <View style={[styles.topBar, { paddingTop: insets.top + Spacing.two }]} pointerEvents="box-none">
             <TouchableOpacity
               onPress={onClose}
               style={styles.iconBtn}
               hitSlop={10}
+              activeOpacity={0.7}
               accessibilityRole="button"
               accessibilityLabel="Close preview"
             >
               <AppIcon androidName="close" iosName="xmark" color={Colors.onMedia} size={22} />
             </TouchableOpacity>
 
-            <View style={styles.titleBlock}>
+            <View style={styles.titleBlock} pointerEvents="none">
               {activeItem?.title ? (
                 <Text style={styles.titleText} numberOfLines={1}>
                   {activeItem.title}
@@ -710,13 +1104,14 @@ export function MediaLightbox({
               </Text>
             </View>
 
-            <View style={styles.topRight}>
+            <View style={styles.topRight} pointerEvents="box-none">
               {activeItem && renderHeaderExtra ? renderHeaderExtra(activeItem, activeIndex) : null}
               {activeItem && onShare ? (
                 <TouchableOpacity
                   onPress={() => onShare(activeItem, activeIndex)}
                   style={styles.iconBtn}
                   hitSlop={8}
+                  activeOpacity={0.7}
                   accessibilityRole="button"
                   accessibilityLabel="Share"
                 >
@@ -728,6 +1123,7 @@ export function MediaLightbox({
                   onPress={() => onDownload(activeItem, activeIndex)}
                   style={styles.iconBtn}
                   hitSlop={8}
+                  activeOpacity={0.7}
                   accessibilityRole="button"
                   accessibilityLabel="Save to device"
                 >
@@ -738,7 +1134,7 @@ export function MediaLightbox({
           </View>
         </Animated.View>
 
-        {/* Bottom metadata / optional action bar */}
+        {/* Bottom metadata / optional action bar (OUTSIDE every GestureDetector) */}
         {activeItem && (activeItem.metaText || renderFooterExtra) ? (
           <Animated.View
             pointerEvents={chromeVisible ? 'box-none' : 'none'}
@@ -746,7 +1142,9 @@ export function MediaLightbox({
           >
             <GradientScrim direction="bottom" height={insets.bottom + 96} maxOpacity={0.78} />
             <View style={[styles.bottomBar, { paddingBottom: Math.max(insets.bottom, Spacing.three) + Spacing.two }]}>
-              {renderFooterExtra ? renderFooterExtra(activeItem, activeIndex) : (
+              {renderFooterExtra ? (
+                renderFooterExtra(activeItem, activeIndex)
+              ) : (
                 <Text style={styles.metaText} numberOfLines={1}>
                   {activeItem.metaText}
                 </Text>
@@ -762,20 +1160,44 @@ export function MediaLightbox({
 const styles = StyleSheet.create({
   root: {
     flex: 1,
+    overflow: 'hidden',
   },
   backdrop: {
     ...StyleSheet.absoluteFill,
     backgroundColor: Colors.mediaBg,
+  },
+  pagerLayer: {
+    ...StyleSheet.absoluteFill,
+  },
+  slideSlot: {
+    position: 'absolute',
+    top: 0,
+    bottom: 0,
+    left: 0,
   },
   slide: {
     alignItems: 'center',
     justifyContent: 'center',
     overflow: 'hidden',
   },
+  slideInner: {
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   slideCustom: {
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: Colors.mediaBg,
+  },
+  swipeOverlay: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    zIndex: 10,
+  },
+  swipeOverlayFull: {
+    ...StyleSheet.absoluteFill,
+    zIndex: 10,
   },
   fullMedia: {
     width: '100%',
@@ -812,7 +1234,8 @@ const styles = StyleSheet.create({
     top: 0,
     left: 0,
     right: 0,
-    zIndex: 20,
+    zIndex: 50,
+    elevation: 50,
   },
   topBar: {
     flexDirection: 'row',
@@ -822,10 +1245,10 @@ const styles = StyleSheet.create({
     paddingBottom: Spacing.three,
   },
   iconBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: 'rgba(255,255,255,0.14)',
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    backgroundColor: 'rgba(255,255,255,0.16)',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -857,7 +1280,8 @@ const styles = StyleSheet.create({
     bottom: 0,
     left: 0,
     right: 0,
-    zIndex: 20,
+    zIndex: 50,
+    elevation: 50,
   },
   bottomBar: {
     alignItems: 'center',

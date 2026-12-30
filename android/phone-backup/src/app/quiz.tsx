@@ -444,7 +444,6 @@ export default function QuizScreen() {
           </TouchableOpacity>
         </View>
       ) : currentItem ? (
-        <GestureDetector gesture={swipeGesture}>
         <View style={styles.gameArea}>
           <View style={styles.progressRow}>
             {items.map((_, i) => (
@@ -459,32 +458,34 @@ export default function QuizScreen() {
             ))}
           </View>
 
-          <View style={styles.imageWrap}>
-            {imageUrl ? (
-              <Image
-                key={imageUrl}
-                source={{ uri: imageUrl }}
-                style={styles.quizImage}
-                contentFit="cover"
-                transition={0}
-                cachePolicy="memory-disk"
-                onLoadStart={() => { setImgLoading(true); setImgError(false); }}
-                onLoad={() => setImgLoading(false)}
-                onError={() => { setImgLoading(false); setImgError(true); }}
-              />
-            ) : null}
-            {imgLoading && !imgError && (
-              <View style={styles.imageFallback} pointerEvents="none">
-                <ActivityIndicator size="large" color={colors.white} />
-              </View>
-            )}
-            {imgError && (
-              <View style={styles.imageFallback}>
-                <AppIcon androidName="broken_image" iosName="photo" color="rgba(255,255,255,0.65)" size={40} />
-                <Text style={styles.loadingText}>Could not load photo</Text>
-              </View>
-            )}
-          </View>
+          <GestureDetector gesture={swipeGesture}>
+            <View style={styles.imageWrap} collapsable={false}>
+              {imageUrl ? (
+                <Image
+                  key={imageUrl}
+                  source={{ uri: imageUrl }}
+                  style={styles.quizImage}
+                  contentFit="cover"
+                  transition={0}
+                  cachePolicy="memory-disk"
+                  onLoadStart={() => { setImgLoading(true); setImgError(false); }}
+                  onLoad={() => setImgLoading(false)}
+                  onError={() => { setImgLoading(false); setImgError(true); }}
+                />
+              ) : null}
+              {imgLoading && !imgError && (
+                <View style={styles.imageFallback} pointerEvents="none">
+                  <ActivityIndicator size="large" color={colors.white} />
+                </View>
+              )}
+              {imgError && (
+                <View style={styles.imageFallback}>
+                  <AppIcon androidName="broken_image" iosName="photo" color="rgba(255,255,255,0.65)" size={40} />
+                  <Text style={styles.loadingText}>Could not load photo</Text>
+                </View>
+              )}
+            </View>
+          </GestureDetector>
 
           <Text style={styles.prompt}>What year was this taken?</Text>
 
@@ -537,7 +538,6 @@ export default function QuizScreen() {
             );
           })()}
         </View>
-        </GestureDetector>
       ) : null}
 
       {sharing ? (
@@ -583,7 +583,7 @@ const createStyles = (colors: AppColors, insets: any) =>
       paddingBottom: Spacing.three,
     },
     closeBtn: {
-      width: 36, height: 36, borderRadius: 18,
+      width: 40, height: 40, borderRadius: 20,
       alignItems: 'center', justifyContent: 'center',
       backgroundColor: 'rgba(255,255,255,0.12)',
     },

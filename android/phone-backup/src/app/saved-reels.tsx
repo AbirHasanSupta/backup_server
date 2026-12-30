@@ -1082,7 +1082,7 @@ export default function SavedReelsScreen() {
           transparent={false}
           onRequestClose={() => setViewerIndex(null)}
         >
-          <GestureHandlerRootView style={s.modalContainer}>
+          <GestureHandlerRootView unstable_forceActive style={s.modalContainer}>
             <FlatList
               ref={viewerListRef}
               data={currentReels}

@@ -6,13 +6,13 @@ import {
   TouchableOpacity,
   ActivityIndicator,
   Modal,
-  Pressable,
   Alert,
   StatusBar,
   ScrollView,
   AppState,
   RefreshControl,
   BackHandler,
+  useWindowDimensions,
 } from 'react-native';
 import { Image } from 'expo-image';
 import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -169,6 +169,7 @@ function formatDayDate(day: DayMemory): string {
 export default function MemoriesScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const { width: winW } = useWindowDimensions();
   const { colors, isDark } = useAppTheme();
   const { showToast } = useToast();
   const styles = useMemo(() => createStyles(colors, insets), [colors, insets]);
@@ -194,6 +195,8 @@ export default function MemoriesScreen() {
   const [activeGroupIdx, setActiveGroupIdx] = useState<number | null>(null);
   const [activeItemIdx, setActiveItemIdx] = useState<number>(0);
   const [isPaused, setIsPaused] = useState<boolean>(false);
+  const [storyMuted, setStoryMuted] = useState<boolean>(false);
+  const [flashbackMuted, setFlashbackMuted] = useState<boolean>(false);
   const [savingItem, setSavingItem] = useState<boolean>(false);
   const [shareVisible, setShareVisible] = useState(false);
   const [shareItem, setShareItem] = useState<MemoryItem | null>(null);
@@ -396,10 +399,14 @@ export default function MemoriesScreen() {
     if (activeItemIdx < activeItems.length - 1) {
       setActiveItemIdx(idx => idx + 1);
       setProgressRatio(0);
+      setIsPaused(false);
+      holdPausedRef.current = false;
     } else {
       setActiveDayIdx(null);
       setActiveGroupIdx(null);
       setActiveItemIdx(0);
+      setIsPaused(false);
+      holdPausedRef.current = false;
     }
   }, [activeItemIdx, activeItems.length]);
 
@@ -407,6 +414,8 @@ export default function MemoriesScreen() {
     if (activeItemIdx > 0) {
       setActiveItemIdx(idx => idx - 1);
       setProgressRatio(0);
+      setIsPaused(false);
+      holdPausedRef.current = false;
     }
   }, [activeItemIdx]);
 
@@ -892,33 +901,46 @@ export default function MemoriesScreen() {
     }
   }, [shareItem, shareItems, shareKind, shareTitle, showToast]);
 
+  const storyDragX = useSharedValue(0);
   const storyDragY = useSharedValue(0);
+  const isDismissingStory = useSharedValue(false);
   const flashbackDragY = useSharedValue(0);
   const flashbackDragX = useSharedValue(0);
+  const isDismissingFlashback = useSharedValue(false);
+  const holdPausedRef = useRef(false);
 
   const dismissStory = useCallback(() => {
+    cancelAnimation(storyDragX);
     cancelAnimation(storyDragY);
+    storyDragX.value = 0;
     storyDragY.value = 0;
+    isDismissingStory.value = false;
+    holdPausedRef.current = false;
     hapticMedium();
     setActiveDayIdx(null);
     setActiveGroupIdx(null);
-  }, [storyDragY]);
+  }, [storyDragX, storyDragY, isDismissingStory]);
 
   const dismissFlashbackGesture = useCallback(() => {
     cancelAnimation(flashbackDragY);
     cancelAnimation(flashbackDragX);
     flashbackDragY.value = 0;
     flashbackDragX.value = 0;
+    isDismissingFlashback.value = false;
     hapticMedium();
     closeFlashback();
-  }, [closeFlashback, flashbackDragX, flashbackDragY]);
+  }, [closeFlashback, flashbackDragX, flashbackDragY, isDismissingFlashback]);
 
   useEffect(() => {
     if (activeDayIdx !== null) {
+      cancelAnimation(storyDragX);
       cancelAnimation(storyDragY);
+      storyDragX.value = 0;
       storyDragY.value = 0;
+      isDismissingStory.value = false;
+      holdPausedRef.current = false;
     }
-  }, [activeDayIdx, storyDragY]);
+  }, [activeDayIdx, storyDragX, storyDragY, isDismissingStory]);
 
   useEffect(() => {
     if (flashbackVisible) {
@@ -926,8 +948,9 @@ export default function MemoriesScreen() {
       cancelAnimation(flashbackDragX);
       flashbackDragY.value = 0;
       flashbackDragX.value = 0;
+      isDismissingFlashback.value = false;
     }
-  }, [flashbackVisible, flashbackDragX, flashbackDragY]);
+  }, [flashbackVisible, flashbackDragX, flashbackDragY, isDismissingFlashback]);
 
   const nextFlashbackGesture = useCallback(() => {
     if (!flashbackLoading) handleNextSurprise();
@@ -937,65 +960,182 @@ export default function MemoriesScreen() {
     if (!flashbackLoading) handlePrevSurprise();
   }, [flashbackLoading, handlePrevSurprise]);
 
-  // Live rubber-band swipe gestures for Flashback (left/right/down)
+  const storyAdvanceGesture = useCallback(() => {
+    hapticSelection();
+    advanceItem();
+  }, [advanceItem]);
+
+  const storyPrevGesture = useCallback(() => {
+    hapticSelection();
+    prevItem();
+  }, [prevItem]);
+
+  const storyTogglePauseGesture = useCallback(() => {
+    hapticLight();
+    setIsPaused((prev) => !prev);
+  }, []);
+
+  const storyHoldPauseStart = useCallback(() => {
+    holdPausedRef.current = true;
+    setIsPaused(true);
+  }, []);
+
+  const storyHoldPauseEnd = useCallback(() => {
+    if (holdPausedRef.current) {
+      holdPausedRef.current = false;
+      setIsPaused(false);
+    }
+  }, []);
+
+  const handleStoryTap = useCallback(
+    (x: number) => {
+      const w = Math.max(1, winW);
+      if (x < w * 0.3) {
+        storyPrevGesture();
+      } else if (x > w * 0.7) {
+        storyAdvanceGesture();
+      } else {
+        storyTogglePauseGesture();
+      }
+    },
+    [winW, storyPrevGesture, storyAdvanceGesture, storyTogglePauseGesture],
+  );
+
+  // Live rubber-band swipe gestures for Flashback:
+  // Swipe LEFT -> next surprise, Swipe RIGHT -> previous surprise, Swipe DOWN -> dismiss
   const flashbackGesture = useMemo(
     () =>
       Gesture.Pan()
-        .activeOffsetX([-20, 20])
-        .activeOffsetY([20, 9999])
+        .minDistance(10)
         .onUpdate((e) => {
-          if (e.translationY > 0 && Math.abs(e.translationY) > Math.abs(e.translationX)) {
+          'worklet';
+          const absX = Math.abs(e.translationX);
+          const absY = Math.abs(e.translationY);
+          if (e.translationY > 0 && absY > absX) {
             flashbackDragY.value = e.translationY;
             flashbackDragX.value = 0;
-          } else {
-            flashbackDragX.value = e.translationX * 0.25;
+          } else if (absX > absY) {
+            flashbackDragX.value = e.translationX * 0.32;
             flashbackDragY.value = 0;
           }
         })
         .onEnd((e) => {
-          if (e.translationY > 90 && Math.abs(e.translationY) > Math.abs(e.translationX)) {
-            flashbackDragY.value = withTiming(500, { duration: 160 }, (finished) => {
+          'worklet';
+          const absX = Math.abs(e.translationX);
+          const absY = Math.abs(e.translationY);
+          if ((e.translationY > 90 || (e.translationY > 40 && e.velocityY > 550)) && absY > absX) {
+            isDismissingFlashback.value = true;
+            flashbackDragY.value = withTiming(500, { duration: 170 }, (finished) => {
               if (finished) runOnJS(dismissFlashbackGesture)();
+              else isDismissingFlashback.value = false;
             });
-          } else if (e.translationX > 60 && Math.abs(e.translationX) > Math.abs(e.translationY)) {
+          } else if ((e.translationX < -55 || e.velocityX < -420) && absX > absY) {
             flashbackDragX.value = withSpring(0, { damping: 18, stiffness: 220 });
             runOnJS(nextFlashbackGesture)();
-          } else if (e.translationX < -60 && Math.abs(e.translationX) > Math.abs(e.translationY)) {
+          } else if ((e.translationX > 55 || e.velocityX > 420) && absX > absY) {
             flashbackDragX.value = withSpring(0, { damping: 18, stiffness: 220 });
             runOnJS(prevFlashbackGesture)();
           } else {
             flashbackDragY.value = withSpring(0, { damping: 18, stiffness: 220 });
             flashbackDragX.value = withSpring(0, { damping: 18, stiffness: 220 });
           }
-        }),
-    [dismissFlashbackGesture, flashbackDragX, flashbackDragY, nextFlashbackGesture, prevFlashbackGesture],
-  );
-
-  // Live rubber-band swipe-down-to-dismiss for Story Viewer
-  const storyGesture = useMemo(
-    () =>
-      Gesture.Pan()
-        .activeOffsetY([24, 9999])
-        .failOffsetX([-28, 28])
-        .onUpdate((e) => {
-          storyDragY.value = Math.max(0, e.translationY);
         })
-        .onEnd((e) => {
-          if (e.translationY > 90) {
-            storyDragY.value = withTiming(520, { duration: 160 }, (finished) => {
-              if (finished) runOnJS(dismissStory)();
-            });
-          } else {
-            storyDragY.value = withSpring(0, { damping: 18, stiffness: 240 });
+        .onFinalize(() => {
+          'worklet';
+          if (!isDismissingFlashback.value && (flashbackDragX.value !== 0 || flashbackDragY.value !== 0)) {
+            flashbackDragY.value = withSpring(0, { damping: 18, stiffness: 220 });
+            flashbackDragX.value = withSpring(0, { damping: 18, stiffness: 220 });
           }
         }),
-    [dismissStory, storyDragY],
+    [dismissFlashbackGesture, flashbackDragX, flashbackDragY, isDismissingFlashback, nextFlashbackGesture, prevFlashbackGesture],
   );
+
+  // Unified gesture-handler controls for Story Viewer (no RN Pressable fighting GestureDetector):
+  // - Swipe LEFT -> next memory, Swipe RIGHT -> previous memory, Swipe DOWN -> dismiss
+  // - Tap left 30% -> prev, Tap right 30% -> next, Tap center 40% -> toggle pause
+  // - Long press -> hold to pause, release to resume
+  const storyGesture = useMemo(() => {
+    const pan = Gesture.Pan()
+      .minDistance(12)
+      .onUpdate((e) => {
+        'worklet';
+        const absX = Math.abs(e.translationX);
+        const absY = Math.abs(e.translationY);
+        if (e.translationY > 0 && absY > absX) {
+          storyDragY.value = e.translationY;
+          storyDragX.value = 0;
+        } else if (absX > absY) {
+          storyDragX.value = e.translationX * 0.3;
+          storyDragY.value = 0;
+        }
+      })
+      .onEnd((e) => {
+        'worklet';
+        const absX = Math.abs(e.translationX);
+        const absY = Math.abs(e.translationY);
+        if ((e.translationY > 90 || (e.translationY > 40 && e.velocityY > 550)) && absY > absX) {
+          isDismissingStory.value = true;
+          storyDragY.value = withTiming(520, { duration: 170 }, (finished) => {
+            if (finished) runOnJS(dismissStory)();
+            else isDismissingStory.value = false;
+          });
+        } else if ((e.translationX < -55 || e.velocityX < -420) && absX > absY) {
+          storyDragX.value = withSpring(0, { damping: 20, stiffness: 260 });
+          runOnJS(storyAdvanceGesture)();
+        } else if ((e.translationX > 55 || e.velocityX > 420) && absX > absY) {
+          storyDragX.value = withSpring(0, { damping: 20, stiffness: 260 });
+          runOnJS(storyPrevGesture)();
+        } else {
+          storyDragY.value = withSpring(0, { damping: 18, stiffness: 240 });
+          storyDragX.value = withSpring(0, { damping: 18, stiffness: 240 });
+        }
+      })
+      .onFinalize(() => {
+        'worklet';
+        if (!isDismissingStory.value && (storyDragX.value !== 0 || storyDragY.value !== 0)) {
+          storyDragY.value = withSpring(0, { damping: 18, stiffness: 240 });
+          storyDragX.value = withSpring(0, { damping: 18, stiffness: 240 });
+        }
+      });
+
+    const longPress = Gesture.LongPress()
+      .minDuration(220)
+      .onStart(() => {
+        'worklet';
+        runOnJS(storyHoldPauseStart)();
+      })
+      .onFinalize(() => {
+        'worklet';
+        runOnJS(storyHoldPauseEnd)();
+      });
+
+    const tap = Gesture.Tap()
+      .maxDuration(250)
+      .maxDistance(14)
+      .onEnd((e, success) => {
+        'worklet';
+        if (!success) return;
+        runOnJS(handleStoryTap)(e.x);
+      });
+
+    return Gesture.Race(pan, longPress, tap);
+  }, [
+    dismissStory,
+    storyDragX,
+    storyDragY,
+    isDismissingStory,
+    storyAdvanceGesture,
+    storyPrevGesture,
+    storyHoldPauseStart,
+    storyHoldPauseEnd,
+    handleStoryTap,
+  ]);
 
   const storyDragStyle = useAnimatedStyle(() => {
     const progress = Math.min(1, storyDragY.value / 400);
     return {
       transform: [
+        { translateX: storyDragX.value },
         { translateY: storyDragY.value },
         { scale: 1 - progress * 0.1 },
       ],
@@ -1347,56 +1487,32 @@ export default function MemoriesScreen() {
           animationType="fade"
           onRequestClose={dismissStory}
         >
-          <GestureHandlerRootView style={{ flex: 1, backgroundColor: Colors.mediaBg }}>
-          <GestureDetector gesture={storyGesture}>
-          <Animated.View style={[styles.storyContainer, storyDragStyle]}>
+          <GestureHandlerRootView unstable_forceActive style={{ flex: 1, backgroundColor: Colors.mediaBg }}>
             <StatusBar barStyle="light-content" />
 
-            {/* Story Media Display */}
-            {currentItem.is_video ? (
-              <StoryVideoPlayer
-                uri={getMediaUrl(currentItem)}
-                isPaused={isPaused || shareVisible}
-                onEnded={advanceItem}
-                onProgressRatio={setProgressRatio}
-                styles={styles}
-              />
-            ) : (
-              <Image
-                source={{ uri: getMediaUrl(currentItem) }}
-                style={styles.storyMedia}
-                contentFit="contain"
-              />
-            )}
-
-            {/* Touch Areas: Left (Prev), Right (Next), Center Hold (Pause) */}
-            <View style={styles.touchAreaContainer}>
-              <Pressable
-                style={styles.touchLeft}
-                onPress={() => {
-                  hapticSelection();
-                  prevItem();
-                }}
-                accessibilityRole="button"
-                accessibilityLabel="Previous story item"
-              />
-              <Pressable
-                style={styles.touchCenter}
-                onPressIn={() => setIsPaused(true)}
-                onPressOut={() => setIsPaused(false)}
-                accessibilityRole="button"
-                accessibilityLabel="Hold to pause story"
-              />
-              <Pressable
-                style={styles.touchRight}
-                onPress={() => {
-                  hapticSelection();
-                  advanceItem();
-                }}
-                accessibilityRole="button"
-                accessibilityLabel="Next story item"
-              />
-            </View>
+            {/* Untransformed GestureDetector wrapping ONLY the media layer */}
+            <GestureDetector gesture={storyGesture}>
+              <View style={styles.storyContainer} collapsable={false}>
+                <Animated.View style={[styles.storyMediaWrap, storyDragStyle]}>
+                  {currentItem.is_video ? (
+                    <StoryVideoPlayer
+                      uri={getMediaUrl(currentItem)}
+                      isPaused={isPaused || shareVisible}
+                      muted={storyMuted}
+                      onEnded={advanceItem}
+                      onProgressRatio={setProgressRatio}
+                      styles={styles}
+                    />
+                  ) : (
+                    <Image
+                      source={{ uri: getMediaUrl(currentItem) }}
+                      style={styles.storyMedia}
+                      contentFit="contain"
+                    />
+                  )}
+                </Animated.View>
+              </View>
+            </GestureDetector>
 
             {/* Pause visual indicator */}
             {isPaused && (
@@ -1406,10 +1522,10 @@ export default function MemoriesScreen() {
               </View>
             )}
 
-            {/* Top Bar: Progress Segments + Close Button */}
-            <View style={[styles.storyTopBar, { paddingTop: Math.max(insets.top, 16) }]}>
+            {/* Top Bar: Progress Segments + Close Button (OUTSIDE GestureDetector) */}
+            <View style={[styles.storyTopBar, { paddingTop: Math.max(insets.top, 16) }]} pointerEvents="box-none">
               <GradientScrim direction="top" height={Math.max(insets.top, 16) + 112} maxOpacity={0.78} />
-              <View style={styles.segmentContainer}>
+              <View style={styles.segmentContainer} pointerEvents="none">
                 {activeItems.map((it, idx) => {
                   let fill = 0;
                   if (idx < activeItemIdx) fill = 1;
@@ -1423,8 +1539,8 @@ export default function MemoriesScreen() {
                 })}
               </View>
 
-              <View style={styles.storyHeaderRow}>
-                <View style={styles.storyHeaderInfo}>
+              <View style={styles.storyHeaderRow} pointerEvents="box-none">
+                <View style={styles.storyHeaderInfo} pointerEvents="none">
                   {!activeDay.is_today && (
                     <View style={styles.storyDayPill}>
                       <Text style={styles.storyDayPillText}>{formatDayLabel(activeDay)}</Text>
@@ -1444,21 +1560,45 @@ export default function MemoriesScreen() {
                     hapticLight();
                     dismissStory();
                   }}
+                  activeOpacity={0.7}
                   hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
                   accessibilityRole="button"
                   accessibilityLabel="Close memory story"
                 >
-                  <AppIcon androidName="close" iosName="xmark" color={Colors.onMedia} size={24} />
+                  <AppIcon androidName="close" iosName="xmark" color={Colors.onMedia} size={22} />
                 </TouchableOpacity>
               </View>
             </View>
 
-            {/* Bottom Action Row: Share / Save to Device */}
-            <View style={[styles.storyBottomBar, { paddingBottom: Math.max(insets.bottom, 20) }]}>
+            {/* Mute Button for Story Videos (OUTSIDE GestureDetector) */}
+            {currentItem.is_video && (
+              <TouchableOpacity
+                style={styles.rewindMuteBtn}
+                onPress={() => {
+                  hapticLight();
+                  setStoryMuted((prev) => !prev);
+                }}
+                activeOpacity={0.7}
+                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                accessibilityRole="button"
+                accessibilityLabel={storyMuted ? 'Unmute story video' : 'Mute story video'}
+              >
+                <AppIcon
+                  androidName={storyMuted ? 'volume_off' : 'volume_up'}
+                  iosName={storyMuted ? 'speaker.slash.fill' : 'speaker.wave.2.fill'}
+                  color={Colors.onMedia}
+                  size={20}
+                />
+              </TouchableOpacity>
+            )}
+
+            {/* Bottom Action Row: Share / Save to Device (OUTSIDE GestureDetector) */}
+            <View style={[styles.storyBottomBar, { paddingBottom: Math.max(insets.bottom, 20) }]} pointerEvents="box-none">
               <GradientScrim direction="bottom" height={Math.max(insets.bottom, 20) + 96} maxOpacity={0.78} />
               <TouchableOpacity
                 style={styles.saveBtn}
                 onPress={() => { setShareItem(currentItem); setShareItems([]); setShareKind('memory'); setShareTitle(activeDay ? formatDayLabel(activeDay) : 'A memory'); setShareVisible(true); }}
+                activeOpacity={0.75}
                 accessibilityRole="button"
                 accessibilityLabel="Share memory to feed"
               >
@@ -1469,6 +1609,7 @@ export default function MemoriesScreen() {
                 style={styles.saveBtn}
                 onPress={() => handleSaveItem(currentItem)}
                 disabled={savingItem}
+                activeOpacity={0.75}
                 accessibilityRole="button"
                 accessibilityLabel="Save memory to device gallery"
               >
@@ -1482,8 +1623,6 @@ export default function MemoriesScreen() {
                 )}
               </TouchableOpacity>
             </View>
-          </Animated.View>
-          </GestureDetector>
           </GestureHandlerRootView>
         </Modal>
       )}
@@ -1495,9 +1634,7 @@ export default function MemoriesScreen() {
         animationType="fade"
         onRequestClose={closeFlashback}
       >
-        <GestureHandlerRootView style={{ flex: 1, backgroundColor: Colors.mediaBg }}>
-        <GestureDetector gesture={flashbackGesture}>
-        <Animated.View style={[styles.storyContainer, flashbackDragStyle]}>
+        <GestureHandlerRootView unstable_forceActive style={{ flex: 1, backgroundColor: Colors.mediaBg }}>
           <StatusBar barStyle="light-content" />
 
           {flashbackLoading ? (
@@ -1507,10 +1644,12 @@ export default function MemoriesScreen() {
               <TouchableOpacity
                 style={[styles.closeBtn, { marginTop: Spacing.six }]}
                 onPress={closeFlashback}
+                activeOpacity={0.7}
+                hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
                 accessibilityRole="button"
                 accessibilityLabel="Close flashback"
               >
-                <AppIcon androidName="close" iosName="xmark" color={Colors.onMedia} size={24} />
+                <AppIcon androidName="close" iosName="xmark" color={Colors.onMedia} size={22} />
               </TouchableOpacity>
             </View>
           ) : flashbackError || !flashbackItem ? (
@@ -1522,33 +1661,45 @@ export default function MemoriesScreen() {
               <TouchableOpacity
                 style={[styles.closeBtn, { marginTop: Spacing.six }]}
                 onPress={closeFlashback}
+                activeOpacity={0.7}
+                hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
                 accessibilityRole="button"
                 accessibilityLabel="Close flashback"
               >
-                <AppIcon androidName="close" iosName="xmark" color={Colors.onMedia} size={24} />
+                <AppIcon androidName="close" iosName="xmark" color={Colors.onMedia} size={22} />
               </TouchableOpacity>
             </View>
           ) : (
             <>
-              {flashbackItem.is_video ? (
-                <StoryVideoPlayer
-                  uri={getMediaUrl(flashbackItem)}
-                  isPaused={shareVisible}
-                  onEnded={() => {}}
-                  onProgressRatio={() => {}}
-                  styles={styles}
-                />
-              ) : (
-                <Image
-                  source={{ uri: getMediaUrl(flashbackItem) }}
-                  style={styles.storyMedia}
-                  contentFit="contain"
-                />
-              )}
+              {/* Untransformed GestureDetector wrapping ONLY the media layer */}
+              <GestureDetector gesture={flashbackGesture}>
+                <View style={styles.storyContainer} collapsable={false}>
+                  <Animated.View style={[styles.storyMediaWrap, flashbackDragStyle]}>
+                    {flashbackItem.is_video ? (
+                      <StoryVideoPlayer
+                        uri={getMediaUrl(flashbackItem)}
+                        isPaused={shareVisible}
+                        muted={flashbackMuted}
+                        onEnded={() => {}}
+                        onProgressRatio={() => {}}
+                        styles={styles}
+                      />
+                    ) : (
+                      <Image
+                        source={{ uri: getMediaUrl(flashbackItem) }}
+                        style={styles.storyMedia}
+                        contentFit="contain"
+                      />
+                    )}
+                  </Animated.View>
+                </View>
+              </GestureDetector>
 
-              <View style={[styles.storyTopBar, { paddingTop: Math.max(insets.top, 16) }]}>
-                <View style={styles.storyHeaderRow}>
-                  <View style={styles.storyHeaderInfo}>
+              {/* Top Bar (OUTSIDE GestureDetector) */}
+              <View style={[styles.storyTopBar, { paddingTop: Math.max(insets.top, 16) }]} pointerEvents="box-none">
+                <GradientScrim direction="top" height={Math.max(insets.top, 16) + 96} maxOpacity={0.75} />
+                <View style={styles.storyHeaderRow} pointerEvents="box-none">
+                  <View style={styles.storyHeaderInfo} pointerEvents="none">
                     <View style={styles.storyDayPill}>
                       <Text style={styles.storyDayPillText}>
                         {flashbackHistory.length > 1
@@ -1571,22 +1722,48 @@ export default function MemoriesScreen() {
                       hapticLight();
                       closeFlashback();
                     }}
+                    activeOpacity={0.7}
                     hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
                     accessibilityRole="button"
                     accessibilityLabel="Close flashback"
                   >
-                    <AppIcon androidName="close" iosName="xmark" color={Colors.onMedia} size={24} />
+                    <AppIcon androidName="close" iosName="xmark" color={Colors.onMedia} size={22} />
                   </TouchableOpacity>
                 </View>
               </View>
 
-              <View style={[styles.storyBottomBar, { paddingBottom: Math.max(insets.bottom, 20) }]}>
+              {/* Mute Button for Flashback Videos (OUTSIDE GestureDetector) */}
+              {flashbackItem.is_video && (
+                <TouchableOpacity
+                  style={styles.rewindMuteBtn}
+                  onPress={() => {
+                    hapticLight();
+                    setFlashbackMuted((prev) => !prev);
+                  }}
+                  activeOpacity={0.7}
+                  hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                  accessibilityRole="button"
+                  accessibilityLabel={flashbackMuted ? 'Unmute flashback video' : 'Mute flashback video'}
+                >
+                  <AppIcon
+                    androidName={flashbackMuted ? 'volume_off' : 'volume_up'}
+                    iosName={flashbackMuted ? 'speaker.slash.fill' : 'speaker.wave.2.fill'}
+                    color={Colors.onMedia}
+                    size={20}
+                  />
+                </TouchableOpacity>
+              )}
+
+              {/* Bottom Bar (OUTSIDE GestureDetector) */}
+              <View style={[styles.storyBottomBar, { paddingBottom: Math.max(insets.bottom, 20) }]} pointerEvents="box-none">
+                <GradientScrim direction="bottom" height={Math.max(insets.bottom, 20) + 92} maxOpacity={0.75} />
                 {flashbackIndex > 0 && (
                   <TouchableOpacity
                     style={styles.flashbackIconBtn}
                     onPress={handlePrevSurprise}
                     disabled={flashbackLoading}
                     activeOpacity={0.8}
+                    accessibilityRole="button"
                     accessibilityLabel="Previous"
                   >
                     <AppIcon androidName="arrow_back" iosName="arrow.left" color={Colors.onMedia} size={20} />
@@ -1597,6 +1774,7 @@ export default function MemoriesScreen() {
                   onPress={handleNextSurprise}
                   disabled={flashbackLoading}
                   activeOpacity={0.8}
+                  accessibilityRole="button"
                   accessibilityLabel="Next surprise"
                 >
                   <AppIcon androidName="shuffle" iosName="shuffle" color={Colors.onMedia} size={20} />
@@ -1604,6 +1782,8 @@ export default function MemoriesScreen() {
                 <TouchableOpacity
                   style={styles.flashbackIconBtn}
                   onPress={() => { setShareItem(flashbackItem); setShareItems([]); setShareKind('flashback'); setShareTitle(flashbackItem?.capture_time ? formatCaptureDate(flashbackItem.capture_time) : 'A flashback'); setShareVisible(true); }}
+                  activeOpacity={0.8}
+                  accessibilityRole="button"
                   accessibilityLabel="Share to feed"
                 >
                   <AppIcon androidName="share" iosName="square.and.arrow.up" color={Colors.onMedia} size={20} />
@@ -1612,6 +1792,8 @@ export default function MemoriesScreen() {
                   style={styles.flashbackIconBtn}
                   onPress={handleSaveFlashback}
                   disabled={flashbackSaving}
+                  activeOpacity={0.8}
+                  accessibilityRole="button"
                   accessibilityLabel="Save to device"
                 >
                   {flashbackSaving ? (
@@ -1623,8 +1805,6 @@ export default function MemoriesScreen() {
               </View>
             </>
           )}
-        </Animated.View>
-        </GestureDetector>
         </GestureHandlerRootView>
       </Modal>
 
@@ -1984,12 +2164,14 @@ function safeMediaCall(fn: () => void): void {
 function StoryVideoPlayer({
   uri,
   isPaused,
+  muted,
   onEnded,
   onProgressRatio,
   styles,
 }: {
   uri: string;
   isPaused: boolean;
+  muted: boolean;
   onEnded: () => void;
   onProgressRatio: (r: number) => void;
   styles: any;
@@ -2007,6 +2189,7 @@ function StoryVideoPlayer({
     <NativeStoryVideoPlayer
       uri={uri}
       isPaused={isPaused}
+      muted={muted}
       onEnded={onEnded}
       onProgressRatio={onProgressRatio}
       videoModule={expoVideoModule}
@@ -2018,6 +2201,7 @@ function StoryVideoPlayer({
 function NativeStoryVideoPlayer({
   uri,
   isPaused,
+  muted,
   onEnded,
   onProgressRatio,
   videoModule,
@@ -2025,12 +2209,12 @@ function NativeStoryVideoPlayer({
 }: {
   uri: string;
   isPaused: boolean;
+  muted: boolean;
   onEnded: () => void;
   onProgressRatio: (r: number) => void;
   videoModule: ExpoVideoModule;
   styles: any;
 }) {
-  const [muted, setMuted] = useState(false);
   const source = useMemo<VideoSource>(
     () => ({
       uri,
@@ -2042,21 +2226,16 @@ function NativeStoryVideoPlayer({
 
   const player = videoModule.useVideoPlayer(source, p => {
     p.loop = false;
-    p.muted = false;
+    p.muted = muted;
     p.volume = 1;
     safeMediaCall(() => p.play());
   });
 
-  const toggleMute = useCallback(() => {
-    setMuted((prev) => {
-      const next = !prev;
-      safeMediaCall(() => {
-        player.muted = next;
-      });
-      hapticLight();
-      return next;
+  useEffect(() => {
+    safeMediaCall(() => {
+      player.muted = muted;
     });
-  }, [player]);
+  }, [muted, player]);
 
   useEffect(() => {
     if (isPaused) {
@@ -2104,20 +2283,6 @@ function NativeStoryVideoPlayer({
         contentFit="contain"
         surfaceType="textureView"
       />
-      <TouchableOpacity
-        style={styles.rewindMuteBtn}
-        onPress={toggleMute}
-        hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-        accessibilityRole="button"
-        accessibilityLabel={muted ? 'Unmute story video' : 'Mute story video'}
-      >
-        <AppIcon
-          androidName={muted ? 'volume_off' : 'volume_up'}
-          iosName={muted ? 'speaker.slash.fill' : 'speaker.wave.2.fill'}
-          color={Colors.onMedia}
-          size={20}
-        />
-      </TouchableOpacity>
     </View>
   );
 }
@@ -2528,6 +2693,7 @@ const createStyles = (colors: AppColors, insets: any) =>
 
     /* Story Modal Styles */
     storyContainer: { flex: 1, backgroundColor: Colors.mediaBg, alignItems: 'center', justifyContent: 'center' },
+    storyMediaWrap: { flex: 1, width: '100%', height: '100%', alignItems: 'center', justifyContent: 'center' },
     storyMedia: { flex: 1, width: '100%', height: '100%' },
     touchAreaContainer: {
       ...StyleSheet.absoluteFill,
@@ -2543,8 +2709,8 @@ const createStyles = (colors: AppColors, insets: any) =>
       top: 0,
       left: 0,
       right: 0,
-      zIndex: 20,
-      elevation: 20,
+      zIndex: 40,
+      elevation: 40,
       paddingHorizontal: Spacing.four,
     },
     pausedPill: {
@@ -2608,12 +2774,14 @@ const createStyles = (colors: AppColors, insets: any) =>
       borderColor: 'rgba(255,255,255,0.3)',
     },
     closeBtn: {
-      width: 36,
-      height: 36,
-      borderRadius: 18,
-      backgroundColor: 'rgba(0,0,0,0.5)',
+      width: 42,
+      height: 42,
+      borderRadius: 21,
+      backgroundColor: 'rgba(0,0,0,0.52)',
       alignItems: 'center',
       justifyContent: 'center',
+      zIndex: 50,
+      elevation: 50,
     },
 
     storyBottomBar: {
@@ -2621,8 +2789,8 @@ const createStyles = (colors: AppColors, insets: any) =>
       bottom: 0,
       left: 0,
       right: 0,
-      zIndex: 20,
-      elevation: 20,
+      zIndex: 40,
+      elevation: 40,
       paddingHorizontal: Spacing.five,
       paddingTop: Spacing.three,
       flexDirection: 'row',
@@ -2661,15 +2829,16 @@ const createStyles = (colors: AppColors, insets: any) =>
       position: 'absolute',
       right: Spacing.four,
       bottom: Math.max(insets.bottom, 20) + 74,
-      width: 40,
-      height: 40,
-      borderRadius: 20,
-      backgroundColor: 'rgba(0,0,0,0.48)',
+      width: 42,
+      height: 42,
+      borderRadius: 21,
+      backgroundColor: 'rgba(0,0,0,0.52)',
       borderWidth: 1,
-      borderColor: 'rgba(255,255,255,0.2)',
+      borderColor: 'rgba(255,255,255,0.25)',
       alignItems: 'center',
       justifyContent: 'center',
-      zIndex: 25,
+      zIndex: 45,
+      elevation: 45,
     },
     videoFallbackContainer: { flex: 1, alignItems: 'center', justifyContent: 'center' },
     videoFallbackText: { color: Colors.onMedia, fontSize: TextScale.sm, marginTop: Spacing.two, fontWeight: '600' },

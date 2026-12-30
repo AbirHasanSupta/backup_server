@@ -1,17 +1,13 @@
-import React, { useCallback, useMemo } from 'react';
-import { ViewStyle, StyleProp } from 'react-native';
+import React, { useCallback } from 'react';
+import { Pressable, ViewStyle, StyleProp } from 'react-native';
 import Animated, {
   useSharedValue,
   useAnimatedStyle,
   useReducedMotion,
   withSpring,
   interpolate,
-  runOnJS,
 } from 'react-native-reanimated';
-import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { hapticLight, hapticLongPress } from '@/utils/haptics';
-
- 
 
 interface AnimatedPressableProps {
   children?: React.ReactNode;
@@ -31,6 +27,7 @@ interface AnimatedPressableProps {
 }
 
 const SPRING_CONFIG = { damping: 15, stiffness: 400, mass: 0.5 };
+const AnimatedRNPressable = Animated.createAnimatedComponent(Pressable);
 
 export function AnimatedPressable({
   children,
@@ -51,74 +48,55 @@ export function AnimatedPressable({
   const reducedMotion = useReducedMotion();
   const pressed = useSharedValue(0);
 
-  const invokePress = useCallback(() => {
+  const handlePressIn = useCallback(() => {
+    pressed.value = withSpring(1, SPRING_CONFIG);
+  }, [pressed]);
+
+  const handlePressOut = useCallback(() => {
+    pressed.value = withSpring(0, SPRING_CONFIG);
+  }, [pressed]);
+
+  const handlePress = useCallback(() => {
     if (haptic) hapticLight();
     onPress?.();
   }, [haptic, onPress]);
 
-  const invokeLongPress = useCallback(() => {
+  const handleLongPress = useCallback(() => {
+    if (!onLongPress) return;
     hapticLongPress();
-    onLongPress?.();
+    onLongPress();
   }, [onLongPress]);
-
-  const gesture = useMemo(() => {
-    const tap = Gesture.Tap()
-      .enabled(!disabled)
-      .hitSlop(hitSlop)
-      .onBegin(() => {
-        pressed.value = withSpring(1, SPRING_CONFIG);
-      })
-      .onEnd(() => {
-        runOnJS(invokePress)();
-      })
-      .onFinalize(() => {
-        pressed.value = withSpring(0, SPRING_CONFIG);
-      });
-
-    if (!onLongPress) {
-      return tap;
-    }
-
-    const longPress = Gesture.LongPress()
-      .enabled(!disabled)
-      .hitSlop(hitSlop)
-      .minDuration(delayLongPress)
-      .onStart(() => {
-        pressed.value = withSpring(1, SPRING_CONFIG);
-        runOnJS(invokeLongPress)();
-      })
-      .onFinalize(() => {
-        pressed.value = withSpring(0, SPRING_CONFIG);
-      });
-
-    return Gesture.Race(longPress, tap);
-  }, [disabled, delayLongPress, hitSlop, invokePress, invokeLongPress, onLongPress, pressed]);
 
   const animatedStyle = useAnimatedStyle(() => ({
     transform: [
       { scale: reducedMotion ? 1 : interpolate(pressed.value, [0, 1], [1, scaleDown]) },
     ],
-    opacity: interpolate(pressed.value, [0, 1], [1, 0.85]),
+    opacity: disabled ? 0.45 : interpolate(pressed.value, [0, 1], [1, 0.85]),
   }));
 
   return (
-    <GestureDetector gesture={gesture}>
-      <Animated.View
-        nativeID={id}
-        testID={id}
-        style={[style, animatedStyle, disabled && { opacity: 0.45 }]}
-        accessible
-        accessibilityLabel={accessibilityLabel}
-        accessibilityHint={accessibilityHint}
-        accessibilityRole={accessibilityRole}
-        accessibilityState={
-          accessibilitySelected !== undefined
-            ? { disabled, selected: accessibilitySelected }
-            : { disabled }
-        }
-      >
-        {children}
-      </Animated.View>
-    </GestureDetector>
+    <AnimatedRNPressable
+      nativeID={id}
+      testID={id}
+      onPress={handlePress}
+      onLongPress={onLongPress ? handleLongPress : undefined}
+      onPressIn={handlePressIn}
+      onPressOut={handlePressOut}
+      delayLongPress={delayLongPress}
+      disabled={disabled}
+      hitSlop={hitSlop > 0 ? hitSlop : undefined}
+      accessible
+      accessibilityLabel={accessibilityLabel}
+      accessibilityHint={accessibilityHint}
+      accessibilityRole={accessibilityRole}
+      accessibilityState={
+        accessibilitySelected !== undefined
+          ? { disabled, selected: accessibilitySelected }
+          : { disabled }
+      }
+      style={[style, animatedStyle]}
+    >
+      {children}
+    </AnimatedRNPressable>
   );
 }

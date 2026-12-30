@@ -111,6 +111,7 @@ export function AlbumDetailModal({
           <TouchableOpacity
             style={[styles.iconBtn, { backgroundColor: colors.surfaceSoft }]}
             onPress={onClose}
+            hitSlop={10}
             accessibilityRole="button"
             accessibilityLabel="Close"
           >
@@ -264,11 +265,13 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
   iconBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
     alignItems: 'center',
     justifyContent: 'center',
+    zIndex: 10,
+    elevation: 10,
   },
   headerCenter: {
     flex: 1,

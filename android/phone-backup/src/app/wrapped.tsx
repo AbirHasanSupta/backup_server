@@ -304,6 +304,7 @@ export default function WrappedScreen() {
             keyExtractor={(s) => s.key}
             horizontal
             pagingEnabled
+            directionalLockEnabled
             showsHorizontalScrollIndicator={false}
             getItemLayout={(_, index) => ({ length: windowWidth, offset: windowWidth * index, index })}
             onMomentumScrollEnd={(e) => {
