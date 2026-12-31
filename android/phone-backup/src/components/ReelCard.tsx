@@ -28,7 +28,6 @@ import {
   isExpoVideoAvailable,
   reelProgressStyles,
 } from '@/components/ReelVideoPlayer';
-import { GradientScrim } from '@/components/ui';
 import { Colors, Radius, Spacing, TextScale } from '@/constants/theme';
 import {
   hapticLight,
@@ -718,15 +717,7 @@ function ReelCardBase<T extends ReelCardItem>({
         />
       ) : null}
 
-      {/* Top & bottom gradient scrims for readability over bright video */}
-      <GradientScrim
-        direction="top"
-        height={showViewerTopBar ? insets.top + 84 : insets.top + 82}
-        maxOpacity={0.58}
-      />
-      <GradientScrim direction="bottom" height={240} maxOpacity={0.82} />
-
-      {/* Full transparent touch receiver overlay */}
+      {/* Full transparent touch receiver overlay (no vignette/scrim so video colors stay accurate) */}
       <Pressable
         style={StyleSheet.absoluteFill}
         onPress={handlePress}
@@ -1289,9 +1280,7 @@ const styles = StyleSheet.create({
     height: REEL_SEEK_DOCK_HEIGHT,
     paddingHorizontal: 12,
     justifyContent: 'center',
-    backgroundColor: 'rgba(0, 0, 0, 0.28)',
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: 'rgba(255, 255, 255, 0.18)',
+    backgroundColor: 'transparent',
     zIndex: 45,
     elevation: 45,
   },
