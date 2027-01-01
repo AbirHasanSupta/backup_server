@@ -1,5 +1,5 @@
 import React, { useState, useCallback, useMemo, useRef } from 'react';
-import { View, Text, FlatList, StyleSheet, StatusBar, RefreshControl, TouchableOpacity, BackHandler } from 'react-native';
+import { View, Text, FlatList, StyleSheet, StatusBar, RefreshControl, TouchableOpacity, BackHandler, Switch } from 'react-native';
 import * as FileSystem from 'expo-file-system/legacy';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect, useRouter } from 'expo-router';
@@ -12,10 +12,14 @@ import {
   removeFolder,
   getFileTypes,
   setFileTypes,
+  getSyncHiddenFiles,
+  setSyncHiddenFiles,
+  clearScanSnapshot,
   clearFolderUploads,
   getServerIp,
   resolveReachableServer,
 } from '../../settings';
+import { invalidatePendingBackupCache } from '../../pendingBackup';
 import { runSync, getCurrentSyncState, setUIPriorityMode } from '../../backgroundTask';
 import { AppColors, Spacing, Radius, TextScale, BottomTabInset, Shadows } from '@/constants/theme';
 import { FolderCard, Folder } from '@/components/FolderCard';
@@ -28,7 +32,7 @@ import { useAppTheme } from '@/hooks/use-app-theme';
 import { useCollapsibleHeader } from '@/hooks/useCollapsibleHeader';
 import { checkDeviceConnection } from '../../uploader';
 import { sanitizeErrorMessage } from '@/utils/errorUtils';
-import { hapticError, hapticSuccess } from '@/utils/haptics';
+import { hapticError, hapticSelection, hapticSuccess } from '@/utils/haptics';
 
 const HEADER_HEIGHT = 120;
 
@@ -42,6 +46,7 @@ export default function FoldersScreen() {
   const [folders, setFolders] = useState<Folder[]>([]);
   const [unreadableUris, setUnreadableUris] = useState<Set<string>>(new Set());
   const [selectedTypes, setSelectedTypes] = useState<string[]>(['all']);
+  const [syncHiddenFiles, setSyncHiddenFilesState] = useState(false);
   const [refreshing, setRefreshing] = useState<string | null>(null);
   const [pullRefreshing, setPullRefreshing] = useState(false);
 
@@ -99,10 +104,11 @@ export default function FoldersScreen() {
 
   const loadData = useCallback(async () => {
     const gen = ++probeGenRef.current;
-    const [f, t] = await Promise.all([getFolders(), getFileTypes()]);
+    const [f, t, hidden] = await Promise.all([getFolders(), getFileTypes(), getSyncHiddenFiles()]);
     if (gen !== probeGenRef.current) return;
     setFolders(f);
     setSelectedTypes(t);
+    setSyncHiddenFilesState(Boolean(hidden));
     // Probe SAF folder readability in background so revoked permissions surface clearly
     if (Array.isArray(f) && f.length > 0 && FileSystem.StorageAccessFramework?.readDirectoryAsync) {
       const checks = await Promise.all(
@@ -221,6 +227,21 @@ export default function FoldersScreen() {
     await setFileTypes(types);
   };
 
+  const handleToggleHiddenFiles = async (enabled: boolean) => {
+    if (enabled === syncHiddenFiles) return;
+    hapticSelection();
+    setSyncHiddenFilesState(enabled);
+    await setSyncHiddenFiles(enabled);
+    await clearScanSnapshot().catch(() => {});
+    invalidatePendingBackupCache();
+    showToast({
+      type: enabled ? 'warning' : 'info',
+      message: enabled
+        ? 'Hidden files enabled — may include large caches like .thumbnails.'
+        : 'Hidden folders & system files (like .thumbnails) will be skipped.',
+    });
+  };
+
   const renderEmpty = () => (
     <EmptyState
       icon="folder_open"
@@ -292,6 +313,35 @@ export default function FoldersScreen() {
               <View style={styles.filterSection}>
                 <FileTypeSelector selected={selectedTypes} onChange={handleTypeChange} />
               </View>
+              <TouchableOpacity
+                style={styles.hiddenToggleCard}
+                onPress={() => void handleToggleHiddenFiles(!syncHiddenFiles)}
+                activeOpacity={0.8}
+                accessibilityRole="switch"
+                accessibilityState={{ checked: syncHiddenFiles }}
+                accessibilityLabel="Sync hidden and system files"
+              >
+                <View style={[styles.hiddenToggleIcon, { backgroundColor: syncHiddenFiles ? colors.warningSoft : colors.surface }]}>
+                  <AppIcon
+                    androidName={syncHiddenFiles ? 'visibility' : 'visibility_off'}
+                    iosName={syncHiddenFiles ? 'eye.fill' : 'eye.slash'}
+                    color={syncHiddenFiles ? colors.warning : colors.textSecondary}
+                    size={18}
+                  />
+                </View>
+                <View style={styles.hiddenToggleBody}>
+                  <Text style={styles.hiddenToggleTitle}>Sync hidden &amp; system files</Text>
+                  <Text style={styles.hiddenToggleSubtitle}>
+                    Include dot-prefixed folders &amp; files like .thumbnails, .trash, and .nomedia
+                  </Text>
+                </View>
+                <Switch
+                  value={syncHiddenFiles}
+                  onValueChange={(val) => void handleToggleHiddenFiles(val)}
+                  trackColor={{ false: colors.surfaceBorder, true: colors.primary }}
+                  thumbColor={colors.white}
+                />
+              </TouchableOpacity>
               <View style={{ gap: Spacing.two }}>
                 <Text style={{ fontSize: TextScale.xs, fontWeight: '600', color: colors.textMuted }}>
                   Tap a suggestion to pick it from your device:
@@ -453,6 +503,39 @@ const createStyles = (colors: AppColors) => StyleSheet.create({
     backgroundColor: colors.surfaceSoft,
     borderWidth: 1,
     borderColor: colors.surfaceBorder,
+  },
+  hiddenToggleCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.three,
+    paddingHorizontal: Spacing.three + 2,
+    paddingVertical: Spacing.three,
+    borderRadius: Radius.lg,
+    backgroundColor: colors.surfaceSoft,
+    borderWidth: 1,
+    borderColor: colors.surfaceBorder,
+  },
+  hiddenToggleIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  hiddenToggleBody: {
+    flex: 1,
+    minWidth: 0,
+    gap: 2,
+  },
+  hiddenToggleTitle: {
+    fontSize: TextScale.sm,
+    fontWeight: '700',
+    color: colors.text,
+  },
+  hiddenToggleSubtitle: {
+    fontSize: TextScale.xs,
+    color: colors.textSecondary,
+    lineHeight: 16,
   },
   offlineBanner: {
     flexDirection: 'row',

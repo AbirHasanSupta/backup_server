@@ -9,6 +9,7 @@ import {
   setUsername,
   getConnectionMode,
   getNotificationPrefs,
+  getSyncHiddenFiles,
   resolveReachableServer,
   applyServerUploadCacheRecovery,
   saveServerProfile,
@@ -17,6 +18,7 @@ import {
 } from './settings';
 import { getPendingShareNotifications, markShareNotificationsSeen } from './downloader';
 import { showNewSharePostNotification } from './notificationService';
+import { hasHiddenPathSegment, isHiddenName, isUploadableName } from './scanner';
 
 function isNetworkError(err) {
   // AbortError is an intentional cancel (user timeout or explicit abort) — not a mesh roaming
@@ -75,17 +77,6 @@ async function withAutoFailover(action) {
     }
     throw err;
   }
-}
-
-/**
- * Returns true only for files with a real extension that are not hidden system
- * files (names starting with a dot are OS/system internals like .sys_install_s_time.cfg).
- */
-function hasProperExtension(name) {
-  const n = name || '';
-  if (n.startsWith('.')) return false;          // hidden / system file — skip
-  const dot = n.lastIndexOf('.');
-  return dot > 0 && dot < n.length - 1;
 }
 
 /**
@@ -542,9 +533,15 @@ export function prefetchServerUploadCache() {
  */
 export async function uploadFile(item, onProgress, options = {}) {
   const name = item.name || item.relativePath.split('/').pop() || '';
-  if (!hasProperExtension(name)) {
-    // Hidden system files (e.g. .sys_install_s_time.cfg) or extension-less
-    // entries are silently skipped — they are not user files.
+  const includeHidden = typeof options.includeHidden === 'boolean'
+    ? options.includeHidden
+    : await getSyncHiddenFiles();
+  if (
+    !isUploadableName(name, includeHidden) ||
+    (!includeHidden && (isHiddenName(name) || hasHiddenPathSegment(item.relativePath, { ignoreRoot: true })))
+  ) {
+    // Hidden system folders/files (e.g. .thumbnails, .nomedia, .sys_install_s_time.cfg)
+    // or extension-less entries are silently skipped unless the user enables hidden sync.
     return { success: true, status: 'skipped', deviceTotalFiles: 0, deviceTotalSize: 0 };
   }
 

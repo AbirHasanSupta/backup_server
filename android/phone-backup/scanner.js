@@ -1,5 +1,5 @@
 import * as FileSystem from 'expo-file-system/legacy';
-import { getFolders, getFileTypes, FILE_TYPE_EXTENSIONS } from './settings';
+import { getFolders, getFileTypes, getSyncHiddenFiles, FILE_TYPE_EXTENSIONS } from './settings';
 
 function getFileExtension(name) {
   const dot = name.lastIndexOf('.');
@@ -32,21 +32,68 @@ export function hasProperExtension(name) {
   return getFileExtension(name) !== '';
 }
 
-function createFileMatcher(selectedTypes) {
-  if (selectedTypes.includes('all')) return (name) => hasProperExtension(name);
+export function isDotTraversal(name) {
+  return name === '.' || name === '..';
+}
 
+export function isHiddenName(name) {
+  const n = typeof name === 'string' ? name : '';
+  return n.startsWith('.');
+}
+
+/**
+ * Returns true if any segment in `relativePath` starts with `.`.
+ * Pass `ignoreRoot: true` to ignore a dot-prefixed root folder intentionally
+ * chosen by the user via SAF.
+ */
+export function hasHiddenPathSegment(relativePath, { ignoreRoot = false } = {}) {
+  if (!relativePath || typeof relativePath !== 'string') return false;
+  const normalized = normalizeRelativePath(relativePath);
+  const parts = normalized.split('/').filter(Boolean);
+  const startIdx = ignoreRoot ? 1 : 0;
+  for (let i = startIdx; i < parts.length; i += 1) {
+    if (isHiddenName(parts[i])) return true;
+  }
+  return false;
+}
+
+export function isUploadableName(name, includeHidden = false) {
+  const n = typeof name === 'string' ? name : '';
+  if (!n || isDotTraversal(n)) return false;
+  if (isHiddenName(n)) {
+    return Boolean(includeHidden);
+  }
+  return hasProperExtension(n);
+}
+
+function createFileMatcher(selectedTypes, includeHidden = false) {
+  const allowOthers = selectedTypes.includes('all') || selectedTypes.includes('others');
   const includeOthers = selectedTypes.includes('others');
   const selectedExtensions = new Set();
 
-  for (const type of selectedTypes) {
-    if (type === 'others') continue;
-    for (const ext of FILE_TYPE_EXTENSIONS[type] || []) {
-      selectedExtensions.add(ext);
+  if (!selectedTypes.includes('all')) {
+    for (const type of selectedTypes) {
+      if (type === 'others') continue;
+      for (const ext of FILE_TYPE_EXTENSIONS[type] || []) {
+        selectedExtensions.add(ext);
+      }
     }
   }
 
-  return (name) => {
+  return (name, relativePath = '') => {
+    if (!name || isDotTraversal(name)) return false;
+    if (!includeHidden && (isHiddenName(name) || (relativePath && hasHiddenPathSegment(relativePath, { ignoreRoot: true })))) {
+      return false;
+    }
+    if (isHiddenName(name) && includeHidden) {
+      const ext = getFileExtension(name);
+      if (!ext) return allowOthers;
+      if (selectedTypes.includes('all')) return true;
+      if (selectedExtensions.has(ext)) return true;
+      return includeOthers && !ALL_KNOWN_EXTENSIONS.has(ext);
+    }
     if (!hasProperExtension(name)) return false;
+    if (selectedTypes.includes('all')) return true;
     const ext = getFileExtension(name);
     if (selectedExtensions.has(ext)) return true;
     return includeOthers && !ALL_KNOWN_EXTENSIONS.has(ext);
@@ -147,7 +194,7 @@ export async function enrichFileMetadata(file) {
 }
 
 function addFile(uri, relativePath, name, result, shouldInclude, reportActivity, counters, metadataScheduler, snapshotCache, options = {}) {
-  if (!shouldInclude(name)) return;
+  if (!shouldInclude(name, relativePath)) return;
 
   const normalizedPath = normalizeRelativePath(relativePath);
   const cached = snapshotCache ? snapshotCache.get(normalizedPath) : null;
@@ -206,10 +253,14 @@ async function walk(uri, base, result, shouldInclude, reportActivity, counters, 
     }
 
     const name = getSafName(itemUri);
+    if (!name || isDotTraversal(name)) return;
+    if (!options.includeHidden && isHiddenName(name)) {
+      return;
+    }
     const newBase = `${base}/${name}`;
     const normalizedBase = normalizeRelativePath(newBase);
 
-    if (options.incremental && snapshotCache?.has(normalizedBase) && shouldInclude(name)) {
+    if (options.incremental && snapshotCache?.has(normalizedBase) && shouldInclude(name, newBase)) {
       counters.skippedFromSnapshot = (counters.skippedFromSnapshot || 0) + 1;
       reportActivity({
         phase: 'scanning',
@@ -250,13 +301,15 @@ async function walk(uri, base, result, shouldInclude, reportActivity, counters, 
 }
 
 export async function scan(onActivity, targetFolderUri, snapshotCache = null, options = {}) {
-  const [folders, selectedTypes] = await Promise.all([
+  const [folders, selectedTypes, storedIncludeHidden] = await Promise.all([
     getFolders(),
     getFileTypes(),
+    getSyncHiddenFiles(),
   ]);
-  const shouldInclude = createFileMatcher(selectedTypes);
+  const includeHidden = typeof options.includeHidden === 'boolean' ? options.includeHidden : storedIncludeHidden;
+  const shouldInclude = createFileMatcher(selectedTypes, includeHidden);
   const reportActivity = createScanReporter(onActivity);
-  const scanOptions = { ...options, stopped: false };
+  const scanOptions = { ...options, includeHidden, stopped: false };
 
   const foldersToScan = targetFolderUri
     ? folders.filter((f) => f.uri === targetFolderUri)
@@ -286,6 +339,7 @@ export async function scan(onActivity, targetFolderUri, snapshotCache = null, op
   result.snapshotHits = counters.snapshotHits;
   result.skippedFromSnapshot = counters.skippedFromSnapshot;
   result.stopped = !!scanOptions.stopped;
+  result.includeHidden = includeHidden;
   return result;
 }
 
@@ -306,10 +360,12 @@ export async function scanIncrementalBackup(onActivity, snapshotCache, options =
   const scanned = await scan(onActivity, options.targetFolderUri || null, snapshotCache, {
     incremental: options.incremental !== false,
     noMetadata: options.noMetadata === true,
+    includeHidden: options.includeHidden,
     shouldStop: options.shouldStop,
   });
 
-  const files = scanned.filter((file) => hasProperExtension(file.name));
+  const includeHidden = Boolean(scanned.includeHidden);
+  const files = scanned.filter((file) => isUploadableName(file.name, includeHidden));
   return {
     files,
     snapshotSkipped: scanned.skippedFromSnapshot || 0,

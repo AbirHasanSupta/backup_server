@@ -36,7 +36,17 @@ const KEYS = {
   WAKELOCK_ENABLED: 'wakelock_enabled',
   FAILED_UPLOADS: 'failed_uploads_v1',
   ACTIVITY_INBOX: 'activity_inbox_v1',
+  SYNC_HIDDEN_FILES: 'sync_hidden_files',
 };
+
+export async function getSyncHiddenFiles() {
+  return (await AsyncStorage.getItem(KEYS.SYNC_HIDDEN_FILES)) === 'true';
+}
+
+export async function setSyncHiddenFiles(enabled) {
+  await AsyncStorage.setItem(KEYS.SYNC_HIDDEN_FILES, enabled ? 'true' : 'false');
+  DeviceEventEmitter.emit('settings-updated');
+}
 
 export async function getActivityInboxRaw() {
   return await AsyncStorage.getItem(KEYS.ACTIVITY_INBOX);
