@@ -174,6 +174,13 @@ class WebSocketService:
         from repositories import device_repo
         if shared_by_device_id == "desktop-server" or not shared_by or shared_by == "Unknown device":
             shared_by = device_repo.get_device_display_name(shared_by_device_id, fallback="Desktop Server")
+        unique_targets = list(
+            dict.fromkeys(
+                str(t).strip()
+                for t in (target_device_ids or [])
+                if str(t).strip() and str(t).strip() != str(shared_by_device_id or "").strip()
+            )
+        )
         event_data = {
             "group_id": group_id,
             "id": group_id,
@@ -184,10 +191,10 @@ class WebSocketService:
             "device_name": shared_by,
             "shared_by_device_id": shared_by_device_id,
             "post_kind": post_kind,
+            "target_device_ids": unique_targets,
         }
-        for target_id in target_device_ids:
+        for target_id in unique_targets:
             WebSocketService.notify_device(target_id, "new_share", event_data)
-        WebSocketService.broadcast_event("new_post", event_data)
 
     @staticmethod
     def notify_new_reaction(
@@ -197,14 +204,20 @@ class WebSocketService:
         counts: Dict[str, int] | None = None,
         scope: str = "post",
         action: str = "added",
+        owner_device_ids: List[str] | None = None,
+        group_id: str | None = None,
+        actor_name: str | None = None,
     ) -> None:
         WebSocketService.broadcast_event("new_reaction", {
             "media_id": media_id,
             "reaction": reaction,
             "device_id": device_id,
+            "actor_name": actor_name,
             "counts": counts or {},
             "scope": scope,
             "action": action,
+            "owner_device_ids": list(owner_device_ids or []),
+            "group_id": group_id,
         })
 
     @staticmethod
@@ -216,15 +229,23 @@ class WebSocketService:
         scope: str = "post",
         comment_id: int | None = None,
         parent_comment_id: int | None = None,
+        owner_device_ids: List[str] | None = None,
+        parent_comment_author_id: str | None = None,
+        group_id: str | None = None,
+        actor_name: str | None = None,
     ) -> None:
         WebSocketService.broadcast_event("new_comment", {
             "media_id": media_id,
             "comment": comment,
             "device_id": device_id,
+            "actor_name": actor_name,
             "total_comments": total_comments,
             "scope": scope,
             "comment_id": comment_id,
             "parent_comment_id": parent_comment_id,
+            "owner_device_ids": list(owner_device_ids or []),
+            "parent_comment_author_id": parent_comment_author_id,
+            "group_id": group_id,
         })
 
     @staticmethod

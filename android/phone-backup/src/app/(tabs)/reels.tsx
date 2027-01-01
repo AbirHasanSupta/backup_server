@@ -130,6 +130,7 @@ export default function ReelsScreen() {
   const [screenFocused, setScreenFocused] = useState(false);
   const [serverConfig, setServerConfig] = useState<ServerConfig>(null);
   const [commentsTarget, setCommentsTarget] = useState<ReelItem | null>(null);
+  const [commentsHighlightId, setCommentsHighlightId] = useState<string | null>(null);
   const [reactorsTarget, setReactorsTarget] = useState<ReelItem | null>(null);
   const [repostTarget, setRepostTarget] = useState<ReelItem | null>(null);
   const [shareTarget, setShareTarget] = useState<ReelItem | null>(null);
@@ -143,7 +144,14 @@ export default function ReelsScreen() {
   const [sectionPickerVisible, setSectionPickerVisible] = useState(false);
   const isFastForwarding = fastForwardingReelId !== null;
 
-  const params = useLocalSearchParams<{ custom?: string }>();
+  const params = useLocalSearchParams<{
+    custom?: string;
+    mediaId?: string;
+    openComments?: string;
+    commentId?: string;
+    focusTs?: string;
+  }>();
+  const handledReelTargetRef = useRef<string | null>(null);
   const [isCustomMode, setIsCustomMode] = useState<boolean>(() => {
     const s = getCustomReelsSession();
     return Boolean(s && s.reels && s.reels.length > 0);
@@ -186,6 +194,30 @@ export default function ReelsScreen() {
   const [viewportWidth, setViewportWidth] = useState(Math.round(SCREEN_W));
 
   const listRef = useRef<FlatList<ReelItem>>(null);
+
+  useEffect(() => {
+    if (!params.mediaId || !screenFocused || loading || reels.length === 0) return;
+    const key = `${params.mediaId}:${params.openComments || ''}:${params.commentId || ''}:${params.focusTs || ''}`;
+    if (handledReelTargetRef.current === key) return;
+    const idx = reels.findIndex(
+      (r) => String(r.media_id ?? '') === String(params.mediaId) || String(r.share_id ?? '') === String(params.mediaId),
+    );
+    if (idx < 0) return;
+    handledReelTargetRef.current = key;
+    if (authorFilter) setAuthorFilter(null);
+    setActiveIndex(idx);
+    setTimeout(() => {
+      try {
+        listRef.current?.scrollToIndex({ index: idx, animated: false });
+      } catch {
+        listRef.current?.scrollToOffset({ offset: idx * Math.round(viewportHeight), animated: false });
+      }
+    }, 80);
+    if (params.openComments === '1') {
+      setCommentsHighlightId(params.commentId ? String(params.commentId) : null);
+      setCommentsTarget(reels[idx]);
+    }
+  }, [params.mediaId, params.openComments, params.commentId, params.focusTs, screenFocused, loading, reels, authorFilter, viewportHeight]);
   const engineStateRef = useRef<HyperPulseState>(createDefaultState());
   const reelSectionRef = useRef<ReelSection>('for-you');
   const reelsRef = useRef<ReelItem[]>([]);
@@ -1246,7 +1278,11 @@ export default function ReelsScreen() {
         scope="reel"
         isOwner={commentsTarget?.is_own_post === true}
         confirmDelete={false}
-        onClose={() => setCommentsTarget(null)}
+        highlightCommentId={commentsHighlightId}
+        onClose={() => {
+          setCommentsTarget(null);
+          setCommentsHighlightId(null);
+        }}
         onCountChange={(count, delta) => {
           if (!commentsTarget) return;
           if (delta > 0) handleCommentAdded(commentsTarget.reel_id, count);

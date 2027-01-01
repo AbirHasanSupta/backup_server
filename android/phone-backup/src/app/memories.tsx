@@ -243,6 +243,7 @@ export default function MemoriesScreen() {
     recap?: string;
     recapYear?: string;
     recapMonth?: string;
+    focusTs?: string;
   }>();
   const [flashbackVisible, setFlashbackVisible] = useState(false);
   const [flashbackLoading, setFlashbackLoading] = useState(false);
@@ -656,18 +657,19 @@ export default function MemoriesScreen() {
   const handledFlashbackParamRef = useRef<string | null>(null);
   useEffect(() => {
     if (params.flashback !== '1') return;
-    const key = widgetItemFromParams?.relative_path || '__random__';
+    const key = `${widgetItemFromParams?.relative_path || '__random__'}:${params.focusTs || ''}`;
     if (handledFlashbackParamRef.current === key) return;
     handledFlashbackParamRef.current = key;
     queueMicrotask(() => {
       void openFlashback(widgetItemFromParams);
     });
-  }, [params.flashback, widgetItemFromParams, openFlashback]);
+  }, [params.flashback, params.focusTs, widgetItemFromParams, openFlashback]);
 
   const handledTodayParamRef = useRef<string | null>(null);
   useEffect(() => {
     if (params.today !== '1' || !widgetItemFromParams) return;
-    const key = widgetItemFromParams.relative_path;
+    const relPath = widgetItemFromParams.relative_path;
+    const key = `${relPath}:${params.focusTs || ''}`;
     if (handledTodayParamRef.current === key) return;
 
     // If today's groups are loaded and contain the exact item, open directly in the story viewer.
@@ -675,7 +677,7 @@ export default function MemoriesScreen() {
     if (today && Array.isArray(today.groups)) {
       for (let gIdx = 0; gIdx < today.groups.length; gIdx++) {
         const items = today.groups[gIdx].items || [];
-        const iIdx = items.findIndex((it) => it.relative_path === key);
+        const iIdx = items.findIndex((it) => it.relative_path === relPath);
         if (iIdx >= 0) {
           handledTodayParamRef.current = key;
           queueMicrotask(() => {
@@ -695,12 +697,12 @@ export default function MemoriesScreen() {
     queueMicrotask(() => {
       void openFlashback(widgetItemFromParams);
     });
-  }, [params.today, widgetItemFromParams, data, openFlashback]);
+  }, [params.today, params.focusTs, widgetItemFromParams, data, openFlashback]);
 
   const handledRecapParamRef = useRef<string | null>(null);
   useEffect(() => {
     if (params.recap === '1' && params.recapYear) {
-      const paramKey = `${params.recapYear}-${params.recapMonth ?? ''}`;
+      const paramKey = `${params.recapYear}-${params.recapMonth ?? ''}:${params.focusTs || ''}`;
       if (handledRecapParamRef.current !== paramKey) {
         handledRecapParamRef.current = paramKey;
         const year = Number(params.recapYear);
@@ -712,7 +714,7 @@ export default function MemoriesScreen() {
         }
       }
     }
-  }, [params.recap, params.recapYear, params.recapMonth, openRewind]);
+  }, [params.recap, params.recapYear, params.recapMonth, params.focusTs, openRewind]);
 
   const handleSaveFlashback = async () => {
     if (!flashbackItem || flashbackSaving) return;

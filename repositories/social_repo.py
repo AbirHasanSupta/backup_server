@@ -251,6 +251,54 @@ def is_media_or_post_creator(media_id: int, device_id: str) -> bool:
     return db_is_media_or_post_creator(media_id, device_id)
 
 
+def get_media_owner_device_ids(media_id: int) -> List[str]:
+    """Return unique device IDs that own the media item or authored a non-library share of it."""
+    owners: List[str] = []
+    seen: set[str] = set()
+    try:
+        share_rows = execute_read_query(
+            "SELECT DISTINCT shared_by_device_id FROM device_shares "
+            "WHERE media_id = ? AND is_library_reel = 0 AND shared_by_device_id IS NOT NULL",
+            (media_id,),
+        )
+        for r in share_rows:
+            did = str(r.get("shared_by_device_id") or "").strip()
+            if did and did not in seen:
+                seen.add(did)
+                owners.append(did)
+    except Exception:
+        pass
+    try:
+        media_row = execute_read_one(
+            "SELECT source_type, source_key FROM media_index WHERE id = ? LIMIT 1",
+            (media_id,),
+        )
+        if media_row and str(media_row.get("source_type") or "") == "device":
+            did = str(media_row.get("source_key") or "").strip()
+            if did and did not in seen:
+                seen.add(did)
+                owners.append(did)
+    except Exception:
+        pass
+    return owners
+
+
+def get_media_share_group_id(media_id: int) -> str | None:
+    """Return the most recent non-library share_group_id associated with a media item."""
+    try:
+        order_col = "share_id" if is_postgres() else "id"
+        row = execute_read_one(
+            f"SELECT share_group_id FROM device_shares "
+            f"WHERE media_id = ? AND is_library_reel = 0 AND share_group_id IS NOT NULL "
+            f"ORDER BY created_at DESC, {order_col} DESC LIMIT 1",
+            (media_id,),
+        )
+        gid = str((row or {}).get("share_group_id") or "").strip()
+        return gid or None
+    except Exception:
+        return None
+
+
 def get_share_target_devices(device_id: str) -> List[Dict[str, Any]]:
     if is_postgres():
         return execute_read_query(

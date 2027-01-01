@@ -18,7 +18,7 @@ import {
 
 import ReAnimated from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useFocusEffect, useRouter, useNavigation } from 'expo-router';
+import { useFocusEffect, useRouter, useNavigation, useLocalSearchParams } from 'expo-router';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { addSharedPostTapListener } from '../../../notificationService';
 import { getPairedPeers, deleteP2PFeedItem } from '../../../p2pSettings';
@@ -910,7 +910,21 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
   const [refreshing, setRefreshing] = useState(false);
 
   // Feed interaction / sharing modals
+  const routeParams = useLocalSearchParams<{
+    groupId?: string;
+    mediaId?: string;
+    openComments?: string;
+    commentId?: string;
+    parentCommentId?: string;
+    focusTs?: string;
+  }>();
   const [commentsItem, setCommentsItem] = useState<RemoteFile | null>(null);
+  const [commentsHighlightId, setCommentsHighlightId] = useState<string | null>(null);
+  const [highlightedPostKey, setHighlightedPostKey] = useState<string | null>(null);
+  const handledFeedTargetRef = useRef<string | null>(null);
+  const highlightPostTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const deepLinkFetchAttemptedRef = useRef<string | null>(null);
+  const deepLinkMorePagesRef = useRef<{ key: string; count: number }>({ key: '', count: 0 });
   const [reactorsItem, setReactorsItem] = useState<RemoteFile | null>(null);
   const [hidePostTarget, setHidePostTarget] = useState<RemoteFile | null>(null);
   const [driveRemoveTarget, setDriveRemoveTarget] = useState<SharedSource | null>(null);
@@ -1139,6 +1153,13 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
     return selectedSourceId;
   }, [sourceMode, isOffline, localDriveSourceId, selectedSourceId]);
 
+  const expectedTimelineKey = useMemo(() => {
+    if (sourceMode === 'shared' && isSelectedSourceDrive && localDriveSourceId) {
+      return `drive:${effectiveSharedSourceId || ''}`;
+    }
+    return `${sourceMode}:${sourceMode === 'shared' ? (effectiveSharedSourceId || '') : 'phone'}:${missingOnly ? 'missing' : 'all'}`;
+  }, [sourceMode, isSelectedSourceDrive, localDriveSourceId, effectiveSharedSourceId, missingOnly]);
+
   const loadTimelineFiles = useCallback(async (force = false) => {
     if (isFeedMode) return;
     if (sourceMode === 'shared' && !effectiveSharedSourceId) {
@@ -1159,6 +1180,7 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
       setTimelineLoading(false);
       return;
     }
+    if (!force && serverStatusRef.current === 'disconnected') return;
     const sourceKey = `${sourceMode}:${sourceMode === 'shared' ? (effectiveSharedSourceId || '') : 'phone'}:${missingOnly ? 'missing' : 'all'}`;
     if (!force && timelineKeyRef.current === sourceKey) return;
 
@@ -1172,11 +1194,16 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
     const gen = ++timelineGenRef.current;
     setTimelineLoading(true);
     try {
-      const res = sourceMode === 'shared'
+      const res: any = sourceMode === 'shared'
         ? await listSharedFiles(effectiveSharedSourceId || '')
         : await listServerFiles('', { missingOnly });
       if (gen !== timelineGenRef.current) return;
-      const list = Array.isArray(res?.files) ? (res.files as RemoteFile[]) : [];
+      // listServerFiles / listSharedFiles return RemoteFile[] directly.
+      const list: RemoteFile[] = Array.isArray(res)
+        ? res
+        : Array.isArray(res?.files)
+          ? res.files
+          : [];
       timelineKeyRef.current = sourceKey;
       setTimelineLoadedKey(sourceKey);
       setTimelineFiles(list);
@@ -1196,7 +1223,7 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
     if (!isFeedMode && libraryViewMode === 'timeline') {
       void loadTimelineFiles(false);
     }
-  }, [isFeedMode, libraryViewMode, sourceMode, effectiveSharedSourceId, missingOnly, loadTimelineFiles]);
+  }, [isFeedMode, libraryViewMode, sourceMode, effectiveSharedSourceId, missingOnly, serverStatus, loadTimelineFiles]);
 
   useEffect(() => {
     if (!isFeedMode && libraryViewMode === 'timeline' && isSelectedSourceDrive && localDriveSourceId) {
@@ -2281,11 +2308,123 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
   // Live notification tap listener (Fix 1 edge case: user taps notification while already on feed)
   useEffect(() => {
     if (!isFeedMode) return;
-    return addSharedPostTapListener(() => {
+    return addSharedPostTapListener((target?: { group_id?: string }) => {
       fetchingRef.current = false;
       void handleFetch({ quiet: false, ignoreOffline: true, preserveSelection: true });
+      if (target?.group_id) {
+        router.setParams({
+          groupId: String(target.group_id),
+          mediaId: '',
+          openComments: '',
+          commentId: '',
+          focusTs: String(Date.now()),
+        });
+      }
     });
-  }, [isFeedMode, handleFetch]);
+  }, [isFeedMode, handleFetch, router]);
+
+  // Deep-link from notifications & activity inbox directly to a specific post
+  // (and optionally open its comment sheet focused on an exact comment/reply).
+  useEffect(() => {
+    if (!isFeedMode) return;
+    const targetGroupId = typeof routeParams.groupId === 'string' ? routeParams.groupId.trim() : '';
+    const targetMediaId = typeof routeParams.mediaId === 'string' ? routeParams.mediaId.trim() : '';
+    if (!targetGroupId && !targetMediaId) return;
+    const shouldOpenComments = routeParams.openComments === '1';
+    const targetCommentId = typeof routeParams.commentId === 'string' ? routeParams.commentId.trim() : '';
+    const targetKey = `${targetGroupId}|${targetMediaId}|${shouldOpenComments ? '1' : '0'}|${targetCommentId}|${routeParams.focusTs || ''}`;
+    if (handledFeedTargetRef.current === targetKey) return;
+
+    if (feedDeviceFilter) setFeedDeviceFilter(null);
+    if (searchQuery.trim()) setSearchQuery('');
+
+    const idx = files.findIndex((f) => {
+      if (targetGroupId) {
+        if (String(f.group_id ?? '') === targetGroupId) return true;
+        if (String(f.share_id ?? '') === targetGroupId) return true;
+        if (String((f as any).id ?? '') === targetGroupId) return true;
+      }
+      if (targetMediaId) {
+        if (String(f.media_id ?? '') === targetMediaId) return true;
+        if (Array.isArray(f.group_items) && f.group_items.some((it) => String(it.media_id ?? '') === targetMediaId)) {
+          return true;
+        }
+      }
+      return false;
+    });
+
+    if (idx < 0) {
+      // Trigger one forced fresh fetch so newly created posts are visible.
+      if (!isFetching && !fetchingRef.current && deepLinkFetchAttemptedRef.current !== targetKey) {
+        deepLinkFetchAttemptedRef.current = targetKey;
+        deepLinkMorePagesRef.current = { key: targetKey, count: 0 };
+        void handleFetch({ quiet: true, ignoreOffline: true, preserveSelection: true, force: true });
+        return;
+      }
+      // If the targeted post is older than page 0, load up to 3 additional pages to locate it.
+      if (
+        !isFetching &&
+        !fetchingRef.current &&
+        !feedLoadingMore &&
+        feedHasMore &&
+        deepLinkMorePagesRef.current.key === targetKey &&
+        deepLinkMorePagesRef.current.count < 3
+      ) {
+        deepLinkMorePagesRef.current.count += 1;
+        void handleLoadMoreFeed();
+      }
+      return;
+    }
+
+    handledFeedTargetRef.current = targetKey;
+    const matchedPost = files[idx];
+    const postKey = matchedPost.group_id != null
+      ? `group:${matchedPost.group_id}`
+      : matchedPost.share_id != null
+        ? `share:${matchedPost.share_id}`
+        : `path:${matchedPost.path}`;
+
+    setHighlightedPostKey(postKey);
+    if (highlightPostTimerRef.current) clearTimeout(highlightPostTimerRef.current);
+    highlightPostTimerRef.current = setTimeout(() => {
+      setHighlightedPostKey((cur) => (cur === postKey ? null : cur));
+    }, 2800);
+
+    setTimeout(() => {
+      try {
+        listRef.current?.scrollToIndex({ index: idx, animated: true, viewPosition: 0.1 });
+      } catch {}
+    }, 180);
+
+    if (shouldOpenComments) {
+      const matchedSlide = targetMediaId && Array.isArray(matchedPost.group_items)
+        ? matchedPost.group_items.find((it) => String(it.media_id ?? '') === targetMediaId)
+        : undefined;
+      setCommentsHighlightId(targetCommentId || null);
+      setCommentsItem(matchedSlide ? { ...matchedPost, media_id: matchedSlide.media_id } : matchedPost);
+    }
+  }, [
+    isFeedMode,
+    routeParams.groupId,
+    routeParams.mediaId,
+    routeParams.openComments,
+    routeParams.commentId,
+    routeParams.focusTs,
+    files,
+    isFetching,
+    feedDeviceFilter,
+    searchQuery,
+    feedLoadingMore,
+    feedHasMore,
+    handleFetch,
+    handleLoadMoreFeed,
+  ]);
+
+  useEffect(() => {
+    return () => {
+      if (highlightPostTimerRef.current) clearTimeout(highlightPostTimerRef.current);
+    };
+  }, []);
 
   const onRefreshLibrary = useCallback(async () => {
     if (isDownloading) return;
@@ -2406,13 +2545,13 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
   }, [warmPreviewFile, previewFile]);
 
   const handlePreviewNavigate = useCallback((newIndex: number) => {
-    const activeList = isFeedMode && feedPreviewItems && feedPreviewItems.length > 0
+    const activeList = feedPreviewItems && feedPreviewItems.length > 0
       ? feedPreviewItems
       : previewableFiles;
     if (newIndex < 0 || newIndex >= activeList.length) return;
     setPreviewIndex(newIndex);
     setPreviewFile(activeList[newIndex]);
-  }, [isFeedMode, feedPreviewItems, previewableFiles]);
+  }, [feedPreviewItems, previewableFiles]);
 
   const closePreview = useCallback(() => {
     setPreviewFile(null);
@@ -3387,7 +3526,12 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
               </AnimatedPressable>
             )}
             <AnimatedPressable
-              onPress={handleFetch}
+              onPress={() => {
+                void handleFetch();
+                if (!isFeedMode && libraryViewMode === 'timeline') {
+                  void loadTimelineFiles(true);
+                }
+              }}
               style={[styles.actionBtn, fetchDisabled && styles.disabledBtn]}
               disabled={fetchDisabled}
               scaleDown={0.92}
@@ -3673,12 +3817,11 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
           files={
             isFiltering
               ? filteredFiles
-              : timelineLoadedKey ===
-                  (sourceMode === 'shared' && isSelectedSourceDrive && localDriveSourceId
-                    ? `drive:${effectiveSharedSourceId || ''}`
-                    : `${sourceMode}:${sourceMode === 'shared' ? (effectiveSharedSourceId || '') : 'phone'}:${missingOnly ? 'missing' : 'all'}`)
+              : timelineLoadedKey === expectedTimelineKey
                 ? timelineFiles
-                : files
+                : timelineLoading
+                  ? []
+                  : files
           }
           loading={timelineLoading}
           refreshing={refreshing}
@@ -3757,26 +3900,51 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
               : (item as FlatRow).node.key
         }
         renderItem={({ item }: { item: RemoteFile | FlatRow }) =>
-          isFeedMode ? (
-            <FeedCard
-              item={item as RemoteFile}
-              serverConfig={serverConfig}
-              sourceId={selectedSourceId ?? ''}
-              getFileCategory={getFileCategory}
-              formatDate={formatDate}
-              onPreview={handlePreview}
-              onWarmPreview={handleWarmPreview}
-              onReact={handleToggleReaction}
-              onOpenComments={setCommentsItem}
-              onShowReactors={setReactorsItem}
-              onManage={setManageGroupItem}
-              onHide={handleHidePost}
-              onOpenDeviceProfile={openDeviceFeed}
-              onOpenReels={handleOpenFeedItemsInReels}
-              onDownloadPost={handleDownloadPost}
-              colors={colors}
-            />
-          ) : libraryViewMode === 'grid' ? (() => {
+          isFeedMode ? (() => {
+            const feedFile = item as RemoteFile;
+            const postKey = feedFile.group_id != null
+              ? `group:${feedFile.group_id}`
+              : feedFile.share_id != null
+                ? `share:${feedFile.share_id}`
+                : `path:${feedFile.path}`;
+            const isHighlighted = highlightedPostKey === postKey;
+            return (
+              <View
+                style={
+                  isHighlighted
+                    ? {
+                        borderRadius: Radius.lg,
+                        borderWidth: 2,
+                        borderColor: colors.primary,
+                        backgroundColor: colors.primarySoft,
+                      }
+                    : undefined
+                }
+              >
+                <FeedCard
+                  item={feedFile}
+                  serverConfig={serverConfig}
+                  sourceId={selectedSourceId ?? ''}
+                  getFileCategory={getFileCategory}
+                  formatDate={formatDate}
+                  onPreview={handlePreview}
+                  onWarmPreview={handleWarmPreview}
+                  onReact={handleToggleReaction}
+                  onOpenComments={(target) => {
+                    setCommentsHighlightId(null);
+                    setCommentsItem(target);
+                  }}
+                  onShowReactors={setReactorsItem}
+                  onManage={setManageGroupItem}
+                  onHide={handleHidePost}
+                  onOpenDeviceProfile={openDeviceFeed}
+                  onOpenReels={handleOpenFeedItemsInReels}
+                  onDownloadPost={handleDownloadPost}
+                  colors={colors}
+                />
+              </View>
+            );
+          })() : libraryViewMode === 'grid' ? (() => {
             const node = item as unknown as TreeNode;
             const selState: 'none' | 'partial' | 'all' = node.isFolder
               ? getFolderSelectionState(node, selectedPaths)
@@ -3886,6 +4054,17 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
           )
         }
         removeClippedSubviews={false}
+        onScrollToIndexFailed={isFeedMode ? (info) => {
+          listRef.current?.scrollToOffset({
+            offset: Math.max(0, info.averageItemLength * info.index),
+            animated: true,
+          });
+          setTimeout(() => {
+            try {
+              listRef.current?.scrollToIndex({ index: info.index, animated: true, viewPosition: 0.1 });
+            } catch {}
+          }, 160);
+        } : undefined}
         onEndReached={isFeedMode && feedHasMore ? () => { void handleLoadMoreFeed(); } : undefined}
         onEndReachedThreshold={isFeedMode ? 0.6 : 0.45}
         initialNumToRender={isFeedMode ? 3 : 24}
@@ -4108,7 +4287,7 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
       {/* Preview Modal — Zero-Blink Gesture-First Lightbox (no arrows, no zoom buttons) */}
       {!previewFile && <VideoPreviewPreloader uri={warmPreviewUrl} />}
       {previewFile && (() => {
-        const activeList = isFeedMode && feedPreviewItems && feedPreviewItems.length > 0 ? feedPreviewItems : previewableFiles;
+        const activeList = feedPreviewItems && feedPreviewItems.length > 0 ? feedPreviewItems : previewableFiles;
         const lightboxItems: LightboxMediaItem[] = activeList.map((f, idx) => {
           const cat = getFileCategory(f.path);
           const name = f.path.split(/[/\\]/).pop() ?? f.path;
@@ -4324,7 +4503,11 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
           commentsItem?.is_own_post ||
           (serverConfig?.deviceId && commentsItem?.shared_by_device_id === serverConfig.deviceId),
         )}
-        onClose={() => setCommentsItem(null)}
+        highlightCommentId={commentsHighlightId}
+        onClose={() => {
+          setCommentsItem(null);
+          setCommentsHighlightId(null);
+        }}
         onCountChange={(_count, delta) => {
           const mid =
             commentsItem?.media_id ??

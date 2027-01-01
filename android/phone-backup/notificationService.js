@@ -24,6 +24,7 @@ const STREAK_NOTIFICATION_ID = 'streak-risk';
 const RECAP_CHANNEL_ID = 'recap';
 const RECAP_NOTIFICATION_ID = 'monthly-recap-ready';
 const SHARED_POST_CHANNEL_ID = 'shared-posts';
+const SOCIAL_CHANNEL_ID = 'social-activity';
 const DOWNLOAD_CHANNEL_ID = 'media-downloads';
 const DOWNLOAD_NOTIFICATION_ID = 'media-download-progress';
 const APP_PRIMARY_COLOR = '#2563EB';
@@ -117,6 +118,12 @@ export async function setupNotifications() {
       });
       await N.setNotificationChannelAsync(SHARED_POST_CHANNEL_ID, {
         name: 'Shared Posts',
+        importance: N.AndroidImportance.DEFAULT,
+        lightColor: APP_PRIMARY_COLOR,
+        showBadge: false,
+      });
+      await N.setNotificationChannelAsync(SOCIAL_CHANNEL_ID, {
+        name: 'Comments & Reactions',
         importance: N.AndroidImportance.DEFAULT,
         lightColor: APP_PRIMARY_COLOR,
         showBadge: false,
@@ -290,9 +297,21 @@ function recapNotificationTrigger() {
   return Platform.OS === 'android' ? { channelId: RECAP_CHANNEL_ID } : null;
 }
 
-export async function showMemoriesNotification(count) {
+export async function showMemoriesNotification(count, firstItem = null) {
   if (!N) return;
   try {
+    const data = { type: 'memories' };
+    if (firstItem && firstItem.relative_path) {
+      data.relative_path = firstItem.relative_path;
+      data.source_type = firstItem.source_type || 'phone';
+      data.source_id = firstItem.source_id || '';
+      data.source_label = firstItem.source_label || '';
+      data.years_ago = firstItem.years_ago ?? 0;
+      data.year = firstItem.year ?? null;
+      data.is_video = !!firstItem.is_video;
+      data.size = firstItem.size || 0;
+      data.capture_time = firstItem.capture_time ?? null;
+    }
     await N.scheduleNotificationAsync({
       identifier: MEMORIES_NOTIFICATION_ID,
       content: {
@@ -300,7 +319,7 @@ export async function showMemoriesNotification(count) {
         body: count > 1
           ? `You have ${count} memories from past years. Tap to check them out!`
           : 'You have a memory from a past year. Tap to check it out!',
-        data: { type: 'memories' },
+        data,
       },
       trigger: memoriesNotificationTrigger(),
     });
@@ -393,6 +412,99 @@ export async function showDevicePairedNotification(deviceName) {
     });
   } catch (e) {
     console.warn('[Notifications] showDevicePairedNotification failed:', e?.message);
+  }
+}
+
+function socialNotificationTrigger() {
+  return Platform.OS === 'android' ? { channelId: SOCIAL_CHANNEL_ID } : null;
+}
+
+/**
+ * @param {{
+ *   mediaId?: number | string | null;
+ *   groupId?: string | null;
+ *   scope?: string;
+ *   commentId?: number | string | null;
+ *   parentCommentId?: number | string | null;
+ *   authorName?: string;
+ *   text?: string;
+ *   isReplyToMe?: boolean;
+ * }} [opts]
+ */
+export async function showCommentNotification({
+  mediaId = null,
+  groupId = null,
+  scope = 'post',
+  commentId = null,
+  parentCommentId = null,
+  authorName = '',
+  text = '',
+  isReplyToMe = false,
+} = {}) {
+  if (!N) return;
+  try {
+    const cleanName = String(authorName || '').trim() || 'Someone';
+    const cleanText = String(text || '').trim();
+    const safeScope = scope === 'reel' ? 'reel' : 'post';
+    await N.scheduleNotificationAsync({
+      content: {
+        title: isReplyToMe
+          ? `↩️ ${cleanName} replied to you`
+          : `💬 ${cleanName} commented on your ${safeScope}`,
+        body: cleanText || (isReplyToMe ? 'Tap to view the reply.' : 'Tap to open comments.'),
+        data: {
+          type: 'comment',
+          media_id: mediaId != null ? String(mediaId) : '',
+          group_id: groupId != null ? String(groupId) : '',
+          scope: safeScope,
+          comment_id: commentId != null ? String(commentId) : '',
+          parent_comment_id: parentCommentId != null ? String(parentCommentId) : '',
+        },
+      },
+      trigger: socialNotificationTrigger(),
+    });
+  } catch (e) {
+    console.warn('[Notifications] showCommentNotification failed:', e?.message);
+  }
+}
+
+/**
+ * @param {{
+ *   mediaId?: number | string | null;
+ *   groupId?: string | null;
+ *   scope?: string;
+ *   actorName?: string;
+ *   emoji?: string;
+ * }} [opts]
+ */
+export async function showReactionNotification({
+  mediaId = null,
+  groupId = null,
+  scope = 'post',
+  actorName = '',
+  emoji = '❤️',
+} = {}) {
+  if (!N) return;
+  try {
+    const safeScope = scope === 'reel' ? 'reel' : 'post';
+    const safeEmoji = String(emoji || '❤️').trim() || '❤️';
+    const cleanName = String(actorName || '').trim() || 'Someone';
+    await N.scheduleNotificationAsync({
+      content: {
+        title: `${safeEmoji} New reaction`,
+        body: `${cleanName} reacted to your ${safeScope}`,
+        data: {
+          type: 'reaction',
+          media_id: mediaId != null ? String(mediaId) : '',
+          group_id: groupId != null ? String(groupId) : '',
+          scope: safeScope,
+          emoji: safeEmoji,
+        },
+      },
+      trigger: socialNotificationTrigger(),
+    });
+  } catch (e) {
+    console.warn('[Notifications] showReactionNotification failed:', e?.message);
   }
 }
 
@@ -714,6 +826,98 @@ export function addRecapTapListener(onTap) {
     return () => sub.remove();
   } catch (e) {
     console.warn('[Notifications] addRecapTapListener failed:', e?.message);
+    return () => {};
+  }
+}
+
+function normalizeNotificationTap(data) {
+  if (!data || typeof data !== 'object' || !data.type) return null;
+  if (data.type === 'shared_post' && data.group_id) {
+    return { type: 'shared_post', group_id: String(data.group_id) };
+  }
+  if (data.type === 'comment') {
+    return {
+      type: 'comment',
+      media_id: data.media_id ? String(data.media_id) : '',
+      group_id: data.group_id ? String(data.group_id) : '',
+      scope: data.scope === 'reel' ? 'reel' : 'post',
+      comment_id: data.comment_id ? String(data.comment_id) : '',
+      parent_comment_id: data.parent_comment_id ? String(data.parent_comment_id) : '',
+    };
+  }
+  if (data.type === 'reaction') {
+    return {
+      type: 'reaction',
+      media_id: data.media_id ? String(data.media_id) : '',
+      group_id: data.group_id ? String(data.group_id) : '',
+      scope: data.scope === 'reel' ? 'reel' : 'post',
+      emoji: data.emoji ? String(data.emoji) : '❤️',
+    };
+  }
+  if (data.type === 'flashback') {
+    const item = flashbackItemFromNotificationData(data);
+    if (item) setPendingFlashbackItem(item);
+    return { type: 'flashback', item };
+  }
+  if (data.type === 'memories') {
+    const item = data.relative_path
+      ? {
+          relative_path: String(data.relative_path),
+          source_type: data.source_type || 'phone',
+          source_id: data.source_id || '',
+          source_label: data.source_label || '',
+          years_ago: Number(data.years_ago) || 0,
+          year: data.year != null ? Number(data.year) : null,
+          is_video: coerceNotificationBool(data.is_video),
+          size: Number(data.size) || 0,
+          capture_time: data.capture_time != null ? Number(data.capture_time) : null,
+        }
+      : null;
+    return { type: 'memories', item };
+  }
+  if (data.type === 'recap' && data.year != null) {
+    return {
+      type: 'recap',
+      year: Number(data.year),
+      month: data.month != null ? Number(data.month) : null,
+    };
+  }
+  if (data.type === 'streak_risk') return { type: 'streak_risk' };
+  if (data.type === 'sync_complete') return { type: 'sync_complete' };
+  if (data.type === 'sync_error') return { type: 'sync_error' };
+  if (data.type === 'p2p_paired') return { type: 'p2p_paired' };
+  return null;
+}
+
+export async function getInitialNotificationTap() {
+  if (!N) return null;
+  try {
+    const response = await Promise.resolve(readLastNotificationResponse());
+    const data = response?.notification?.request?.content?.data;
+    const target = normalizeNotificationTap(data);
+    if (!target) return null;
+    clearHandledNotificationResponse();
+    return target;
+  } catch (e) {
+    console.warn('[Notifications] getInitialNotificationTap failed:', e?.message);
+    return null;
+  }
+}
+
+export function addNotificationTapListener(onTap) {
+  if (!N) return () => {};
+  try {
+    const sub = N.addNotificationResponseReceivedListener(response => {
+      const data = response?.notification?.request?.content?.data;
+      const target = normalizeNotificationTap(data);
+      if (target) {
+        clearHandledNotificationResponse();
+        onTap(target);
+      }
+    });
+    return () => sub.remove();
+  } catch (e) {
+    console.warn('[Notifications] addNotificationTapListener failed:', e?.message);
     return () => {};
   }
 }

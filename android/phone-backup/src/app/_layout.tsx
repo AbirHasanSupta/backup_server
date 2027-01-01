@@ -17,18 +17,21 @@ import { registerBackgroundTask, getCurrentSyncState } from '../../backgroundTas
 import {
   setupNotifications,
   showMemoriesNotification,
-  addMemoriesTapListener,
-  getInitialMemoriesTap,
   showFlashbackNotification,
-  addFlashbackTapListener,
-  getInitialFlashbackTap,
   showStreakRiskNotification,
   showRecapReadyNotification,
-  addRecapTapListener,
-  getInitialRecapTap,
-  getInitialSharedPostTap,
-  addSharedPostTapListener,
+  getInitialNotificationTap,
+  addNotificationTapListener,
 } from '../../notificationService';
+import {
+  buildFeedTargetRoute,
+  buildMemoryTargetRoute,
+  buildReelTargetRoute,
+  recordFlashbackActivity,
+  recordMemoryActivity,
+  recordRecapActivity,
+  recordStreakRiskActivity,
+} from '@/utils/activityStore';
 import { checkAndNotifyNewShares } from '../../uploader';
 import {
   getLastMemoryNotifiedDate,
@@ -73,7 +76,17 @@ async function checkAndNotifyMemories() {
   const groups = Array.isArray(res?.groups) ? res.groups : [];
   const count = groups.reduce((sum, g) => sum + (Array.isArray(g?.items) ? g.items.length : 0), 0);
   if (count > 0) {
-    await showMemoriesNotification(count);
+    const firstGroup = groups.find((g: any) => Array.isArray(g?.items) && g.items.length > 0);
+    const firstRaw = firstGroup?.items?.[0] || null;
+    const firstItem = firstRaw
+      ? {
+          ...firstRaw,
+          year: firstGroup?.year ?? firstRaw?.year ?? null,
+          years_ago: firstGroup?.years_ago ?? firstRaw?.years_ago ?? 0,
+        }
+      : null;
+    await showMemoriesNotification(count, firstItem);
+    await recordMemoryActivity(count, firstItem);
     await setLastMemoryNotifiedDate(todayStr);
   }
 }
@@ -95,6 +108,7 @@ async function checkAndNotifyFlashback() {
   const item = await getRandomFlashback();
   if (item) {
     await showFlashbackNotification(item);
+    await recordFlashbackActivity(item);
     await setLastFlashbackNotifiedAt(Date.now());
   } else if (!lastNotifiedAt) {
     // Empty library: avoid re-hitting the API on every cold start before any media exists.
@@ -122,6 +136,7 @@ async function checkAndNotifyRecap() {
     const status = await getRewindReelStatus(year, month);
     if (status.ready) {
       await showRecapReadyNotification(year, month);
+      await recordRecapActivity(year, month);
       await setLastRecapNotifiedMonth(key);
       return;
     }
@@ -152,6 +167,7 @@ async function checkAndNotifyStreakRisk() {
   const streak = await getStreakData();
   if (streak.atRisk && streak.currentStreak > 0) {
     await showStreakRiskNotification(streak.currentStreak);
+    await recordStreakRiskActivity(streak.currentStreak);
     await setLastStreakRiskNotifiedDate(todayStr);
   }
 }
@@ -252,46 +268,95 @@ function RootLayoutContent() {
 
   useEffect(() => {
     let active = true;
-    // Read once so memories/flashback/shares don't race on the same sticky last-response.
-    (async () => {
-      const isSharedPost = await getInitialSharedPostTap();
-      if (!active) return;
-      if (isSharedPost) {
+    const navigateForNotification = (target: any) => {
+      if (!target || !target.type) return;
+      const focusTs = Date.now();
+      if (target.type === 'shared_post') {
         void AsyncStorage.setItem('feed_force_refresh', '1');
-        router.push('/feed');
+        router.push(`${buildFeedTargetRoute({ groupId: target.group_id })}${target.group_id ? '&' : '?'}focusTs=${focusTs}` as any);
         return;
       }
-      const isFlashback = await getInitialFlashbackTap();
-      if (!active) return;
-      if (isFlashback) {
-        router.push('/memories?flashback=1');
+      if (target.type === 'comment') {
+        if (target.scope === 'reel') {
+          const base = buildReelTargetRoute({
+            mediaId: target.media_id || null,
+            openComments: true,
+            commentId: target.comment_id || null,
+          });
+          router.push(`${base}${base.includes('?') ? '&' : '?'}focusTs=${focusTs}` as any);
+        } else {
+          void AsyncStorage.setItem('feed_force_refresh', '1');
+          const base = buildFeedTargetRoute({
+            groupId: target.group_id || null,
+            mediaId: target.media_id || null,
+            openComments: true,
+            commentId: target.comment_id || null,
+            parentCommentId: target.parent_comment_id || null,
+          });
+          router.push(`${base}${base.includes('?') ? '&' : '?'}focusTs=${focusTs}` as any);
+        }
         return;
       }
-      const isMemories = await getInitialMemoriesTap();
-      if (active && isMemories) {
-        router.push('/memories');
+      if (target.type === 'reaction') {
+        if (target.scope === 'reel') {
+          const base = buildReelTargetRoute({ mediaId: target.media_id || null });
+          router.push(`${base}${base.includes('?') ? '&' : '?'}focusTs=${focusTs}` as any);
+        } else {
+          void AsyncStorage.setItem('feed_force_refresh', '1');
+          const base = buildFeedTargetRoute({
+            groupId: target.group_id || null,
+            mediaId: target.media_id || null,
+          });
+          router.push(`${base}${base.includes('?') ? '&' : '?'}focusTs=${focusTs}` as any);
+        }
         return;
       }
-      const recapTarget = await getInitialRecapTap();
-      if (active && recapTarget) {
-        router.push(`/memories?recap=1&recapYear=${recapTarget.year}&recapMonth=${recapTarget.month ?? ''}`);
+      if (target.type === 'flashback') {
+        const base = buildMemoryTargetRoute('flashback', target.item || null);
+        router.push(`${base}&focusTs=${focusTs}` as any);
+        return;
+      }
+      if (target.type === 'memories') {
+        if (target.item) {
+          const base = buildMemoryTargetRoute('today', target.item);
+          router.push(`${base}&focusTs=${focusTs}` as any);
+        } else {
+          router.push(`/memories?focusTs=${focusTs}` as any);
+        }
+        return;
+      }
+      if (target.type === 'recap') {
+        router.push(`/memories?recap=1&recapYear=${encodeURIComponent(String(target.year))}&recapMonth=${encodeURIComponent(String(target.month ?? ''))}&focusTs=${focusTs}` as any);
+        return;
+      }
+      if (target.type === 'streak_risk') {
+        router.push('/pending' as any);
+        return;
+      }
+      if (target.type === 'sync_complete') {
+        router.push('/history' as any);
+        return;
+      }
+      if (target.type === 'sync_error') {
+        router.push('/pending?tab=failed' as any);
+        return;
+      }
+      if (target.type === 'p2p_paired') {
+        router.push('/settings' as any);
+      }
+    };
+
+    // Read once so all notification types resolve cleanly without racing on last-response.
+    (async () => {
+      const initial = await getInitialNotificationTap();
+      if (active && initial) {
+        navigateForNotification(initial);
       }
     })();
-    const unsubscribeMemories = addMemoriesTapListener(() => router.push('/memories'));
-    const unsubscribeFlashback = addFlashbackTapListener(() => router.push('/memories?flashback=1'));
-    const unsubscribeRecap = addRecapTapListener((target: { year: number; month: number | null }) =>
-      router.push(`/memories?recap=1&recapYear=${target.year}&recapMonth=${target.month ?? ''}`)
-    );
-    const unsubscribeSharedPost = addSharedPostTapListener(() => {
-      void AsyncStorage.setItem('feed_force_refresh', '1');
-      router.push('/feed');
-    });
+    const unsubscribe = addNotificationTapListener(navigateForNotification);
     return () => {
       active = false;
-      unsubscribeMemories();
-      unsubscribeFlashback();
-      unsubscribeRecap();
-      unsubscribeSharedPost();
+      unsubscribe();
     };
   }, [router]);
 

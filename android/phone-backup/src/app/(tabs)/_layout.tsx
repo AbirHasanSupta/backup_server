@@ -129,7 +129,7 @@ export default function TabsLayout() {
     refreshPendingDot();
     const s1 = DeviceEventEmitter.addListener('pending-backup-updated', refreshPendingDot);
     const s2 = DeviceEventEmitter.addListener('sync-completed', refreshPendingDot);
-    const s3 = DeviceEventEmitter.addListener('feed_updated', () => setHasNewFeedPosts(true));
+    const s3 = DeviceEventEmitter.addListener('ws_new_share', () => setHasNewFeedPosts(true));
     const s4 = DeviceEventEmitter.addListener('p2p-share-received', () => setHasNewFeedPosts(true));
     return () => {
       s1.remove();

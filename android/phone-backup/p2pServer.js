@@ -8,7 +8,13 @@ import {
   savePairedPeer,
   getLocalP2PFeed,
 } from './p2pSettings';
-import { showNewSharePostNotification, showDevicePairedNotification } from './notificationService';
+import {
+  showNewSharePostNotification,
+  showCommentNotification,
+  showReactionNotification,
+  showDevicePairedNotification,
+} from './notificationService';
+import { getNotificationPrefs, getDeviceId } from './settings';
 
 const P2PServerModule = NativeModules.PhoneBackupP2PServer;
 
@@ -156,13 +162,16 @@ export function initializeP2PServer() {
       DeviceEventEmitter.emit('p2p-share-received', feedPost);
       DeviceEventEmitter.emit('feed_updated', feedPost);
 
-      // Trigger standard system push notification
-      showNewSharePostNotification({
-        id: feedPost.id,
-        shared_by_name: feedPost.shared_by_username || feedPost.shared_by_device_name,
-        caption: feedPost.caption,
-        files_count: parsedFiles.length,
-      }).catch(() => {});
+      // Trigger system notification only when enabled in user preferences.
+      const prefs = await getNotificationPrefs().catch(() => ({}));
+      if (prefs?.newShares !== false) {
+        showNewSharePostNotification({
+          id: feedPost.id,
+          shared_by_name: feedPost.shared_by_username || feedPost.shared_by_device_name,
+          caption: feedPost.caption,
+          files_count: parsedFiles.length,
+        }).catch(() => {});
+      }
     } catch (err) {
       console.warn('[P2PServer] Error handling incoming P2P share:', err);
     }
@@ -255,6 +264,36 @@ export function initializeP2PServer() {
         // Notify the feed tab so reaction count badges update reactively
         DeviceEventEmitter.emit('feed_updated', { mediaId: targetPost.id, source: 'p2p_peer_reaction' });
         DeviceEventEmitter.emit('p2p-feed-updated', feed);
+
+        if (data.action !== 'remove') {
+          const [myId, prefs] = await Promise.all([
+            getDeviceId().catch(() => ''),
+            getNotificationPrefs().catch(() => ({})),
+          ]);
+          const isOwnPost = Boolean(
+            targetPost.is_own_post === true || (myId && targetPost.shared_by_device_id === myId),
+          );
+          const isSelf = Boolean(myId && reactorDeviceId === myId);
+          if (isOwnPost && !isSelf) {
+            DeviceEventEmitter.emit('p2p-reaction-received', {
+              group_id: targetPost.group_id || targetPost.id,
+              media_id: targetPost.media_id ?? targetPost.id,
+              actor_id: reactorDeviceId,
+              actor_name: reactorName,
+              emoji,
+              scope: 'post',
+            });
+            if (prefs?.reactions !== false) {
+              showReactionNotification({
+                mediaId: targetPost.media_id ?? targetPost.id,
+                groupId: targetPost.group_id || targetPost.id,
+                scope: 'post',
+                actorName: reactorName,
+                emoji,
+              }).catch(() => {});
+            }
+          }
+        }
       }
     } catch (err) {
       console.warn('[P2PServer] Error handling incoming reaction:', err);
@@ -307,13 +346,52 @@ export function initializeP2PServer() {
         if (data.action !== 'delete' && data.commentJson) {
           try {
             const comment = JSON.parse(data.commentJson);
-            const author = comment.author_name || 'Nearby Peer';
-            showNewSharePostNotification({
-              id: 'comment_' + Date.now(),
-              shared_by: author,
-              caption: comment.text ? `💬 "${comment.text}"` : 'Commented on your post',
-              files_count: 0,
-            }).catch(() => {});
+            const [myId, prefs] = await Promise.all([
+              getDeviceId().catch(() => ''),
+              getNotificationPrefs().catch(() => ({})),
+            ]);
+            const authorId = String(comment.source_id || comment.author_device_id || '');
+            const isSelf = Boolean(myId && authorId === myId);
+            const isOwnPost = Boolean(
+              targetPost.is_own_post === true || (myId && targetPost.shared_by_device_id === myId),
+            );
+            const parentId = comment.parent_comment_id ?? null;
+            const parentComment = parentId != null
+              ? targetPost.comments.find((c) => String(c.id) === String(parentId) || String(c.comment_id) === String(parentId))
+              : null;
+            const isReplyToMe = Boolean(
+              parentComment && (parentComment.is_own === true || (myId && parentComment.source_id === myId)),
+            );
+            if (!isSelf && (isOwnPost || isReplyToMe)) {
+              const author = comment.display_name || comment.author_name || 'Nearby Peer';
+              const text = typeof comment.text === 'string' ? comment.text.trim() : '';
+              const commentId = comment.id ?? comment.comment_id ?? null;
+              const groupId = targetPost.group_id || targetPost.id;
+              const mediaId = targetPost.media_id ?? targetPost.id;
+              DeviceEventEmitter.emit('p2p-comment-received', {
+                group_id: groupId,
+                media_id: mediaId,
+                comment_id: commentId,
+                parent_comment_id: parentId,
+                author_id: authorId,
+                author_name: author,
+                text,
+                is_reply_to_me: isReplyToMe,
+                scope: 'post',
+              });
+              if (prefs?.comments !== false) {
+                showCommentNotification({
+                  mediaId,
+                  groupId,
+                  scope: 'post',
+                  commentId,
+                  parentCommentId: parentId,
+                  authorName: author,
+                  text,
+                  isReplyToMe,
+                }).catch(() => {});
+              }
+            }
           } catch {}
         }
       }

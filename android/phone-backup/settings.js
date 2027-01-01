@@ -104,6 +104,10 @@ export const DEFAULT_NOTIFICATION_PREFS = {
   streakRisk: true,
   recap: true,
   newShares: true,
+  comments: true,
+  reactions: true,
+  syncAlerts: true,
+  activityInboxEnabled: true,
 };
 
 export async function getNotificationPrefs() {
@@ -119,6 +123,9 @@ export async function setNotificationPref(key, enabled) {
   const current = await getNotificationPrefs();
   const next = { ...current, [key]: Boolean(enabled) };
   await AsyncStorage.setItem(KEYS.NOTIFICATION_PREFS, JSON.stringify(next));
+  try {
+    DeviceEventEmitter.emit('notification-prefs-updated', next);
+  } catch {}
   return next;
 }
 

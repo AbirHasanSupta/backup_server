@@ -58,6 +58,7 @@ export type CommentsSheetProps = {
   scope?: 'post' | 'reel';
   isOwner?: boolean;
   confirmDelete?: boolean;
+  highlightCommentId?: number | string | null;
   onClose: () => void;
   onCountChange?: (count: number, delta: number) => void;
 };
@@ -149,6 +150,7 @@ export function CommentsSheet({
   scope = 'post',
   isOwner = false,
   confirmDelete = true,
+  highlightCommentId = null,
   onClose,
   onCountChange,
 }: CommentsSheetProps) {
@@ -164,6 +166,7 @@ export function CommentsSheet({
   const [draft, setDraft] = useState('');
   const [replyTarget, setReplyTarget] = useState<{ rootId: number | string; name: string } | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<UnifiedComment | null>(null);
+  const [highlightedId, setHighlightedId] = useState<string | null>(null);
   const [typingPeers, setTypingPeers] = useState<Record<string, TypingPeer>>({});
   const [readReceipts, setReadReceipts] = useState<Record<string, number>>({});
   const myIdentityRef = useRef<{ deviceId: string; name: string }>({
@@ -178,7 +181,9 @@ export function CommentsSheet({
   const lastTypingSentAtRef = useRef(0);
   const typingIdleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const scrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const focusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastScrolledHighlightRef = useRef<string | null>(null);
   const isTypingRef = useRef(false);
 
   const numericMediaId = useMemo(() => toNumericMediaId(mediaId), [mediaId]);
@@ -638,11 +643,52 @@ export function CommentsSheet({
       ? Math.max(150, windowH - keyboardHeight - 250)
       : Math.max(220, windowH * 0.5);
 
+  // Scroll to and briefly highlight a targeted comment (e.g. from notification tap).
+  useEffect(() => {
+    if (!visible) {
+      lastScrolledHighlightRef.current = null;
+      setHighlightedId(null);
+      if (highlightTimerRef.current) {
+        clearTimeout(highlightTimerRef.current);
+        highlightTimerRef.current = null;
+      }
+      return;
+    }
+    if (highlightCommentId == null || loading || threads.length === 0) return;
+    const targetStr = String(highlightCommentId);
+    const key = `${mediaId ?? ''}:${targetStr}`;
+    if (lastScrolledHighlightRef.current === key) return;
+
+    const threadIdx = threads.findIndex(
+      (t) => String(t.root.id) === targetStr || t.replies.some((r) => String(r.id) === targetStr),
+    );
+    if (threadIdx < 0) return;
+    lastScrolledHighlightRef.current = key;
+    setHighlightedId(targetStr);
+    if (scrollTimerRef.current) clearTimeout(scrollTimerRef.current);
+    scrollTimerRef.current = setTimeout(() => {
+      try {
+        listRef.current?.scrollToIndex({ index: threadIdx, animated: true, viewPosition: 0.3 });
+      } catch {}
+    }, 160);
+    if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
+    highlightTimerRef.current = setTimeout(() => {
+      setHighlightedId((cur) => (cur === targetStr ? null : cur));
+    }, 2800);
+  }, [visible, mediaId, highlightCommentId, loading, threads]);
+
+  useEffect(() => {
+    return () => {
+      if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
+    };
+  }, []);
+
   const renderCommentItem = (c: UnifiedComment, opts: { isReply?: boolean; rootId: number | string; isOrphan?: boolean }) => {
     const name = getCommentDisplayName(c);
     const initial = String(name).trim().charAt(0).toUpperCase() || '?';
     const isSending = c.clientStatus === 'sending';
     const isFailed = c.clientStatus === 'failed';
+    const isHighlighted = highlightedId !== null && String(c.id) === highlightedId;
     const showSeen = !isSending && !isFailed && lastOwnSentId?.id === String(c.id) && seenCountForLastOwn > 0;
     const avatarSize = opts.isReply ? 26 : 32;
 
@@ -652,6 +698,12 @@ export function CommentsSheet({
         style={[
           styles.row,
           opts.isReply && styles.replyRow,
+          isHighlighted && {
+            backgroundColor: colors.primarySoft,
+            borderRadius: Radius.md,
+            paddingHorizontal: Spacing.two,
+            marginHorizontal: -Spacing.two,
+          },
           (isSending || isFailed) && { opacity: isSending ? 0.72 : 1 },
         ]}
       >
@@ -792,6 +844,17 @@ export function CommentsSheet({
           style={[styles.list, { maxHeight: listMaxHeight }]}
           contentContainerStyle={styles.listContent}
           keyboardShouldPersistTaps="handled"
+          onScrollToIndexFailed={(info) => {
+            listRef.current?.scrollToOffset({
+              offset: Math.max(0, info.averageItemLength * info.index),
+              animated: true,
+            });
+            setTimeout(() => {
+              try {
+                listRef.current?.scrollToIndex({ index: info.index, animated: true, viewPosition: 0.3 });
+              } catch {}
+            }, 140);
+          }}
           renderItem={({ item: thread }) => (
             <View style={styles.threadWrap}>
               {renderCommentItem(thread.root, {

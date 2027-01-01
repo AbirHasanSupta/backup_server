@@ -13,7 +13,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useRouter } from 'expo-router';
 import { AppColors, Radius, Spacing, TextScale } from '@/constants/theme';
 import { AppIcon } from '@/components/AppIcon';
-import { AppBottomSheet, EmptyState } from '@/components/ui';
+import { AppBottomSheet, ConfirmDialog, EmptyState } from '@/components/ui';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { formatRelativeOrLocal } from '@/utils/dateFormat';
 import { hapticLight, hapticSelection } from '@/utils/haptics';
@@ -21,6 +21,7 @@ import {
   ActivityCategory,
   ActivityItem,
   initActivityCollector,
+  resolveActivityRoute,
   useActivityInbox,
 } from '@/utils/activityStore';
 
@@ -126,6 +127,8 @@ export function ActivityInboxProvider({ children }: { children: React.ReactNode 
         onMarkRead={inbox.markRead}
         onMarkAllRead={inbox.markAllRead}
         onClearRead={inbox.clearRead}
+        onClearAll={inbox.clearAll}
+        onDeleteItem={inbox.deleteItem}
       />
     </ActivityInboxContext.Provider>
   );
@@ -141,6 +144,8 @@ type SheetProps = {
   onMarkRead: (id: string) => Promise<ActivityItem[]>;
   onMarkAllRead: () => Promise<ActivityItem[]>;
   onClearRead: () => Promise<ActivityItem[]>;
+  onClearAll: () => Promise<ActivityItem[]>;
+  onDeleteItem: (id: string) => Promise<ActivityItem[]>;
 };
 
 export function ActivityInboxSheet({
@@ -153,12 +158,15 @@ export function ActivityInboxSheet({
   onMarkRead,
   onMarkAllRead,
   onClearRead,
+  onClearAll,
+  onDeleteItem,
 }: SheetProps) {
   const router = useRouter();
   const { colors } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const [filter, setFilter] = useState<FilterTab>('all');
   const [refreshing, setRefreshing] = useState(false);
+  const [clearAllConfirmOpen, setClearAllConfirmOpen] = useState(false);
   const navTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -204,13 +212,14 @@ export function ActivityInboxSheet({
         await onMarkRead(item.id);
       }
       onClose();
-      if (item.route.startsWith('/feed')) {
+      const targetRoute = resolveActivityRoute(item);
+      if (targetRoute.startsWith('/feed')) {
         void AsyncStorage.setItem('feed_force_refresh', '1');
       }
       // Allow modal dismissal frame to start cleanly before pushing route on Android.
       if (navTimerRef.current) clearTimeout(navTimerRef.current);
       navTimerRef.current = setTimeout(() => {
-        router.push(item.route as any);
+        router.push(targetRoute as any);
       }, 80);
     },
     [onMarkRead, onClose, router],
@@ -259,33 +268,64 @@ export function ActivityInboxSheet({
         </ScrollView>
 
         <View style={styles.actionRow}>
+          <View style={styles.actionLeft}>
+            <TouchableOpacity
+              onPress={() => {
+                hapticLight();
+                void onMarkAllRead();
+              }}
+              disabled={unreadCount === 0}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel="Mark all notifications as read"
+            >
+              <Text style={[styles.actionText, { color: unreadCount > 0 ? colors.primary : colors.textMuted }]}>
+                Mark all read
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={() => {
+                hapticLight();
+                void onClearRead();
+              }}
+              disabled={!hasReadItems}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel="Clear read notifications"
+            >
+              <Text style={[styles.actionText, { color: hasReadItems ? colors.textSecondary : colors.textMuted }]}>
+                Clear read
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={() => {
+                hapticLight();
+                setClearAllConfirmOpen(true);
+              }}
+              disabled={items.length === 0}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel="Clear all notifications"
+            >
+              <Text style={[styles.actionText, { color: items.length > 0 ? colors.error : colors.textMuted }]}>
+                Clear all
+              </Text>
+            </TouchableOpacity>
+          </View>
           <TouchableOpacity
             onPress={() => {
               hapticLight();
-              void onMarkAllRead();
+              onClose();
+              if (navTimerRef.current) clearTimeout(navTimerRef.current);
+              navTimerRef.current = setTimeout(() => {
+                router.push('/settings' as any);
+              }, 80);
             }}
-            disabled={unreadCount === 0}
             hitSlop={8}
             accessibilityRole="button"
-            accessibilityLabel="Mark all notifications as read"
+            accessibilityLabel="Notification settings"
           >
-            <Text style={[styles.actionText, { color: unreadCount > 0 ? colors.primary : colors.textMuted }]}>
-              Mark all read
-            </Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            onPress={() => {
-              hapticLight();
-              void onClearRead();
-            }}
-            disabled={!hasReadItems}
-            hitSlop={8}
-            accessibilityRole="button"
-            accessibilityLabel="Clear read notifications"
-          >
-            <Text style={[styles.actionText, { color: hasReadItems ? colors.textSecondary : colors.textMuted }]}>
-              Clear read
-            </Text>
+            <AppIcon androidName="tune" iosName="slider.horizontal.3" color={colors.textSecondary} size={18} />
           </TouchableOpacity>
         </View>
       </View>
@@ -372,11 +412,38 @@ export function ActivityInboxSheet({
                   </Text>
                 </View>
                 {!item.read && <View style={[styles.unreadDot, { backgroundColor: colors.primary }]} />}
+                <TouchableOpacity
+                  onPress={() => {
+                    hapticLight();
+                    void onDeleteItem(item.id);
+                  }}
+                  hitSlop={8}
+                  style={styles.dismissBtn}
+                  accessibilityRole="button"
+                  accessibilityLabel="Dismiss notification"
+                >
+                  <AppIcon androidName="close" iosName="xmark" color={colors.textMuted} size={15} />
+                </TouchableOpacity>
               </TouchableOpacity>
             );
           }}
         />
       )}
+
+      <ConfirmDialog
+        visible={clearAllConfirmOpen}
+        title="Clear all activity?"
+        message="Remove every item from your Activity Inbox on this device?"
+        confirmLabel="Clear all"
+        tone="danger"
+        icon="delete_sweep"
+        iosIcon="trash"
+        onCancel={() => setClearAllConfirmOpen(false)}
+        onConfirm={() => {
+          setClearAllConfirmOpen(false);
+          void onClearAll();
+        }}
+      />
     </AppBottomSheet>
   );
 }
@@ -408,8 +475,14 @@ const createStyles = (colors: AppColors) =>
     },
     actionRow: {
       flexDirection: 'row',
+      alignItems: 'center',
       justifyContent: 'space-between',
       paddingHorizontal: Spacing.four,
+    },
+    actionLeft: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: Spacing.three,
     },
     actionText: {
       fontSize: TextScale.xs,
@@ -481,5 +554,9 @@ const createStyles = (colors: AppColors) =>
       width: 8,
       height: 8,
       borderRadius: 4,
+    },
+    dismissBtn: {
+      padding: 4,
+      marginLeft: -4,
     },
   });

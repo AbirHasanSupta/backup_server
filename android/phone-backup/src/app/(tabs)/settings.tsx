@@ -1496,14 +1496,18 @@ export default function SettingsScreen() {
         </Animated.View>
 
         <Animated.View entering={FadeInDown.duration(300).delay(425)}>
-          <SectionHeader title="Notifications" styles={styles} />
+          <SectionHeader title="Notifications & Activity" styles={styles} />
           <SettingsCard styles={styles}>
             {([
+              { key: 'activityInboxEnabled', label: 'Activity Inbox history', sub: 'Save alerts inside the Activity bell', android: 'inbox', ios: 'tray.fill' },
+              { key: 'comments', label: 'Comments & replies', sub: 'Only on your posts/reels or replies to you', android: 'chat_bubble', ios: 'bubble.left.fill' },
+              { key: 'reactions', label: 'Reactions', sub: 'Only when someone reacts to your posts/reels', android: 'favorite', ios: 'heart.fill' },
+              { key: 'newShares', label: 'New shared posts', sub: 'When friends share photos or reels with you', android: 'dynamic_feed', ios: 'bell.badge.fill' },
               { key: 'memories', label: 'On This Day memories', sub: 'Daily throwback reminders', android: 'auto_awesome', ios: 'sparkles' },
               { key: 'flashback', label: 'Surprise flashbacks', sub: 'Occasional rediscovered moments', android: 'history_toggle_off', ios: 'clock.arrow.circlepath' },
               { key: 'streakRisk', label: 'Streak reminders', sub: 'Evening nudge to keep your streak alive', android: 'local_fire_department', ios: 'flame.fill' },
               { key: 'recap', label: 'Monthly recap ready', sub: 'When a new Rewind Reel finishes rendering', android: 'movie', ios: 'film.fill' },
-              { key: 'newShares', label: 'New shared posts', sub: 'When friends share photos or reels with you', android: 'dynamic_feed', ios: 'bell.badge.fill' },
+              { key: 'syncAlerts', label: 'Backup & pairing alerts', sub: 'Failed uploads and device pairing updates', android: 'sync_problem', ios: 'exclamationmark.arrow.triangle.2.circlepath' },
             ] as const).map((item, idx) => (
               <React.Fragment key={item.key}>
                 {idx > 0 && <View style={styles.divider} />}

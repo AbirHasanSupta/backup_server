@@ -5,12 +5,25 @@ import {
   setActivityInboxRaw,
   clearActivityInboxRaw,
   getDeviceId,
+  getNotificationPrefs,
 } from '../../settings';
 import {
   getPendingShareNotifications,
   markShareNotificationsSeen,
 } from '../../downloader';
+import {
+  showCommentNotification,
+  showReactionNotification,
+} from '../../notificationService';
 import { getFailedUploadsSummary } from '@/utils/failedUploadsStore';
+
+async function readPrefsSafe(): Promise<Record<string, any>> {
+  try {
+    return (await getNotificationPrefs()) || {};
+  } catch {
+    return {};
+  }
+}
 
 export type ActivityCategory =
   | 'share'
@@ -34,6 +47,179 @@ export type ActivityItem = {
 };
 
 const MAX_ACTIVITY_ITEMS = 100;
+
+export function buildFeedTargetRoute(opts: {
+  groupId?: string | null;
+  mediaId?: number | string | null;
+  openComments?: boolean;
+  commentId?: number | string | null;
+  parentCommentId?: number | string | null;
+}): string {
+  const qp: string[] = [];
+  if (opts.groupId) qp.push(`groupId=${encodeURIComponent(String(opts.groupId))}`);
+  if (opts.mediaId != null && opts.mediaId !== '' && opts.mediaId !== 'unknown') {
+    qp.push(`mediaId=${encodeURIComponent(String(opts.mediaId))}`);
+  }
+  if (opts.openComments) qp.push('openComments=1');
+  if (opts.commentId != null && opts.commentId !== '') {
+    qp.push(`commentId=${encodeURIComponent(String(opts.commentId))}`);
+  }
+  if (opts.parentCommentId != null && opts.parentCommentId !== '') {
+    qp.push(`parentCommentId=${encodeURIComponent(String(opts.parentCommentId))}`);
+  }
+  return qp.length > 0 ? `/feed?${qp.join('&')}` : '/feed';
+}
+
+export function buildReelTargetRoute(opts: {
+  mediaId?: number | string | null;
+  openComments?: boolean;
+  commentId?: number | string | null;
+}): string {
+  const qp: string[] = [];
+  if (opts.mediaId != null && opts.mediaId !== '' && opts.mediaId !== 'unknown') {
+    qp.push(`mediaId=${encodeURIComponent(String(opts.mediaId))}`);
+  }
+  if (opts.openComments) qp.push('openComments=1');
+  if (opts.commentId != null && opts.commentId !== '') {
+    qp.push(`commentId=${encodeURIComponent(String(opts.commentId))}`);
+  }
+  return qp.length > 0 ? `/reels?${qp.join('&')}` : '/reels';
+}
+
+export function buildMemoryTargetRoute(
+  mode: 'today' | 'flashback',
+  item?: Record<string, any> | null,
+): string {
+  const qp: string[] = [mode === 'today' ? 'today=1' : 'flashback=1'];
+  if (item && item.relative_path) {
+    qp.push(`relative_path=${encodeURIComponent(String(item.relative_path))}`);
+    if (item.source_type) qp.push(`source_type=${encodeURIComponent(String(item.source_type))}`);
+    if (item.source_id != null && item.source_id !== '') {
+      qp.push(`source_id=${encodeURIComponent(String(item.source_id))}`);
+    }
+    if (item.source_label) qp.push(`source_label=${encodeURIComponent(String(item.source_label))}`);
+    if (item.size != null) qp.push(`size=${encodeURIComponent(String(item.size))}`);
+    if (item.capture_time != null) qp.push(`capture_time=${encodeURIComponent(String(item.capture_time))}`);
+    if (item.is_video != null) qp.push(`is_video=${item.is_video ? '1' : '0'}`);
+    if (item.year != null) qp.push(`year=${encodeURIComponent(String(item.year))}`);
+    if (item.years_ago != null) qp.push(`years_ago=${encodeURIComponent(String(item.years_ago))}`);
+  }
+  return `/memories?${qp.join('&')}`;
+}
+
+/**
+ * Resolve the exact navigation route for an ActivityItem, upgrading legacy
+ * entries that were stored before deep-link query parameters were added, and
+ * attaching a fresh `focusTs` so repeat taps re-trigger the target screen.
+ */
+export function resolveActivityRoute(item: ActivityItem): string {
+  let route = item.route || '/feed';
+  const hasQuery = route.includes('?');
+  if (!hasQuery) {
+    if (item.category === 'share' && item.serverGroupId) {
+      route = buildFeedTargetRoute({ groupId: item.serverGroupId });
+    } else if (item.category === 'comment' && item.meta) {
+      route = item.meta.scope === 'reel'
+        ? buildReelTargetRoute({
+            mediaId: item.meta.mediaId,
+            openComments: true,
+            commentId: item.meta.commentId,
+          })
+        : buildFeedTargetRoute({
+            groupId: item.serverGroupId || item.meta.groupId,
+            mediaId: item.meta.mediaId,
+            openComments: true,
+            commentId: item.meta.commentId,
+            parentCommentId: item.meta.parentCommentId,
+          });
+    } else if (item.category === 'reaction' && item.meta) {
+      route = item.meta.scope === 'reel'
+        ? buildReelTargetRoute({ mediaId: item.meta.mediaId })
+        : buildFeedTargetRoute({
+            groupId: item.serverGroupId || item.meta.groupId,
+            mediaId: item.meta.mediaId,
+          });
+    }
+  }
+  const sep = route.includes('?') ? '&' : '?';
+  if (!/[?&]focusTs=/.test(route) && (route.startsWith('/feed') || route.startsWith('/reels') || route.startsWith('/memories'))) {
+    route = `${route}${sep}focusTs=${Date.now()}`;
+  }
+  return route;
+}
+
+export async function recordMemoryActivity(count: number, firstItem?: Record<string, any> | null): Promise<void> {
+  const prefs = await readPrefsSafe();
+  if (prefs.activityInboxEnabled === false || prefs.memories === false) return;
+  const now = new Date();
+  const dayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  await upsertActivityItem({
+    id: `memory:today:${dayKey}`,
+    category: 'memory',
+    title: 'On This Day',
+    body: count > 1
+      ? `You have ${count} memories from past years.`
+      : 'You have a memory from a past year.',
+    createdAt: Date.now(),
+    read: false,
+    route: buildMemoryTargetRoute('today', firstItem),
+    meta: firstItem ? { relativePath: firstItem.relative_path } : undefined,
+  });
+}
+
+export async function recordFlashbackActivity(item: Record<string, any>): Promise<void> {
+  const prefs = await readPrefsSafe();
+  if (prefs.activityInboxEnabled === false || prefs.flashback === false) return;
+  const yearsAgo = Number(item?.years_ago) || 0;
+  const relPath = String(item?.relative_path || '');
+  await upsertActivityItem({
+    id: `memory:flashback:${relPath || Date.now()}`,
+    category: 'memory',
+    title: 'Remember this?',
+    body: yearsAgo === 1
+      ? 'A memory from a year ago this week.'
+      : yearsAgo > 1
+        ? `A memory from ${yearsAgo} years ago this week.`
+        : 'A surprise memory from your library.',
+    createdAt: Date.now(),
+    read: false,
+    route: buildMemoryTargetRoute('flashback', item),
+    meta: relPath ? { relativePath: relPath } : undefined,
+  });
+}
+
+export async function recordRecapActivity(year: number, month?: number | null): Promise<void> {
+  const prefs = await readPrefsSafe();
+  if (prefs.activityInboxEnabled === false || prefs.recap === false) return;
+  const m = month != null ? String(month) : '';
+  await upsertActivityItem({
+    id: `rewind:${year}-${m || 'year'}`,
+    category: 'rewind',
+    title: 'Your Rewind Reel is ready',
+    body: m
+      ? `Watch your ${year}-${m.padStart(2, '0')} highlight reel`
+      : `Watch your ${year} highlight reel`,
+    createdAt: Date.now(),
+    read: false,
+    route: `/memories?recap=1&recapYear=${encodeURIComponent(String(year))}&recapMonth=${encodeURIComponent(m)}`,
+  });
+}
+
+export async function recordStreakRiskActivity(streak: number): Promise<void> {
+  const prefs = await readPrefsSafe();
+  if (prefs.activityInboxEnabled === false || prefs.streakRisk === false) return;
+  const now = new Date();
+  const dayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  await upsertActivityItem({
+    id: `streak:${dayKey}`,
+    category: 'failed_sync',
+    title: `Keep your ${streak}-day streak alive`,
+    body: 'Back up today so your streak does not reset.',
+    createdAt: Date.now(),
+    read: false,
+    route: '/pending',
+  });
+}
 
 let _cache: ActivityItem[] | null = null;
 let _loadPromise: Promise<ActivityItem[]> | null = null;
@@ -230,6 +416,8 @@ export async function clearAllActivity(): Promise<ActivityItem[]> {
 /** Sync unseen server share notifications into the local Activity Inbox. */
 export async function syncPendingServerSharesToInbox(): Promise<void> {
   try {
+    const prefs = await readPrefsSafe();
+    if (prefs.activityInboxEnabled === false || prefs.newShares === false) return;
     const [res, myDeviceId] = await Promise.all([
       getPendingShareNotifications(),
       getDeviceId().catch(() => ''),
@@ -256,7 +444,7 @@ export async function syncPendingServerSharesToInbox(): Promise<void> {
         body: rawCaption || (itemCount > 1 ? `${itemCount} items added to your feed` : 'Tap to view in Feed'),
         createdAt: createdAtMs,
         read: false,
-        route: '/feed',
+        route: buildFeedTargetRoute({ groupId }),
         serverGroupId: groupId,
       });
     }
@@ -273,6 +461,8 @@ async function syncFailedUploadsSummaryToInbox(summary?: { count?: number } | nu
       await removeActivityItem('failed_sync:active');
       return;
     }
+    const prefs = await readPrefsSafe();
+    if (prefs.activityInboxEnabled === false || prefs.syncAlerts === false) return;
     await upsertActivityItem(
       {
         id: 'failed_sync:active',
@@ -321,14 +511,22 @@ export function initActivityCollector(): () => void {
   void resolveMyDeviceId();
 
   const subs = [
-    DeviceEventEmitter.addListener('feed_updated', (data: any) => {
+    DeviceEventEmitter.addListener('ws_new_share', (data: any) => {
       void (async () => {
-        // P2P shares emit both 'p2p-share-received' and 'feed_updated' — skip duplicate here.
+        // Listen strictly to targeted server share events so local feed UI refreshes
+        // (deletes, hides, P2P reactions) and non-target posts never create inbox alerts.
         if (!data || data.is_p2p) return;
+        const prefs = await readPrefsSafe();
+        if (prefs.activityInboxEnabled === false || prefs.newShares === false) return;
         const myId = await resolveMyDeviceId();
         const sharerId = String(data.shared_by_device_id || '');
         if (myId && sharerId === myId) return;
-        const groupId = String(data.group_id || data.id || `ts_${Date.now()}`);
+        if (Array.isArray(data.target_device_ids)) {
+          const targets = data.target_device_ids.map((id: any) => String(id));
+          if (!myId || !targets.includes(myId)) return;
+        }
+        const groupId = String(data.group_id || data.id || '').trim();
+        if (!groupId) return;
         const sender =
           data.shared_by ||
           data.shared_by_username ||
@@ -344,71 +542,199 @@ export function initActivityCollector(): () => void {
           body: caption || 'Tap to view in Feed',
           createdAt: Date.now(),
           read: false,
-          route: '/feed',
-          serverGroupId: data.group_id ? String(data.group_id) : undefined,
+          route: buildFeedTargetRoute({ groupId }),
+          serverGroupId: groupId,
         });
       })();
     }),
 
     DeviceEventEmitter.addListener('p2p-share-received', (data: any) => {
-      const shareId = String(data?.group_id || data?.id || Date.now());
-      const sender =
-        data?.shared_by_username ||
-        data?.shared_by_device_name ||
-        data?.sender_name ||
-        data?.shared_by ||
-        data?.device_name ||
-        'Nearby phone';
-      const caption = typeof data?.caption === 'string' ? data.caption.trim() : '';
-      void upsertActivityItem({
-        id: `p2p_share:${shareId}`,
-        category: 'share',
-        title: `${sender} sent via P2P`,
-        body: caption || 'Saved on your phone · tap to view in Feed',
-        createdAt: Date.now(),
-        read: false,
-        route: '/feed',
-      });
+      void (async () => {
+        const prefs = await readPrefsSafe();
+        if (prefs.activityInboxEnabled === false || prefs.newShares === false) return;
+        const shareId = String(data?.group_id || data?.id || Date.now());
+        const sender =
+          data?.shared_by_username ||
+          data?.shared_by_device_name ||
+          data?.sender_name ||
+          data?.shared_by ||
+          data?.device_name ||
+          'Nearby phone';
+        const caption = typeof data?.caption === 'string' ? data.caption.trim() : '';
+        await upsertActivityItem({
+          id: `p2p_share:${shareId}`,
+          category: 'share',
+          title: `${sender} sent via P2P`,
+          body: caption || 'Saved on your phone · tap to view in Feed',
+          createdAt: Date.now(),
+          read: false,
+          route: buildFeedTargetRoute({ groupId: shareId }),
+          serverGroupId: shareId,
+        });
+      })();
+    }),
+
+    DeviceEventEmitter.addListener('p2p-comment-received', (data: any) => {
+      void (async () => {
+        if (!data) return;
+        const prefs = await readPrefsSafe();
+        if (prefs.activityInboxEnabled === false || prefs.comments === false) return;
+        const groupId = String(data.group_id || '');
+        const mediaId = data.media_id ?? groupId;
+        const commentId = data.comment_id ?? `${mediaId}_${Date.now()}`;
+        const author = String(data.author_name || 'Nearby peer');
+        const text = typeof data.text === 'string' ? data.text.trim() : '';
+        const isReplyToMe = Boolean(data.is_reply_to_me);
+        await upsertActivityItem({
+          id: `p2p_comment:${commentId}`,
+          category: 'comment',
+          title: isReplyToMe ? `${author} replied to your comment` : `${author} commented on your post`,
+          body: text || 'Tap to open conversation',
+          createdAt: Date.now(),
+          read: false,
+          route: buildFeedTargetRoute({
+            groupId: groupId || null,
+            mediaId,
+            openComments: true,
+            commentId: data.comment_id ?? null,
+            parentCommentId: data.parent_comment_id ?? null,
+          }),
+          serverGroupId: groupId || undefined,
+          meta: {
+            mediaId,
+            groupId: groupId || undefined,
+            scope: 'post',
+            commentId: data.comment_id ?? undefined,
+          },
+        });
+      })();
+    }),
+
+    DeviceEventEmitter.addListener('p2p-reaction-received', (data: any) => {
+      void (async () => {
+        if (!data) return;
+        const prefs = await readPrefsSafe();
+        if (prefs.activityInboxEnabled === false || prefs.reactions === false) return;
+        const groupId = String(data.group_id || '');
+        const mediaId = data.media_id ?? groupId;
+        const actorId = String(data.actor_id || 'peer');
+        const actorName = String(data.actor_name || 'Someone');
+        const emoji = String(data.emoji || '❤️');
+        await upsertActivityItem({
+          id: `p2p_reaction:${mediaId}:${actorId}:${emoji}`,
+          category: 'reaction',
+          title: `${actorName} reacted ${emoji}`,
+          body: 'On your post',
+          createdAt: Date.now(),
+          read: false,
+          route: buildFeedTargetRoute({ groupId: groupId || null, mediaId }),
+          serverGroupId: groupId || undefined,
+          meta: { mediaId, groupId: groupId || undefined, scope: 'post', emoji },
+        });
+      })();
     }),
 
     DeviceEventEmitter.addListener('social_updated', (data: any) => {
       void (async () => {
         if (!data) return;
+        const prefs = await readPrefsSafe();
         const myId = await resolveMyDeviceId();
         const actorId = String(data.device_id || '');
-        if (myId && actorId === myId) return;
+        if (!myId || actorId === myId) return;
+        const ownerIds: string[] = Array.isArray(data.owner_device_ids)
+          ? data.owner_device_ids.map((id: any) => String(id))
+          : [];
+        const isOwner = ownerIds.includes(myId);
         const mediaId = data.media_id ?? 'unknown';
+        const groupId = data.group_id ? String(data.group_id) : '';
         const scope = data.scope === 'reel' ? 'reel' : 'post';
-        const route = scope === 'reel' ? '/reels' : '/feed';
 
+        const actorName = String(data.actor_name || data.username || data.device_name || '').trim();
         if (data.comment !== undefined || data.comment_id !== undefined) {
+          if (prefs.comments === false) return;
+          const isReply = data.parent_comment_id != null;
+          const parentAuthorId = String(data.parent_comment_author_id || '');
+          const isReplyToMe = Boolean(isReply && parentAuthorId && parentAuthorId === myId);
+          // Notify only the post/media owner, or the author of the comment being replied to.
+          if (!isOwner && !isReplyToMe) return;
           const cid = data.comment_id ?? `${mediaId}_${Date.now()}`;
           const snippet = typeof data.comment === 'string' ? data.comment.trim() : '';
-          const isReply = data.parent_comment_id != null;
-          await upsertActivityItem({
-            id: `comment:${cid}`,
-            category: 'comment',
-            title: isReply ? 'New reply on a comment' : `New comment on a ${scope}`,
-            body: snippet || 'Tap to open conversation',
-            createdAt: Date.now(),
-            read: false,
-            route,
-            meta: { mediaId, scope },
-          });
+          const route = scope === 'reel'
+            ? buildReelTargetRoute({
+                mediaId,
+                openComments: true,
+                commentId: data.comment_id ?? null,
+              })
+            : buildFeedTargetRoute({
+                groupId: groupId || null,
+                mediaId,
+                openComments: true,
+                commentId: data.comment_id ?? null,
+                parentCommentId: data.parent_comment_id ?? null,
+              });
+          if (prefs.activityInboxEnabled !== false) {
+            await upsertActivityItem({
+              id: `comment:${cid}`,
+              category: 'comment',
+              title: isReplyToMe
+                ? actorName ? `${actorName} replied to your comment` : 'New reply to your comment'
+                : isReply
+                  ? actorName ? `${actorName} replied on your ${scope}` : `New reply on your ${scope}`
+                  : actorName ? `${actorName} commented on your ${scope}` : `New comment on your ${scope}`,
+              body: snippet || 'Tap to open conversation',
+              createdAt: Date.now(),
+              read: false,
+              route,
+              serverGroupId: groupId || undefined,
+              meta: {
+                mediaId,
+                groupId: groupId || undefined,
+                scope,
+                commentId: data.comment_id ?? undefined,
+                parentCommentId: data.parent_comment_id ?? undefined,
+              },
+            });
+          }
+          showCommentNotification({
+            mediaId,
+            groupId: groupId || null,
+            scope,
+            commentId: data.comment_id ?? null,
+            parentCommentId: data.parent_comment_id ?? null,
+            authorName: actorName,
+            text: snippet,
+            isReplyToMe,
+          }).catch(() => {});
         } else if (data.reaction !== undefined) {
           if (data.action === 'removed') return;
+          if (prefs.reactions === false) return;
+          // Reactions only notify the post/media owner.
+          if (!isOwner) return;
           const emoji = typeof data.reaction === 'string' ? data.reaction.trim() : '';
           if (!emoji) return;
-          await upsertActivityItem({
-            id: `reaction:${mediaId}:${actorId || 'peer'}:${emoji}`,
-            category: 'reaction',
-            title: `Someone reacted ${emoji}`,
-            body: `On your shared ${scope}`,
-            createdAt: Date.now(),
-            read: false,
-            route,
-            meta: { mediaId, scope, emoji },
-          });
+          const route = scope === 'reel'
+            ? buildReelTargetRoute({ mediaId })
+            : buildFeedTargetRoute({ groupId: groupId || null, mediaId });
+          if (prefs.activityInboxEnabled !== false) {
+            await upsertActivityItem({
+              id: `reaction:${mediaId}:${actorId || 'peer'}:${emoji}`,
+              category: 'reaction',
+              title: actorName ? `${actorName} reacted ${emoji}` : `Someone reacted ${emoji}`,
+              body: `On your ${scope}`,
+              createdAt: Date.now(),
+              read: false,
+              route,
+              serverGroupId: groupId || undefined,
+              meta: { mediaId, groupId: groupId || undefined, scope, emoji },
+            });
+          }
+          showReactionNotification({
+            mediaId,
+            groupId: groupId || null,
+            scope,
+            actorName,
+            emoji,
+          }).catch(() => {});
         }
       })();
     }),
@@ -418,6 +744,8 @@ export function initActivityCollector(): () => void {
         const eventName = String(payload?.event || '');
         const data = payload?.data || {};
         if (!eventName.startsWith('rewind_ready')) return;
+        const prefs = await readPrefsSafe();
+        if (prefs.activityInboxEnabled === false || prefs.recap === false) return;
         const colonIdx = eventName.indexOf(':');
         const targetSourceId = colonIdx >= 0 ? eventName.slice(colonIdx + 1) : '';
         const myId = await resolveMyDeviceId();
@@ -441,15 +769,19 @@ export function initActivityCollector(): () => void {
     }),
 
     DeviceEventEmitter.addListener('device_pairing_approved', () => {
-      void upsertActivityItem({
-        id: `pairing:approved:${Math.floor(Date.now() / 60000)}`,
-        category: 'pairing',
-        title: 'Device paired with server',
-        body: 'Your phone is approved and ready to back up.',
-        createdAt: Date.now(),
-        read: false,
-        route: '/settings',
-      });
+      void (async () => {
+        const prefs = await readPrefsSafe();
+        if (prefs.activityInboxEnabled === false || prefs.syncAlerts === false) return;
+        await upsertActivityItem({
+          id: `pairing:approved:${Math.floor(Date.now() / 60000)}`,
+          category: 'pairing',
+          title: 'Device paired with server',
+          body: 'Your phone is approved and ready to back up.',
+          createdAt: Date.now(),
+          read: false,
+          route: '/settings',
+        });
+      })();
     }),
 
     DeviceEventEmitter.addListener('failed-uploads-updated', (summary: any) => {
@@ -523,6 +855,7 @@ export function useActivityInbox() {
       markRead: markActivityRead,
       markAllRead: markAllActivityRead,
       clearRead: clearReadActivity,
+      clearAll: clearAllActivity,
       deleteItem: removeActivityItem,
     }),
     [items, unreadCount, loading, refresh],

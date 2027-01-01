@@ -364,9 +364,13 @@ export async function checkAndNotifyNewShares() {
   try {
     const prefs = await getNotificationPrefs();
     if (prefs?.newShares === false) return;
-    const { posts } = await getPendingShareNotifications();
+    const [{ posts }, myDeviceId] = await Promise.all([
+      getPendingShareNotifications(),
+      getDeviceId().catch(() => ''),
+    ]);
     if (!Array.isArray(posts) || posts.length === 0) return;
-    for (const post of posts) {
+    const incoming = posts.filter((p) => !myDeviceId || p?.shared_by_device_id !== myDeviceId);
+    for (const post of incoming) {
       await showNewSharePostNotification(post);
     }
     await markShareNotificationsSeen(posts.map((p) => p.group_id));

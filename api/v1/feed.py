@@ -378,6 +378,9 @@ async def react_media(
     res = social_repo.toggle_reaction(media_id, body.source_id, body.emoji.strip(), scope=body.scope)
     try:
         from services.ws_service import ws_service
+        owner_ids = social_repo.get_media_owner_device_ids(media_id)
+        share_group_id = social_repo.get_media_share_group_id(media_id)
+        actor_name = device_repo.get_device_display_name(body.source_id, fallback=body.source_id)
         ws_service.notify_new_reaction(
             media_id=media_id,
             reaction=res.get("emoji", body.emoji.strip()),
@@ -385,6 +388,9 @@ async def react_media(
             counts=res.get("counts", {}),
             scope=body.scope,
             action=res.get("action", "added"),
+            owner_device_ids=owner_ids,
+            group_id=share_group_id,
+            actor_name=actor_name,
         )
     except Exception:
         pass
@@ -440,6 +446,7 @@ async def add_comment(
     if not text:
         raise HTTPException(status_code=400, detail="Comment cannot be empty")
     parent_id = body.parent_comment_id
+    parent_author_id: str | None = None
     if parent_id is not None:
         parent = social_repo.get_comment_by_id(parent_id)
         if not parent or int(parent.get("media_id", -1)) != int(media_id):
@@ -448,6 +455,8 @@ async def add_comment(
         req_scope = (body.scope or "post").strip().lower()
         if parent_scope != req_scope:
             raise HTTPException(status_code=400, detail="Parent comment belongs to a different thread")
+        # Notify the specific comment author being replied to before flattening to the root thread.
+        parent_author_id = str(parent.get("source_id") or "").strip() or None
         # Flatten nesting to 1 level by anchoring replies on the root comment.
         if parent.get("parent_comment_id") is not None:
             parent_id = int(parent["parent_comment_id"])
@@ -465,6 +474,8 @@ async def add_comment(
     try:
         from services.ws_service import ws_service
         total_comments = social_repo.get_comment_counts_for_media_ids([media_id], scope=body.scope).get(media_id, 0)
+        owner_ids = social_repo.get_media_owner_device_ids(media_id)
+        share_group_id = social_repo.get_media_share_group_id(media_id)
         ws_service.notify_new_comment(
             media_id=media_id,
             comment=text[:2000],
@@ -473,6 +484,10 @@ async def add_comment(
             scope=body.scope,
             comment_id=comment.get("id"),
             parent_comment_id=parent_id,
+            owner_device_ids=owner_ids,
+            parent_comment_author_id=parent_author_id,
+            group_id=share_group_id,
+            actor_name=comment.get("display_name") or body.source_id,
         )
     except Exception:
         pass
