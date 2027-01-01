@@ -11,6 +11,7 @@ from database import (
     get_reactions_for_media_ids as db_get_reactions_for_media_ids,
     get_comment_counts_for_media_ids as db_get_comment_counts_for_media_ids,
     add_comment as db_add_comment,
+    get_comment_by_id as db_get_comment_by_id,
     get_comments_for_media as db_get_comments_for_media,
     delete_comment as db_delete_comment,
     is_media_or_post_creator as db_is_media_or_post_creator,
@@ -151,17 +152,23 @@ def get_comment_counts_for_media_ids(media_ids: List[int], scope: str = "post") 
     return db_get_comment_counts_for_media_ids(unique_ids, scope=scope)
 
 
-def add_comment(media_id: int, source_id: str, text: str, scope: str = "post") -> Dict[str, Any]:
+def add_comment(
+    media_id: int,
+    source_id: str,
+    text: str,
+    scope: str = "post",
+    parent_comment_id: int | None = None,
+) -> Dict[str, Any]:
     scope = (scope or "post").strip().lower()
     if is_postgres():
         now = int(time.time())
         execute_write(
-            "INSERT INTO comments (media_id, source_id, text, created_at, scope) VALUES (?, ?, ?, ?, ?)",
-            (media_id, source_id, text[:MAX_COMMENT_LENGTH], now, scope),
+            "INSERT INTO comments (media_id, source_id, text, created_at, scope, parent_comment_id) VALUES (?, ?, ?, ?, ?, ?)",
+            (media_id, source_id, text[:MAX_COMMENT_LENGTH], now, scope, parent_comment_id),
         )
         row = execute_read_one(
             """
-            SELECT c.id, c.media_id, c.source_id, c.text, c.created_at,
+            SELECT c.id, c.media_id, c.source_id, c.text, c.created_at, c.parent_comment_id,
                    d.device_name AS device_name, d.username AS username
             FROM comments c
             LEFT JOIN devices d ON d.device_id = c.source_id
@@ -174,15 +181,34 @@ def add_comment(media_id: int, source_id: str, text: str, scope: str = "post") -
             d = dict(row)
             d["scope"] = scope
             return d
-        return {"media_id": media_id, "source_id": source_id, "text": text, "created_at": now, "device_name": None, "username": None, "scope": scope}
-    return db_add_comment(media_id, source_id, text, scope=scope)
+        return {
+            "media_id": media_id,
+            "source_id": source_id,
+            "text": text,
+            "created_at": now,
+            "device_name": None,
+            "username": None,
+            "scope": scope,
+            "parent_comment_id": parent_comment_id,
+        }
+    return db_add_comment(media_id, source_id, text, scope=scope, parent_comment_id=parent_comment_id)
+
+
+def get_comment_by_id(comment_id: int) -> Dict[str, Any] | None:
+    if is_postgres():
+        row = execute_read_one(
+            "SELECT id, media_id, source_id, text, created_at, scope, parent_comment_id FROM comments WHERE id = ? LIMIT 1",
+            (comment_id,),
+        )
+        return dict(row) if row else None
+    return db_get_comment_by_id(comment_id)
 
 
 def get_comments_for_media(media_id: int, scope: str = "post") -> List[Dict[str, Any]]:
     scope = (scope or "post").strip().lower()
     if is_postgres():
         sql = """
-        SELECT c.id, c.media_id, c.source_id, c.text, c.created_at,
+        SELECT c.id, c.media_id, c.source_id, c.text, c.created_at, c.parent_comment_id,
                d.device_name, d.device_model, d.username
         FROM comments c
         LEFT JOIN devices d ON d.device_id = c.source_id

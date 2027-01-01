@@ -306,11 +306,14 @@ def init_pg_db():
                 source_id VARCHAR(64) NOT NULL,
                 text TEXT NOT NULL,
                 created_at BIGINT NOT NULL,
-                scope VARCHAR(16) NOT NULL DEFAULT 'post'
+                scope VARCHAR(16) NOT NULL DEFAULT 'post',
+                parent_comment_id BIGINT DEFAULT NULL
             );
             ALTER TABLE comments ADD COLUMN IF NOT EXISTS scope VARCHAR(16) NOT NULL DEFAULT 'post';
+            ALTER TABLE comments ADD COLUMN IF NOT EXISTS parent_comment_id BIGINT DEFAULT NULL;
             CREATE INDEX IF NOT EXISTS idx_comments_media ON comments(media_id, created_at ASC);
             CREATE INDEX IF NOT EXISTS idx_comments_media_scope ON comments(media_id, scope);
+            CREATE INDEX IF NOT EXISTS idx_comments_parent ON comments(parent_comment_id);
             """)
 
             # 7. Device Shares & Share Groups

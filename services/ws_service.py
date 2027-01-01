@@ -200,13 +200,23 @@ class WebSocketService:
         })
 
     @staticmethod
-    def notify_new_comment(media_id: int, comment: str, device_id: str, total_comments: int = 0, scope: str = "post") -> None:
+    def notify_new_comment(
+        media_id: int,
+        comment: str,
+        device_id: str,
+        total_comments: int = 0,
+        scope: str = "post",
+        comment_id: int | None = None,
+        parent_comment_id: int | None = None,
+    ) -> None:
         WebSocketService.broadcast_event("new_comment", {
             "media_id": media_id,
             "comment": comment,
             "device_id": device_id,
             "total_comments": total_comments,
             "scope": scope,
+            "comment_id": comment_id,
+            "parent_comment_id": parent_comment_id,
         })
 
     @staticmethod

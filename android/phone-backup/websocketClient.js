@@ -93,6 +93,11 @@ export function sendWebSocketMessage(action, payload = {}) {
   return false;
 }
 
+/**
+ * @param {number} mediaId
+ * @param {boolean} [isTyping=true]
+ * @param {string | null} [username=null]
+ */
 export function sendTypingStatus(mediaId, isTyping = true, username = null) {
   return sendWebSocketMessage('typing', {
     media_id: mediaId,

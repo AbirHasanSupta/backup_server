@@ -107,6 +107,7 @@ class CommentRequest(BaseModel):
     source_id: str
     text: str
     scope: str = "post"
+    parent_comment_id: int | None = None
 
 
 class CommentDeleteRequest(BaseModel):
@@ -436,7 +437,25 @@ async def add_comment(
     text = (body.text or "").strip()
     if not text:
         raise HTTPException(status_code=400, detail="Comment cannot be empty")
-    comment = social_repo.add_comment(media_id, body.source_id, text[:2000], scope=body.scope)
+    parent_id = body.parent_comment_id
+    if parent_id is not None:
+        parent = social_repo.get_comment_by_id(parent_id)
+        if not parent or int(parent.get("media_id", -1)) != int(media_id):
+            raise HTTPException(status_code=400, detail="Invalid parent comment")
+        parent_scope = (parent.get("scope") or "post").strip().lower()
+        req_scope = (body.scope or "post").strip().lower()
+        if parent_scope != req_scope:
+            raise HTTPException(status_code=400, detail="Parent comment belongs to a different thread")
+        # Flatten nesting to 1 level by anchoring replies on the root comment.
+        if parent.get("parent_comment_id") is not None:
+            parent_id = int(parent["parent_comment_id"])
+    comment = social_repo.add_comment(
+        media_id,
+        body.source_id,
+        text[:2000],
+        scope=body.scope,
+        parent_comment_id=parent_id,
+    )
     comment["is_own"] = True
     comment["can_delete"] = True
     comment["display_name"] = feed_service.format_display_name(comment.get("username"), comment.get("device_name")) or body.source_id
@@ -450,6 +469,8 @@ async def add_comment(
             device_id=body.source_id,
             total_comments=total_comments,
             scope=body.scope,
+            comment_id=comment.get("id"),
+            parent_comment_id=parent_id,
         )
     except Exception:
         pass

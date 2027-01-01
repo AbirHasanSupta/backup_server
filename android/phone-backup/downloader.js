@@ -3811,28 +3811,44 @@ async function handleLocalP2PAddComment(mediaId, text) {
  * @param {number|string} mediaId
  * @param {string} text
  * @param {string} [scope='post']
+ * @param {{ parentCommentId?: number|string|null, disableP2PFallback?: boolean }} [options]
  */
-export async function addComment(mediaId, text, scope = 'post') {
+export async function addComment(mediaId, text, scope = 'post', options = {}) {
   const isServer = await isServerMode();
   const isP2P = !mediaId || String(mediaId).startsWith('p2p_');
-  if (!isServer || isP2P) {
+  if (isP2P || (!isServer && !options?.disableP2PFallback)) {
     return handleLocalP2PAddComment(mediaId, text);
+  }
+  if (!isServer && options?.disableP2PFallback) {
+    throw new Error('Offline — check connection and retry');
+  }
+
+  const payload = { source_id: '', text, scope };
+  if (options && options.parentCommentId != null) {
+    const parsedParent = Number(options.parentCommentId);
+    if (Number.isInteger(parsedParent) && parsedParent > 0) {
+      payload.parent_comment_id = parsedParent;
+    }
   }
 
   try {
     const { ip, port, key, deviceId } = await getConfig();
+    payload.source_id = deviceId;
     return await fetchJsonWithTimeout(
       `http://${ip}:${port}/api/media/${encodeURIComponent(mediaId)}/comments`,
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
-        body: JSON.stringify({ source_id: deviceId, text, scope }),
+        body: JSON.stringify(payload),
       },
-      3000
+      5000
     );
   } catch (err) {
     if (isNetworkFailure(err)) {
       await setServerAvailable(false);
+      if (options?.disableP2PFallback) {
+        throw new Error('Network error — tap Retry to send');
+      }
       return handleLocalP2PAddComment(mediaId, text);
     }
     throw err;

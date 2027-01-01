@@ -843,11 +843,14 @@ def init_db():
     conn.execute("CREATE INDEX IF NOT EXISTS idx_reactions_lookup ON reactions(media_id, source_id)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_reactions_media_scope ON reactions(media_id, scope)")
 
-    # Migration: add scope to comments if not present
+    # Migration: add scope and parent_comment_id to comments if not present
     existing_comment_cols = {row[1] for row in conn.execute("PRAGMA table_info(comments)").fetchall()}
     if "scope" not in existing_comment_cols:
         conn.execute("ALTER TABLE comments ADD COLUMN scope TEXT NOT NULL DEFAULT 'post'")
+    if "parent_comment_id" not in existing_comment_cols:
+        conn.execute("ALTER TABLE comments ADD COLUMN parent_comment_id INTEGER DEFAULT NULL")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_comments_media_scope ON comments(media_id, scope)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_comments_parent ON comments(parent_comment_id)")
 
     # 17. saved_reels table for bookmarked reels
     conn.execute(
@@ -3293,14 +3296,20 @@ def save_cached_geocode(lat: float, lon: float, place_name: str) -> None:
 MAX_COMMENT_LENGTH = 2000
 
 
-def add_comment(media_id: int, source_id: str, text: str, scope: str = "post") -> dict:
+def add_comment(
+    media_id: int,
+    source_id: str,
+    text: str,
+    scope: str = "post",
+    parent_comment_id: int | None = None,
+) -> dict:
     """Insert a comment on a media item and return it with the commenter's device_name and display_name."""
     scope = (scope or "post").strip().lower()
     now_ts = int(_time.time())
     conn = get_conn()
     cur = conn.execute(
-        "INSERT INTO comments (media_id, source_id, text, created_at, scope) VALUES (?, ?, ?, ?, ?)",
-        (media_id, source_id, text, now_ts, scope),
+        "INSERT INTO comments (media_id, source_id, text, created_at, scope, parent_comment_id) VALUES (?, ?, ?, ?, ?, ?)",
+        (media_id, source_id, text, now_ts, scope, parent_comment_id),
     )
     conn.commit()
     cid = cur.lastrowid
@@ -3327,7 +3336,19 @@ def add_comment(media_id: int, source_id: str, text: str, scope: str = "post") -
         "text": text,
         "created_at": now_ts,
         "scope": scope,
+        "parent_comment_id": parent_comment_id,
     }
+
+
+def get_comment_by_id(comment_id: int) -> dict | None:
+    """Fetch a single comment row by ID (used to validate reply parents)."""
+    conn = get_read_conn()
+    row = conn.execute(
+        "SELECT id, media_id, source_id, text, created_at, scope, parent_comment_id FROM comments WHERE id = ? LIMIT 1",
+        (comment_id,),
+    ).fetchone()
+    conn.close()
+    return dict(row) if row else None
 
 
 def get_comments_for_media(media_id: int, scope: str = "post") -> list[dict]:
@@ -3336,7 +3357,7 @@ def get_comments_for_media(media_id: int, scope: str = "post") -> list[dict]:
     conn = get_read_conn()
     rows = conn.execute(
         """
-        SELECT c.id, c.media_id, c.source_id, c.text, c.created_at,
+        SELECT c.id, c.media_id, c.source_id, c.text, c.created_at, c.parent_comment_id,
                d.device_name AS device_name, d.username AS username
         FROM comments c
         LEFT JOIN devices d ON d.device_id = c.source_id
