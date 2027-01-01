@@ -15,12 +15,14 @@ import {
 } from 'react-native';
 import { Image } from 'expo-image';
 import * as FileSystem from 'expo-file-system/legacy';
-import { useRouter, useFocusEffect } from 'expo-router';
+import { useRouter, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Colors, AppColors, Spacing, Radius, TextScale } from '@/constants/theme';
 import { AppIcon } from '@/components/AppIcon';
 import { AppBottomSheet, EmptyState, useToast } from '@/components/ui';
 import { MediaLightbox, LightboxMediaItem } from '@/components/MediaLightbox';
+import { FailedUploadsView } from '@/components/FailedUploadsView';
+import { FailedUploadEntry, getFailedUploads } from '@/utils/failedUploadsStore';
 import { AnimatedPressable } from '@/components/AnimatedPressable';
 import { AnimatedListItem } from '@/components/AnimatedListItem';
 import { useAppTheme } from '@/hooks/use-app-theme';
@@ -111,10 +113,17 @@ const PENDING_SORT_OPTIONS: { id: PendingSort; label: string; androidIcon: strin
 
 export default function PendingBackupScreen() {
   const router = useRouter();
+  const params = useLocalSearchParams<{ tab?: string }>();
   const insets = useSafeAreaInsets();
   const { colors, isDark } = useAppTheme();
   const { showToast } = useToast();
   const styles = useMemo(() => createStyles(colors), [colors]);
+
+  const [activeTab, setActiveTab] = useState<'pending' | 'failed'>(
+    params.tab === 'failed' ? 'failed' : 'pending',
+  );
+  const [failedEntries, setFailedEntries] = useState<FailedUploadEntry[]>([]);
+  const [failedBusy, setFailedBusy] = useState(false);
 
   const [files, setFiles] = useState<PendingFile[]>([]);
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -155,6 +164,23 @@ export default function PendingBackupScreen() {
     previewFileRef.current = previewFile;
   }, [previewFile]);
 
+  useEffect(() => {
+    if (params.tab === 'failed') setActiveTab('failed');
+    else if (params.tab === 'pending') setActiveTab('pending');
+  }, [params.tab]);
+
+  const loadFailedEntries = useCallback(async () => {
+    const list = await getFailedUploads();
+    setFailedEntries(list);
+  }, []);
+
+  useEffect(() => {
+    const sub = DeviceEventEmitter.addListener('failed-uploads-updated', () => {
+      void loadFailedEntries();
+    });
+    return () => sub.remove();
+  }, [loadFailedEntries]);
+
   const loadCachedSnapshot = useCallback(async () => {
     const [summary, cached] = await Promise.all([
       getPendingBackupSummary(),
@@ -170,6 +196,7 @@ export default function PendingBackupScreen() {
     useCallback(() => {
       abortRef.current = false;
       loadCachedSnapshot();
+      void loadFailedEntries();
       const backSub = BackHandler.addEventListener('hardwareBackPress', () => {
         if (previewFileRef.current) {
           closePreviewRef.current();
@@ -182,7 +209,7 @@ export default function PendingBackupScreen() {
         abortRef.current = true;
         genRef.current += 1;
       };
-    }, [loadCachedSnapshot])
+    }, [loadCachedSnapshot, loadFailedEntries])
   );
 
   const refresh = useCallback(async (fromPull = false) => {
@@ -303,12 +330,14 @@ export default function PendingBackupScreen() {
         shouldStop: () => cancelUploadRef.current,
       });
 
-      const uploadedKeys = new Set(result.uploaded.map(fileKey));
+      const uploadedUris = new Set(result.uploaded.map((file: PendingFile) => file.uri));
       if (!mountedRef.current) return;
-      setFiles((prev) => prev.filter((file) => !uploadedKeys.has(fileKey(file))));
+      setFiles((prev) => prev.filter((file) => !uploadedUris.has(file.uri)));
       setSelected((prev) => {
         const next = new Set(prev);
-        uploadedKeys.forEach((key) => next.delete(key));
+        for (const f of files) {
+          if (uploadedUris.has(f.uri)) next.delete(fileKey(f));
+        }
         return next;
       });
 
@@ -353,7 +382,7 @@ export default function PendingBackupScreen() {
         setBackupProgress({ done: 0, total: 0, currentName: '' });
       }
     }
-  }, [showToast]);
+  }, [files, showToast]);
 
   const handleBackupSelected = useCallback(() => {
     hapticMedium();
@@ -492,25 +521,101 @@ export default function PendingBackupScreen() {
           <AppIcon androidName="arrow_back" iosName="chevron.left" color={colors.text} size={22} />
         </TouchableOpacity>
         <View style={styles.headerCenter}>
-          <Text style={styles.headerTitle}>New Files</Text>
+          <Text style={styles.headerTitle}>{activeTab === 'failed' ? 'Failed Uploads' : 'New Files'}</Text>
           <Text style={styles.headerSubtitle}>
-            {scanning
-              ? scanStatus || 'Scanning…'
-              : hasSnapshot
-                ? `${files.length} not backed up${totalPendingBytes > 0 ? ` · ${formatBytes(totalPendingBytes)}` : ''}`
-                : 'Pull down to scan'}
+            {activeTab === 'failed'
+              ? failedEntries.length === 0
+                ? 'No failed uploads'
+                : `${failedEntries.length} file${failedEntries.length === 1 ? '' : 's'} need attention`
+              : scanning
+                ? scanStatus || 'Scanning…'
+                : hasSnapshot
+                  ? `${files.length} not backed up${totalPendingBytes > 0 ? ` · ${formatBytes(totalPendingBytes)}` : ''}`
+                  : 'Pull down to scan'}
           </Text>
         </View>
         <TouchableOpacity
-          style={[styles.refreshBtn, busy && { opacity: 0.45 }]}
-          onPress={() => { hapticMedium(); handleManualRefresh(); }}
-          disabled={busy}
+          style={[styles.refreshBtn, (busy || failedBusy) && { opacity: 0.45 }]}
+          onPress={() => {
+            hapticMedium();
+            if (activeTab === 'failed') void loadFailedEntries();
+            else handleManualRefresh();
+          }}
+          disabled={busy || failedBusy}
           accessibilityRole="button"
-          accessibilityLabel="Refresh file list"
+          accessibilityLabel={activeTab === 'failed' ? 'Refresh failed uploads' : 'Refresh file list'}
         >
           <AppIcon androidName="refresh" iosName="arrow.clockwise" color={colors.primary} size={22} />
         </TouchableOpacity>
       </View>
+
+      {/* Pending / Failed segmented switcher */}
+      <View style={styles.segmentWrap}>
+        <View style={[styles.segmentTrack, { backgroundColor: colors.surfaceSoft, borderColor: colors.surfaceBorder }]}>
+          <TouchableOpacity
+            onPress={() => {
+              if (failedBusy) return;
+              hapticSelection();
+              setActiveTab('pending');
+            }}
+            style={[
+              styles.segmentBtn,
+              activeTab === 'pending' && { backgroundColor: colors.surface },
+            ]}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: activeTab === 'pending' }}
+          >
+            <Text
+              style={[
+                styles.segmentText,
+                { color: activeTab === 'pending' ? colors.text : colors.textSecondary },
+              ]}
+            >
+              Pending{files.length > 0 ? ` (${files.length})` : ''}
+            </Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            onPress={() => {
+              if (busy) return;
+              hapticSelection();
+              setActiveTab('failed');
+            }}
+            style={[
+              styles.segmentBtn,
+              activeTab === 'failed' && { backgroundColor: colors.surface },
+            ]}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: activeTab === 'failed' }}
+          >
+            <Text
+              style={[
+                styles.segmentText,
+                {
+                  color:
+                    activeTab === 'failed'
+                      ? failedEntries.length > 0
+                        ? colors.error
+                        : colors.text
+                      : failedEntries.length > 0
+                        ? colors.error
+                        : colors.textSecondary,
+                },
+              ]}
+            >
+              Failed{failedEntries.length > 0 ? ` (${failedEntries.length})` : ''}
+            </Text>
+          </TouchableOpacity>
+        </View>
+      </View>
+
+      {activeTab === 'failed' ? (
+        <FailedUploadsView
+          entries={failedEntries}
+          onRefresh={loadFailedEntries}
+          onBusyChange={setFailedBusy}
+        />
+      ) : (
+        <>
 
       {files.length > 0 && !busy && (
         <View style={styles.controlsWrap}>
@@ -887,6 +992,8 @@ export default function PendingBackupScreen() {
           />
         );
       })()}
+        </>
+      )}
     </View>
   );
 }
@@ -1207,4 +1314,26 @@ const createStyles = (colors: AppColors) => StyleSheet.create({
   previewUnsupported: { alignItems: 'center', paddingHorizontal: Spacing.six, gap: Spacing.three },
   previewUnsupportedTitle: { color: Colors.white, fontWeight: '800', fontSize: TextScale.base, textAlign: 'center' },
   previewUnsupportedBody: { color: 'rgba(255,255,255,0.75)', fontSize: TextScale.sm, textAlign: 'center', fontWeight: '600' },
+  segmentWrap: {
+    paddingHorizontal: Spacing.four,
+    paddingBottom: Spacing.two + 2,
+  },
+  segmentTrack: {
+    flexDirection: 'row',
+    borderRadius: Radius.lg,
+    borderWidth: 1,
+    padding: 3,
+    gap: 3,
+  },
+  segmentBtn: {
+    flex: 1,
+    paddingVertical: 8,
+    borderRadius: Radius.md,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  segmentText: {
+    fontSize: TextScale.xs,
+    fontWeight: '800',
+  },
 });

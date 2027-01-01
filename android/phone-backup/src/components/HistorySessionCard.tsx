@@ -1,5 +1,6 @@
 import React, { useState, useMemo } from 'react';
-import { View, Text, StyleSheet } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
+import { useRouter } from 'expo-router';
 import Animated, { FadeIn, FadeOut, LinearTransition } from 'react-native-reanimated';
 import { AppColors, Radius, Shadows, Spacing, TextScale } from '@/constants/theme';
 import { AppIcon } from '@/components/AppIcon';
@@ -117,6 +118,7 @@ const OUTCOME_CONFIG: Record<SyncOutcome, { label: string; androidIcon: string; 
 };
 
 export function HistorySessionCard({ session }: Props) {
+  const router = useRouter();
   const { colors } = useAppTheme();
   const [expanded, setExpanded] = useState(false);
   const styles = useMemo(() => createStyles(colors), [colors]);
@@ -144,7 +146,10 @@ export function HistorySessionCard({ session }: Props) {
     setExpanded((v) => !v);
   };
 
-  const hasDetail = session.uploadedFiles?.length > 0 || session.errorDetails?.length > 0;
+  const hasDetail =
+    session.uploadedFiles?.length > 0 ||
+    session.errorDetails?.length > 0 ||
+    (session.errors ?? 0) > 0;
 
   return (
     <AnimatedPressable
@@ -232,17 +237,27 @@ export function HistorySessionCard({ session }: Props) {
               </>
             )}
 
-            {session.errorDetails?.length > 0 && (
+            {(session.errorDetails?.length > 0 || (session.errors ?? 0) > 0) && (
               <>
                 <Text style={[styles.expandTitle, { color: colors.error, marginTop: session.uploadedFiles?.length > 0 ? Spacing.three : 0 }]}>
-                  Errors ({session.errorDetails.length})
+                  Errors ({session.errorDetails?.length || session.errors})
                 </Text>
-                {session.errorDetails.map((msg, i) => (
+                {(session.errorDetails || []).map((msg, i) => (
                   <View key={i} style={styles.errorRow}>
                     <AppIcon androidName="error_outline" iosName="exclamationmark.circle" color={colors.error} size={12} fallback="!" />
                     <Text style={styles.errorText} numberOfLines={2}>{formatUserFriendlyError(msg)}</Text>
                   </View>
                 ))}
+                <TouchableOpacity
+                  onPress={() => router.push('/pending?tab=failed')}
+                  activeOpacity={0.8}
+                  style={[styles.inspectBtn, { backgroundColor: colors.errorSoft, borderColor: colors.error }]}
+                  accessibilityRole="button"
+                  accessibilityLabel="Inspect failed uploads and retry"
+                >
+                  <AppIcon androidName="refresh" iosName="arrow.clockwise" color={colors.error} size={13} />
+                  <Text style={[styles.inspectBtnText, { color: colors.error }]}>Inspect &amp; Retry Failed</Text>
+                </TouchableOpacity>
               </>
             )}
           </Animated.View>
@@ -384,6 +399,21 @@ const createStyles = (colors: AppColors) => StyleSheet.create({
     fontSize: TextScale.xs,
     color: colors.error,
     fontWeight: '500',
+  },
+  inspectBtn: {
+    marginTop: Spacing.two,
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: Spacing.three,
+    paddingVertical: 6,
+    borderRadius: Radius.full,
+    borderWidth: 1,
+  },
+  inspectBtnText: {
+    fontSize: TextScale.xs,
+    fontWeight: '800',
   },
   tapHint: {
     fontSize: 10,

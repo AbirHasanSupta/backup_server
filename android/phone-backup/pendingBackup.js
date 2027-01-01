@@ -7,6 +7,7 @@ import {
 } from './scanner';
 import { uploadFile } from './uploader';
 import { loadScanSnapshot, saveScanSnapshot, isUploadedBatch, markUploadedBatch, getSyncRuntimeState, getFileCacheMatchKey } from './settings';
+import { recordFailedUploadsBatch, removeFailedUploadsByUris } from './src/utils/failedUploadsStore';
 
 const SNAPSHOT_KEY = 'pending_backup_snapshot_v1';
 const UPLOAD_CONCURRENCY = 2;
@@ -66,6 +67,24 @@ export async function getPendingBackupSummary() {
 
 export function getPendingBackupFiles() {
   return cachedFiles ? [...cachedFiles] : [];
+}
+
+/**
+ * Remove successfully uploaded files (e.g. from the Failed tab retry queue)
+ * from the in-memory pending cache and persist the updated badge count.
+ */
+export async function removeUploadedFromPendingCache(uris) {
+  if (!cachedFiles || !uris) return;
+  const uriSet = new Set();
+  for (const u of uris) {
+    if (u) uriSet.add(u);
+  }
+  if (!uriSet.size) return;
+  const next = cachedFiles.filter((file) => !uriSet.has(file.uri) && !uriSet.has(file.relativePath));
+  if (next.length === cachedFiles.length) return;
+  cachedFiles = next;
+  const summary = buildSummary(cachedFiles);
+  await persistSummary(summary);
 }
 
 /** Reuse Sync Now results — zero extra filesystem walk after a sync session. */
@@ -167,13 +186,21 @@ export async function uploadPendingFiles(files, options = {}) {
         } else {
           errors.push({
             file: enriched,
-            message: 'Server rejected the file. Check server logs.',
+            message: res?.error || 'Server rejected the file. Check server logs.',
+            statusCode: typeof res?.statusCode === 'number' ? res.statusCode : null,
           });
         }
       } catch (err) {
         errors.push({
           file,
           message: err?.message || 'Upload failed',
+          error: err,
+          statusCode:
+            typeof err?.statusCode === 'number'
+              ? err.statusCode
+              : typeof err?.status === 'number'
+                ? err.status
+                : null,
         });
       } finally {
         completed += 1;
@@ -188,6 +215,17 @@ export async function uploadPendingFiles(files, options = {}) {
   if (uploaded.length > 0) {
     await markUploadedBatch(uploaded);
     await saveScanSnapshot(uploaded, { merge: true }).catch(() => {});
+    await removeFailedUploadsByUris(uploaded.map((file) => file.uri || file.relativePath)).catch(() => {});
+  }
+  if (errors.length > 0) {
+    await recordFailedUploadsBatch(
+      errors.map((e) => ({
+        file: e.file,
+        error: e.error || new Error(e.message || 'Upload failed'),
+        source: 'pending',
+        statusCode: e.statusCode ?? null,
+      })),
+    ).catch(() => {});
   }
 
   if (cachedFiles) {

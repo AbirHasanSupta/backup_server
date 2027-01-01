@@ -336,7 +336,32 @@ async function getServerConfig() {
 }
 
 function removedDeviceError() {
-  return new Error('This phone was removed from the desktop app. Reconnect from Settings to resume backup.');
+  const err = new Error('This phone was removed from the desktop app. Reconnect from Settings to resume backup.');
+  err.statusCode = 403;
+  err.errorCode = 'auth';
+  return err;
+}
+
+function classifyCopyErrorCode(err) {
+  const msg = String(err?.message || '').toLowerCase();
+  if (/enoent|no such file|does not exist|not found/.test(msg)) return 'missing_local';
+  if (/eacces|permission|security|revoked|uri|open/.test(msg)) return 'permission';
+  return 'permission';
+}
+
+function classifyUploadErrorCode(err, statusCode) {
+  if (statusCode === 413) return 'too_large';
+  if (statusCode === 401 || statusCode === 403) return 'auth';
+  if (typeof statusCode === 'number' && statusCode >= 500 && statusCode <= 599) return 'server';
+  const msg = String(err?.message || '').toLowerCase();
+  if (/too large|exceeds.*limit|entity too large|payload too large/.test(msg)) return 'too_large';
+  if (/invalid api key|removed from the desktop|unauthorized|forbidden|not accepted|device token/.test(msg)) return 'auth';
+  if (/checksum|sha[-_]?256|hash mismatch|integrity/.test(msg)) return 'checksum';
+  if (/enoent|no such file|does not exist|not found|file missing|was deleted/.test(msg)) return 'missing_local';
+  if (/eacces|permission|security|revoked|uri.*grant|read access|cannot open/.test(msg)) return 'permission';
+  if (/timeout|timed out|network|fetch failed|econn|enotfound|offline|abort|socket|unreachable|connection reset|cannot connect|no server ip/.test(msg)) return 'network';
+  if (/invalid json|server rejected|internal server error|bad gateway|service unavailable|server error/.test(msg)) return 'server';
+  return undefined;
 }
 
 /**
@@ -512,8 +537,8 @@ export function prefetchServerUploadCache() {
  * Uploads a single file to the backup server.
  *
  * @param {{ uri: string, relativePath: string, modifiedTime: number, size: number, name: string }} item
- * @param {(bytes: number) => void} [onProgress]
- * @returns {Promise<boolean>} true if uploaded or already on server, false on failure
+ * @param {((bytes: number) => void) | null} [onProgress]
+ * @returns {Promise<{ success: boolean, status?: string, deviceTotalFiles?: number, deviceTotalSize?: number, statusCode?: number, error?: string }>}
  */
 export async function uploadFile(item, onProgress, options = {}) {
   const name = item.name || item.relativePath.split('/').pop() || '';
@@ -548,7 +573,9 @@ export async function uploadFile(item, onProgress, options = {}) {
         copyErr?.message
       );
       // Translate to a user-friendly error and re-throw so the worker counts it.
-      throw new Error(toUserFriendlyError(copyErr));
+      const err = new Error(toUserFriendlyError(copyErr));
+      err.errorCode = classifyCopyErrorCode(copyErr);
+      throw err;
     }
   }
 
@@ -623,7 +650,16 @@ export async function uploadFile(item, onProgress, options = {}) {
         item.relativePath,
         uploadErr?.message
       );
-      throw new Error(toUserFriendlyError(uploadErr));
+      const err = new Error(toUserFriendlyError(uploadErr));
+      const status = typeof uploadErr?.statusCode === 'number'
+        ? uploadErr.statusCode
+        : typeof uploadErr?.status === 'number'
+          ? uploadErr.status
+          : null;
+      if (status !== null) err.statusCode = status;
+      const derivedCode = uploadErr?.errorCode || classifyUploadErrorCode(uploadErr, status);
+      if (derivedCode) err.errorCode = derivedCode;
+      throw err;
     }
 
     onProgress && onProgress(uploadSize);
@@ -640,10 +676,24 @@ export async function uploadFile(item, onProgress, options = {}) {
     }
 
     // 401 = wrong API key — throw so the caller can surface this prominently
-    if (res.status === 401) throw new Error('Invalid API key');
+    if (res.status === 401) {
+      const err = new Error('Invalid API key');
+      err.statusCode = 401;
+      err.errorCode = 'auth';
+      throw err;
+    }
     if (res.status === 403) throw removedDeviceError();
 
-    return { success: false };
+    let serverDetail = '';
+    try {
+      const parsed = parseUploadBody(res.body);
+      serverDetail = parsed?.detail || parsed?.error || '';
+    } catch {}
+    return {
+      success: false,
+      statusCode: res.status,
+      error: serverDetail || `Server rejected the file (${res.status})`,
+    };
   } finally {
     // Always clean up the cache file, even on failure
     await FileSystem.deleteAsync(cacheUri, { idempotent: true }).catch(() => {});

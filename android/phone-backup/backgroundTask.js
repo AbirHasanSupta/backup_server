@@ -57,6 +57,7 @@ import {
   setLastStreakRiskNotifiedDate,
 } from './streak';
 import { setPendingBackupFromSync } from './pendingBackup';
+import { recordFailedUploadsBatch, removeFailedUploadsByUris } from './src/utils/failedUploadsStore';
 import { triggerWidgetRefresh } from './widget';
 import { reconcileP2PMediaWithServer } from './p2pServer';
 
@@ -998,6 +999,7 @@ export async function performActualSync(onProgress, runOptions = {}) {
   let lastError = null;
   let nextIndex = 0;
   const uploadedFiles = [];
+  const failedBatch = [];
 
   if (onProgress) await onProgress(0, totalUploads, { phase: 'uploading', currentFile: '' });
   reportServerActivity('Uploading files');
@@ -1070,7 +1072,14 @@ export async function performActualSync(onProgress, runOptions = {}) {
           }
         } else {
           errors++;
-          lastError = 'Server rejected the file. Check server logs.';
+          const rejectMsg = res?.error || 'Server rejected the file. Check server logs.';
+          lastError = rejectMsg;
+          failedBatch.push({
+            file,
+            error: new Error(rejectMsg),
+            source: 'sync',
+            statusCode: typeof res?.statusCode === 'number' ? res.statusCode : null,
+          });
         }
       } catch (err) {
         // Abandoned so interactive screens can reclaim Wi‑Fi — re-queue and pause.
@@ -1090,6 +1099,17 @@ export async function performActualSync(onProgress, runOptions = {}) {
         // (e.g. enrichFileMetadata failures) so no technical strings reach the UI.
         const friendlyMsg = sanitizeErrorForUser(err?.message || 'Upload failed');
         lastError = friendlyMsg;
+        failedBatch.push({
+          file,
+          error: err,
+          source: 'sync',
+          statusCode:
+            typeof err?.statusCode === 'number'
+              ? err.statusCode
+              : typeof err?.status === 'number'
+                ? err.status
+                : null,
+        });
         // Record error detail for history using file basename, not full path
         if (runOptions.sessionBuilder) {
           runOptions.sessionBuilder.errorDetails.push(`${file.name || file.relativePath.split('/').pop()}: ${friendlyMsg}`);
@@ -1118,6 +1138,17 @@ export async function performActualSync(onProgress, runOptions = {}) {
   const uploadConcurrency = getUploadConcurrency(pending);
   await Promise.all(Array.from({ length: uploadConcurrency }, (_, i) => worker(i)));
   await markUploadedBatch(uploadedFiles);
+  const resolvedUris = [
+    ...uploadedFiles.map((f) => f.uri || f.relativePath),
+    ...presentFiles.map((f) => f.uri || f.relativePath),
+    ...trustedFiles.map((f) => f.uri || f.relativePath),
+  ];
+  if (resolvedUris.length > 0) {
+    await removeFailedUploadsByUris(resolvedUris).catch(() => {});
+  }
+  if (failedBatch.length > 0) {
+    await recordFailedUploadsBatch(failedBatch).catch(() => {});
+  }
 
   // Match on the stable SAF document `uri` (unique per file and preserved by
   // enrichFileMetadata). pendingFileKey embeds size|mtime, which differ between

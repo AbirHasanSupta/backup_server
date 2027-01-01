@@ -51,6 +51,7 @@ import { useCollapsibleHeader } from '@/hooks/useCollapsibleHeader';
 import { getStreakData } from '../../../streak';
 import { StreakBadge } from '@/components/StreakBadge';
 import { getPendingBackupSummary, invalidatePendingBackupCache } from '../../../pendingBackup';
+import { getFailedUploadsSummary } from '@/utils/failedUploadsStore';
 import { getCleanupSummary, invalidateCleanupCache, formatFreeUpBytes } from '../../../freeUpStorage';
 import { hapticMedium, hapticWarning, hapticError } from '@/utils/haptics';
 import { formatRelativeOrLocal } from '@/utils/dateFormat';
@@ -227,6 +228,7 @@ export default function HomeScreen() {
   });
   const [streakModalVisible, setStreakModalVisible] = useState(false);
   const [pendingFilesCount, setPendingFilesCount] = useState<number | null>(null);
+  const [failedUploadsCount, setFailedUploadsCount] = useState(0);
   const [cleanupSummary, setCleanupSummary] = useState<{ count: number; totalBytes: number } | null>(null);
 
   const DOUBLE_TAP_WINDOW_MS = 1200;
@@ -365,6 +367,15 @@ export default function HomeScreen() {
     }
   }, []);
 
+  const loadFailedSummary = useCallback(async () => {
+    try {
+      const summary = await getFailedUploadsSummary();
+      setFailedUploadsCount(summary.count || 0);
+    } catch {
+      // Optional summary.
+    }
+  }, []);
+
   const loadCleanupSummary = useCallback(async () => {
     try {
       const summary = await getCleanupSummary();
@@ -412,9 +423,10 @@ export default function HomeScreen() {
       }
       loadStreak();
       loadPendingSummary();
+      loadFailedSummary();
       loadCleanupSummary();
       getCurrentSyncState().then(applySyncSnapshot).catch(() => {});
-    }, [applySyncSnapshot, loadAll, loadStreak, loadPendingSummary, loadCleanupSummary])
+    }, [applySyncSnapshot, loadAll, loadStreak, loadPendingSummary, loadFailedSummary, loadCleanupSummary])
   );
 
   // Adaptive health-check polling with exponential backoff and AppState lifecycle awareness
@@ -531,6 +543,7 @@ export default function HomeScreen() {
       }
       loadStreak();
       loadPendingSummary();
+      loadFailedSummary();
       loadCleanupSummary();
       // loadAll() was suppressed during sync — call it now to refresh last-sync
       // time, total synced count, and re-probe the server connection.
@@ -558,6 +571,9 @@ export default function HomeScreen() {
       DeviceEventEmitter.addListener('sync-completed', onCompleted),
       DeviceEventEmitter.addListener('sync-failed', onFailed),
       DeviceEventEmitter.addListener('pending-backup-updated', onPendingUpdated),
+      DeviceEventEmitter.addListener('failed-uploads-updated', (summary: any) => {
+        setFailedUploadsCount(Number(summary?.count) || 0);
+      }),
       DeviceEventEmitter.addListener('cleanup-candidates-updated', (summary: any) => {
         setCleanupSummary(
           summary?.totalBytes > 0
@@ -570,12 +586,13 @@ export default function HomeScreen() {
         invalidatePendingBackupCache();
         invalidateCleanupCache();
         loadPendingSummary();
+        loadFailedSummary();
         loadCleanupSummary();
       }),
     ];
 
     return () => subs.forEach((sub) => sub.remove());
-  }, [applySyncSnapshot, loadAll, loadPendingSummary, loadCleanupSummary, loadStreak]);
+  }, [applySyncSnapshot, loadAll, loadPendingSummary, loadFailedSummary, loadCleanupSummary, loadStreak]);
 
   const handleSync = async () => {
     const snapshot = await getCurrentSyncState().catch(() => null);
@@ -899,6 +916,33 @@ export default function HomeScreen() {
             )}
           </AnimatedPressable>
         </Animated.View>
+
+        {failedUploadsCount > 0 && (
+          <Animated.View entering={FadeInDown.duration(350).delay(230)} style={styles.pendingSection}>
+            <Text style={[styles.sectionKicker, { color: colors.error }]}>Needs attention</Text>
+            <AnimatedPressable
+              style={[styles.pendingCard, { borderColor: colors.error, backgroundColor: colors.errorSoft }]}
+              onPress={() => { hapticMedium(); router.push('/pending?tab=failed'); }}
+              disabled={syncing}
+              scaleDown={0.98}
+              accessibilityRole="button"
+              accessibilityLabel={`Inspect ${failedUploadsCount} failed uploads`}
+            >
+              <View style={[styles.pendingIconWrap, { backgroundColor: colors.surface }]}>
+                <AppIcon androidName="error_outline" iosName="exclamationmark.triangle.fill" color={colors.error} size={18} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.pendingTitle, { color: colors.error }]}>
+                  {failedUploadsCount} failed upload{failedUploadsCount === 1 ? '' : 's'}
+                </Text>
+                <Text style={styles.pendingSubtitle}>
+                  Tap to inspect reasons and retry
+                </Text>
+              </View>
+              <AppIcon androidName="chevron_right" iosName="chevron.right" color={colors.error} size={18} />
+            </AnimatedPressable>
+          </Animated.View>
+        )}
 
         <Animated.View entering={FadeInDown.duration(400).delay(250)} style={styles.pendingSection}>
           <Text style={styles.sectionKicker}>New files</Text>

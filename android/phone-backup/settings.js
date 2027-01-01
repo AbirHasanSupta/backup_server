@@ -34,7 +34,20 @@ const KEYS = {
   WIFI_ONLY_SYNC: 'wifi_only_sync',
   CHARGING_ONLY_SYNC: 'charging_only_sync',
   WAKELOCK_ENABLED: 'wakelock_enabled',
+  FAILED_UPLOADS: 'failed_uploads_v1',
 };
+
+export async function getFailedUploadsRaw() {
+  return await AsyncStorage.getItem(KEYS.FAILED_UPLOADS);
+}
+
+export async function setFailedUploadsRaw(json) {
+  await AsyncStorage.setItem(KEYS.FAILED_UPLOADS, json);
+}
+
+export async function clearFailedUploadsRaw() {
+  await AsyncStorage.removeItem(KEYS.FAILED_UPLOADS);
+}
 
 export async function getWifiOnlySync() {
   return (await AsyncStorage.getItem(KEYS.WIFI_ONLY_SYNC)) === 'true';
