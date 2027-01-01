@@ -20,7 +20,6 @@ import ReAnimated from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect, useRouter, useNavigation, useLocalSearchParams } from 'expo-router';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { addSharedPostTapListener } from '../../../notificationService';
 import { getPairedPeers, deleteP2PFeedItem } from '../../../p2pSettings';
 import { setUIPriorityMode, getCurrentSyncState } from '../../../backgroundTask';
 import * as FileSystem from 'expo-file-system/legacy';
@@ -2321,26 +2320,9 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
     };
   }, [isFeedMode, isOffline, isDownloading, handleSilentFeedUpdate]));
 
-  // Live notification tap listener (Fix 1 edge case: user taps notification while already on feed)
-  useEffect(() => {
-    if (!isFeedMode) return;
-    return addSharedPostTapListener((target?: { group_id?: string }) => {
-      fetchingRef.current = false;
-      void handleFetch({ quiet: false, ignoreOffline: true, preserveSelection: true });
-      if (target?.group_id) {
-        router.setParams({
-          groupId: String(target.group_id),
-          mediaId: '',
-          openComments: '',
-          commentId: '',
-          focusTs: String(Date.now()),
-        });
-      }
-    });
-  }, [isFeedMode, handleFetch, router]);
-
   // Deep-link from notifications & activity inbox directly to a specific post
   // (and optionally open its comment sheet focused on an exact comment/reply).
+  // Tap listeners live centrally in `_layout.tsx` so notifications never double-navigate.
   useEffect(() => {
     if (!isFeedMode) return;
     const targetGroupId = typeof routeParams.groupId === 'string' ? routeParams.groupId.trim() : '';
