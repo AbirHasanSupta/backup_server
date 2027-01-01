@@ -139,6 +139,7 @@ function ImageEditPane({
   const [flippedH, setFlippedH] = useState(Boolean(initialEdit?.flippedH));
   const [cropPreset, setCropPreset] = useState<CropPreset>(initialEdit?.cropPreset ?? 'original');
   const [applying, setApplying] = useState(false);
+  const [frameSize, setFrameSize] = useState<{ width: number; height: number }>({ width: 0, height: 0 });
 
   const hasChanges = rotationDeg % 360 !== 0 || flippedH || cropPreset !== 'original';
 
@@ -234,6 +235,12 @@ function ImageEditPane({
   );
 
   const selectedRatio = CROP_PRESETS.find((p) => p.id === cropPreset)?.ratio ?? null;
+  const normRotMod = ((rotationDeg % 360) + 360) % 360;
+  const isQuarterTurn = normRotMod === 90 || normRotMod === 270;
+  const imgBoxStyle =
+    isQuarterTurn && frameSize.width > 0 && frameSize.height > 0
+      ? { width: frameSize.height, height: frameSize.width }
+      : styles.previewImg;
 
   return (
     <View style={styles.pane}>
@@ -252,10 +259,20 @@ function ImageEditPane({
       </View>
 
       <View style={styles.previewStage}>
-        <View style={[styles.cropFrame, selectedRatio ? { aspectRatio: selectedRatio, maxHeight: '92%', maxWidth: '92%' } : styles.fullFrame]}>
+        <View
+          onLayout={(e) => {
+            const { width, height } = e.nativeEvent.layout;
+            if (width > 0 && height > 0) setFrameSize({ width, height });
+          }}
+          style={[
+            styles.cropFrame,
+            styles.cropFrameCenter,
+            selectedRatio ? { aspectRatio: selectedRatio, maxHeight: '92%', maxWidth: '92%' } : styles.fullFrame,
+          ]}
+        >
           <Image
             source={{ uri }}
-            style={[styles.previewImg, { transform: previewTransform }]}
+            style={[imgBoxStyle, { transform: previewTransform }]}
             contentFit={selectedRatio ? 'cover' : 'contain'}
           />
         </View>
@@ -360,8 +377,7 @@ function VideoTrimPane({
       return;
     }
 
-    const sub = instance?.addListener?.('timeUpdate', (payload: any) => {
-      const ct = Number(payload?.currentTime ?? 0);
+    const applyDurationIfReady = () => {
       const dur = Number(instance?.duration ?? 0);
       if (dur > 0 && !initializedRef.current) {
         initializedRef.current = true;
@@ -371,12 +387,19 @@ function VideoTrimPane({
         setStartSec(s);
         setEndSec(e);
       }
+    };
+
+    const sub = instance?.addListener?.('timeUpdate', (payload: any) => {
+      const ct = Number(payload?.currentTime ?? 0);
+      applyDurationIfReady();
       setCurrentTimeSec(ct);
     });
 
     const statusSub = instance?.addListener?.('statusChange', (payload: any) => {
       if (payload?.status === 'error') {
         setLoadFailed(true);
+      } else if (payload?.status === 'readyToPlay') {
+        applyDurationIfReady();
       }
     });
 
@@ -532,6 +555,10 @@ const styles = StyleSheet.create({
     borderRadius: Radius.md,
     borderWidth: 1.5,
     borderColor: 'rgba(255,255,255,0.65)',
+  },
+  cropFrameCenter: {
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   previewImg: {
     width: '100%',

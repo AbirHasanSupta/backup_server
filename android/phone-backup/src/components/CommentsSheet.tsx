@@ -100,6 +100,18 @@ function formatTypingLabel(peers: TypingPeer[]): string {
   return `${peers.length} people are typing…`;
 }
 
+let _mentionRegex: RegExp | null = null;
+function getMentionRegex(): RegExp {
+  if (_mentionRegex) return _mentionRegex;
+  try {
+    // Use RegExp constructor so older Hermes bytecode compilers never fail on /p{L} literals.
+    _mentionRegex = new RegExp('(@[\\p{L}\\p{N}_]+(?:[.-][\\p{L}\\p{N}_]+)*)', 'gu');
+  } catch {
+    _mentionRegex = /(@\w+(?:[.-]\w+)*)/g;
+  }
+  return _mentionRegex;
+}
+
 function CommentText({
   text,
   baseColor,
@@ -109,13 +121,7 @@ function CommentText({
   baseColor: string;
   mentionColor: string;
 }) {
-  const parts = useMemo(() => {
-    try {
-      return text.split(/(@[\p{L}\p{N}_]+(?:[.-][\p{L}\p{N}_]+)*)/gu);
-    } catch {
-      return text.split(/(@\w+(?:[.-]\w+)*)/g);
-    }
-  }, [text]);
+  const parts = useMemo(() => text.split(getMentionRegex()), [text]);
   return (
     <Text style={[styles.commentText, { color: baseColor }]}>
       {parts.map((part, idx) =>

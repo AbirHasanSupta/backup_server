@@ -38,6 +38,9 @@ class MediaTrimServiceTest(unittest.TestCase):
         self.assertIn("-t", reencode_cmd)
         self.assertIn("5.500", reencode_cmd)
         self.assertIn("libx264", reencode_cmd)
+        self.assertIn("yuv420p", reencode_cmd)
+        self.assertIn("-vf", reencode_cmd)
+        self.assertIn("scale=trunc(iw/2)*2:trunc(ih/2)*2", reencode_cmd)
         self.assertIn("+faststart", reencode_cmd)
         self.assertEqual(reencode_cmd[-1], "out.mp4")
 

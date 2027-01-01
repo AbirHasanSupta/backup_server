@@ -621,6 +621,8 @@ async def create_direct_post(
             if isinstance(p, str) and p.strip():
                 file_paths.append(p.strip())
         json_files = body.get("files") or []
+        if len(json_files) + len(file_paths) > DIRECT_POST_MAX_FILES:
+            raise HTTPException(status_code=400, detail=f"Too many files (max {DIRECT_POST_MAX_FILES})")
         for idx, file_obj in enumerate(json_files):
             if isinstance(file_obj, str) and file_obj.strip():
                 file_paths.append(file_obj.strip())
@@ -643,10 +645,16 @@ async def create_direct_post(
                     except ValueError as exc:
                         raise HTTPException(status_code=400, detail=f"Invalid trim range for {fname}: {exc}")
                 if b64_str:
+                    # Reject obviously oversized payloads before allocating decoded bytes.
+                    max_b64_len = ((DIRECT_POST_MAX_FILE_BYTES + 2) // 3) * 4 + 1024
+                    if len(b64_str) > max_b64_len:
+                        raise HTTPException(status_code=413, detail=f"{fname} exceeds the 100 MB limit")
                     try:
                         decoded_bytes = base64.b64decode(b64_str)
                     except Exception:
                         raise HTTPException(status_code=400, detail=f"Invalid base64 payload for {fname}")
+                    if len(decoded_bytes) > DIRECT_POST_MAX_FILE_BYTES:
+                        raise HTTPException(status_code=413, detail=f"{fname} exceeds the 100 MB limit")
                     raw_files_data.append((fname, decoded_bytes, trim_range))
     else:
         form = await request.form()
@@ -680,6 +688,8 @@ async def create_direct_post(
                 file_paths.append(fp.strip())
 
         uploads = form.getlist("files")
+        if len(uploads) + len(file_paths) > DIRECT_POST_MAX_FILES:
+            raise HTTPException(status_code=400, detail=f"Too many files (max {DIRECT_POST_MAX_FILES})")
         for idx, upload in enumerate(uploads):
             if hasattr(upload, "read"):
                 content = await upload.read()
@@ -689,6 +699,8 @@ async def create_direct_post(
                 original_name = f"file_{idx + 1}"
             else:
                 continue
+            if len(content) > DIRECT_POST_MAX_FILE_BYTES:
+                raise HTTPException(status_code=413, detail=f"{original_name} exceeds the 100 MB limit")
             trim_range = None
             tm_entry = trim_meta_map.get(str(idx)) or trim_meta_map.get(original_name)
             if isinstance(tm_entry, dict) and (tm_entry.get("start") is not None or tm_entry.get("end") is not None):

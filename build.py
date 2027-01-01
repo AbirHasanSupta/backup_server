@@ -192,6 +192,7 @@ def main() -> None:
         "services.library_service",
         "services.reels_service",
         "services.media_service",
+        "services.media_trim_service",
         "services.preview_service",
         "services.thumbnail_service",
         "services.trips_service",
