@@ -87,7 +87,7 @@ def _schedule_feed_thumbnail_warm(posts: list[dict], *, offset: int = 0, limit: 
                         paths.append(path)
                 except Exception:
                     continue
-            warm_thumbnails(paths, limit=limit)
+            warm_thumbnails(paths, limit=limit, prefer_feed_images=True)
         except Exception:
             pass
         finally:
@@ -284,15 +284,27 @@ async def get_feed(
     device_id: str,
     offset: int = 0,
     limit: int = 50,
+    sort_by: str = Query("date"),
+    sort_dir: str = Query("desc"),
     authorization: str = Header(None),
     token: str = Query(None),
 ):
     verify_api_key_or_device_token(authorization, token, device_id, device_repo.verify_device_token)
     # Feed assembly is synchronous PostgreSQL work.  Offload it so a slow
     # social scroll cannot pin this Uvicorn event loop and stall upload I/O.
-    posts, has_more, total = await asyncio.to_thread(feed_service.build_unified_feed, device_id, offset, limit)
+    posts, has_more, total = await asyncio.to_thread(
+        feed_service.build_unified_feed, device_id, offset, limit, sort_by, sort_dir
+    )
     _schedule_feed_thumbnail_warm(posts, offset=offset)
-    return {"items": posts, "has_more": has_more, "total": total}
+    norm_sort_by = sort_by if sort_by in ("date", "name", "type", "size") else "date"
+    norm_sort_dir = "asc" if (sort_dir or "desc").lower() == "asc" else "desc"
+    return {
+        "items": posts,
+        "has_more": has_more,
+        "total": total,
+        "sort_by": norm_sort_by,
+        "sort_dir": norm_sort_dir,
+    }
 
 
 @router.get("/api/shared/list")
@@ -971,11 +983,13 @@ async def preview_share_item(
 async def thumbnail_share_item(
     share_id: int,
     device_id: str,
+    size: str | None = Query(None),
     authorization: str = Header(None),
     token: str = Query(None),
 ):
     verify_api_key_or_device_token(authorization, token, device_id, device_repo.verify_device_token)
     share = _authorize_share_access(share_id, device_id)
+    variant = "feed" if (size or "").strip().lower() == "feed" else None
     drive_file = await _library_drive_metadata(share)
     if drive_file:
         import re
@@ -984,14 +998,15 @@ async def thumbnail_share_item(
         file_id, metadata = drive_file
         mime = str(metadata.get("mimeType") or "").lower()
         thumbnail_url = metadata.get("thumbnailLink")
+        target_dim = 1600 if variant == "feed" else 800
         candidates: list[str] = []
         if thumbnail_url:
-            sized = re.sub(r"=s\d+$", "=s800", thumbnail_url)
+            sized = re.sub(r"=s\d+$", f"=s{target_dim}", thumbnail_url)
             if sized != thumbnail_url:
                 candidates.append(sized)
             candidates.append(thumbnail_url)
         candidates.append(
-            f"https://drive.google.com/thumbnail?id={urllib.parse.quote(file_id, safe='')}&sz=w800"
+            f"https://drive.google.com/thumbnail?id={urllib.parse.quote(file_id, safe='')}&sz=w{target_dim}"
         )
         for candidate in candidates:
             try:
@@ -1015,7 +1030,7 @@ async def thumbnail_share_item(
     if not os.path.isfile(path):
         raise HTTPException(status_code=404, detail="File not found")
     # ffmpeg/Pillow must not block the uvicorn event loop (critical under Gunicorn).
-    return await asyncio.to_thread(thumbnail_service.get_thumbnail_response, path)
+    return await asyncio.to_thread(thumbnail_service.get_thumbnail_response, path, variant=variant)
 
 
 @router.get("/api/notifications/pending")

@@ -179,6 +179,8 @@ def _generate_image_jpeg(
     quality: int,
     prefix: str,
     wait_timeout: float = 10.0,
+    high_quality_resample: bool = False,
+    also_save_thumbnail_max: int | None = None,
 ) -> str | None:
     """Generate and cache a downscaled, EXIF-oriented JPEG copy of an image."""
     if not os.path.isfile(source_path):
@@ -227,8 +229,38 @@ def _generate_image_jpeg(
                         pass
                     if img.mode not in ("RGB", "L"):
                         img = img.convert("RGB")
-                    img.thumbnail((max_size, max_size), getattr(PIL.Image.Resampling, "BILINEAR", PIL.Image.BILINEAR))
-                    img.save(partial, format="JPEG", quality=quality, optimize=True)
+                    resample_attr = "LANCZOS" if high_quality_resample else "BILINEAR"
+                    resample = getattr(PIL.Image.Resampling, resample_attr, getattr(PIL.Image, resample_attr, PIL.Image.BILINEAR))
+                    img.thumbnail((max_size, max_size), resample)
+                    img.save(partial, format="JPEG", quality=quality, optimize=True, progressive=high_quality_resample)
+
+                    # Reuse the already-decoded, EXIF-oriented image to populate the
+                    # compact thumbnail cache in the same pass (zero double decoding).
+                    if also_save_thumbnail_max and also_save_thumbnail_max < max_size:
+                        thumb_key = _cache_key(
+                            source_path,
+                            stat.st_mtime,
+                            stat.st_size,
+                            prefix=f"img_{also_save_thumbnail_max}_",
+                        )
+                        thumb_out = os.path.join(_cache_dir(), f"{thumb_key}.jpg")
+                        if not os.path.isfile(thumb_out):
+                            thumb_partial = f"{thumb_out}.part-{os.getpid()}-{threading.get_ident()}"
+                            try:
+                                thumb_copy = img.copy()
+                                thumb_copy.thumbnail(
+                                    (also_save_thumbnail_max, also_save_thumbnail_max),
+                                    getattr(PIL.Image.Resampling, "BILINEAR", PIL.Image.BILINEAR),
+                                )
+                                thumb_copy.save(thumb_partial, format="JPEG", quality=80, optimize=True)
+                                if os.path.isfile(thumb_partial) and os.path.getsize(thumb_partial) > 0:
+                                    os.replace(thumb_partial, thumb_out)
+                            except Exception:
+                                if os.path.isfile(thumb_partial):
+                                    try:
+                                        os.remove(thumb_partial)
+                                    except OSError:
+                                        pass
 
                 if os.path.isfile(partial) and os.path.getsize(partial) > 0:
                     os.replace(partial, out_path)
@@ -257,6 +289,22 @@ def get_image_thumbnail_path(source_path: str, max_size: int = 512) -> str | Non
         quality=80,
         prefix=f"img_{max_size}_",
         wait_timeout=10.0,
+    )
+
+
+def get_image_feed_path(source_path: str, max_size: int = 1600) -> str | None:
+    """Generate and cache a crisp, screen-sized progressive JPEG for large feed cards.
+
+    Also populates the 512px thumbnail cache from the same decoded image if missing.
+    """
+    return _generate_image_jpeg(
+        source_path,
+        max_size=max_size,
+        quality=86,
+        prefix=f"img_feed_{max_size}_",
+        wait_timeout=15.0,
+        high_quality_resample=True,
+        also_save_thumbnail_max=512,
     )
 
 
@@ -318,8 +366,8 @@ def clear_thumbnail_cache() -> dict:
     return {"files": removed_files, "bytes": removed_bytes}
 
 
-def warm_thumbnails(paths: list[str], limit: int = 12) -> None:
-    """Best-effort prefetch of thumbnails (used after share/reel materialization)."""
+def warm_thumbnails(paths: list[str], limit: int = 12, *, prefer_feed_images: bool = False) -> None:
+    """Best-effort prefetch of thumbnails (and optional 1600px feed JPEGs for photos)."""
     from video_preview import is_video_path
 
     for source_path in paths[: max(0, limit)]:
@@ -328,6 +376,8 @@ def warm_thumbnails(paths: list[str], limit: int = 12) -> None:
                 continue
             if is_video_path(source_path):
                 get_video_thumbnail_path(source_path)
+            elif prefer_feed_images:
+                get_image_feed_path(source_path)
             else:
                 get_image_thumbnail_path(source_path)
         except Exception:

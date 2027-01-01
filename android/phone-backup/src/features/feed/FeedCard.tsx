@@ -31,6 +31,24 @@ import {
 
 const { width: SCREEN_W } = Dimensions.get('window');
 
+// Bounded LRU-like cache of resolved media aspect ratios so recycled/remounted
+// feed cards mount at their exact final height with zero scroll layout jump.
+const ASPECT_RATIO_CACHE_LIMIT = 500;
+const _aspectRatioCache = new Map<string, number>();
+
+function cacheAspectRatio(key: string, ratio: number) {
+  if (!key || !Number.isFinite(ratio)) return;
+  if (_aspectRatioCache.size >= ASPECT_RATIO_CACHE_LIMIT && !_aspectRatioCache.has(key)) {
+    const oldest = _aspectRatioCache.keys().next().value;
+    if (oldest !== undefined) _aspectRatioCache.delete(oldest);
+  }
+  _aspectRatioCache.set(key, ratio);
+}
+
+function isLocalUri(uri: string | null | undefined): boolean {
+  return Boolean(uri && (uri.startsWith('file:') || uri.startsWith('content:')));
+}
+
 function registerDoubleTap(ref: { current: number }): boolean {
   const now = Date.now();
   const isDouble = now - ref.current < 300;
@@ -101,7 +119,7 @@ export type FeedCardProps<T extends FeedCardItem> = {
   colors: AppColors;
 };
 
-export function FeedCard<T extends FeedCardItem>({
+function FeedCardInner<T extends FeedCardItem>({
   item,
   serverConfig,
   sourceId,
@@ -120,9 +138,15 @@ export function FeedCard<T extends FeedCardItem>({
   colors,
 }: FeedCardProps<T>) {
   const items = (item.group_items && item.group_items.length > 0 ? item.group_items : [item]) as T[];
+  const itemIdentity = item.group_id ?? (item.share_id != null ? String(item.share_id) : item.path);
   const [activeIndex, setActiveIndex] = useState(0);
+  const activeIndexRef = useRef(0);
+  const carouselRef = useRef<FlatList<T>>(null);
   const [cardWidth, setCardWidth] = useState(SCREEN_W);
-  const [mediaAspectRatio, setMediaAspectRatio] = useState<number | null>(null);
+  const [mediaAspectRatio, setMediaAspectRatio] = useState<number | null>(
+    () => _aspectRatioCache.get(itemIdentity) ?? null,
+  );
+  const [failedFeedKeys, setFailedFeedKeys] = useState<Record<string, boolean>>({});
   const effectiveRatio = mediaAspectRatio ?? 1.0;
   const mediaHeight = Math.round(cardWidth / effectiveRatio);
   const commentCount = item.comment_count ?? 0;
@@ -143,6 +167,19 @@ export function FeedCard<T extends FeedCardItem>({
   }, []);
   const [allItemsVisible, setAllItemsVisible] = useState(false);
   const [captionExpanded, setCaptionExpanded] = useState(false);
+  const prevIdentityRef = useRef(itemIdentity);
+  useEffect(() => {
+    if (prevIdentityRef.current !== itemIdentity) {
+      prevIdentityRef.current = itemIdentity;
+      activeIndexRef.current = 0;
+      setActiveIndex(0);
+      carouselRef.current?.scrollToOffset({ offset: 0, animated: false });
+      setMediaAspectRatio(_aspectRatioCache.get(itemIdentity) ?? null);
+      setCaptionExpanded(false);
+      setFailedFeedKeys({});
+      setAllItemsVisible(false);
+    }
+  }, [itemIdentity]);
   const reducedMotion = useReducedMotion();
   const heartScale = useSharedValue(0);
   const heartAnimStyle = useAnimatedStyle(() => ({
@@ -167,12 +204,26 @@ export function FeedCard<T extends FeedCardItem>({
       : buildPreviewUrl(serverConfig, entry.path, 'shared', effectiveSourceId);
   };
 
+  // Use crisp progressive 1600px JPEG for photos in large feed cards;
+  // keep lightweight poster thumbnails for videos and non-photo files.
+  const getFeedMediaUrl = (entry: T) => {
+    const category = getFileCategory(entry.path);
+    const isVideo = entry.is_video ?? category === 'video';
+    if (isVideo || category !== 'image') return getThumbnail(entry);
+    if (entry.uri) return entry.uri;
+    const effectiveSourceId = entry.source_id ?? item.source_id ?? sourceId;
+    if (!serverConfig) return entry.thumb_uri || '';
+    if (entry.share_id != null) return buildShareThumbnailUrl(serverConfig, entry.share_id, 'feed');
+    return buildPreviewUrl(serverConfig, entry.path, 'shared', effectiveSourceId);
+  };
+
   const handleImageLoad = (e: any) => {
     const w = e?.source?.width;
     const h = e?.source?.height;
     if (w && h && !mediaAspectRatio) {
       const rawRatio = w / h;
       const clampedRatio = Math.min(Math.max(rawRatio, 0.8), 1.91);
+      cacheAspectRatio(itemIdentity, clampedRatio);
       setMediaAspectRatio(clampedRatio);
     }
   };
@@ -274,6 +325,7 @@ export function FeedCard<T extends FeedCardItem>({
 
       <View style={[styles.mediaContainer, { width: cardWidth, height: mediaHeight }]}>
         <FlatList
+          ref={carouselRef}
           data={items}
           keyExtractor={(it, idx) => (it.share_id != null ? String(it.share_id) : `${it.path}_${idx}`)}
           horizontal
@@ -281,10 +333,19 @@ export function FeedCard<T extends FeedCardItem>({
           directionalLockEnabled
           nestedScrollEnabled
           showsHorizontalScrollIndicator={false}
+          initialNumToRender={1}
+          maxToRenderPerBatch={2}
+          windowSize={3}
+          getItemLayout={(_data, index) => ({
+            length: cardWidth,
+            offset: cardWidth * index,
+            index,
+          })}
           onScroll={(e) => {
             const x = e.nativeEvent.contentOffset.x;
             const idx = Math.round(x / (cardWidth || 1));
-            if (idx !== activeIndex && idx >= 0 && idx < items.length) {
+            if (idx !== activeIndexRef.current && idx >= 0 && idx < items.length) {
+              activeIndexRef.current = idx;
               setActiveIndex(idx);
             }
           }}
@@ -292,7 +353,17 @@ export function FeedCard<T extends FeedCardItem>({
           renderItem={({ item: subItem, index: slideIndex }) => {
             const category = getFileCategory(subItem.path);
             const isVideo = subItem.is_video ?? category === 'video';
+            const slideKey = subItem.share_id != null ? String(subItem.share_id) : `${subItem.path}_${slideIndex}`;
             const thumbUrl = getThumbnail(subItem);
+            const feedUrl = getFeedMediaUrl(subItem);
+            const useFallback = Boolean(failedFeedKeys[slideKey]);
+            const displayUrl = useFallback ? thumbUrl : (feedUrl || thumbUrl);
+            // Only pass a placeholder when it is already local — avoids firing a
+            // second remote HTTP request & double server decode per cold photo.
+            const placeholderUrl =
+              !useFallback && thumbUrl && displayUrl !== thumbUrl && isLocalUri(thumbUrl)
+                ? thumbUrl
+                : undefined;
 
             return (
               <TouchableOpacity
@@ -303,15 +374,28 @@ export function FeedCard<T extends FeedCardItem>({
                 accessibilityRole="button"
                 accessibilityLabel={`${isVideo ? 'Video' : 'Photo'} ${slideIndex + 1} of ${items.length}. Tap to open, double-tap to like.`}
               >
-                <Image
-                  source={{ uri: thumbUrl }}
-                  style={styles.mediaImage}
-                  contentFit="cover"
-                  transition={0}
-                  cachePolicy="memory-disk"
-                  onLoad={handleImageLoad}
-                  onError={() => { if (!mediaAspectRatio) setMediaAspectRatio(1.0); }}
-                />
+                {displayUrl ? (
+                  <Image
+                    recyclingKey={`${itemIdentity}:${slideKey}`}
+                    source={{ uri: displayUrl }}
+                    placeholder={placeholderUrl ? { uri: placeholderUrl } : undefined}
+                    placeholderContentFit="cover"
+                    style={styles.mediaImage}
+                    contentFit="cover"
+                    transition={0}
+                    cachePolicy="memory-disk"
+                    onLoad={handleImageLoad}
+                    onError={() => {
+                      if (!useFallback && displayUrl !== thumbUrl && thumbUrl) {
+                        setFailedFeedKeys((prev) => (prev[slideKey] ? prev : { ...prev, [slideKey]: true }));
+                      } else if (!mediaAspectRatio) {
+                        setMediaAspectRatio(1.0);
+                      }
+                    }}
+                  />
+                ) : (
+                  <View style={styles.mediaImage} />
+                )}
                 {isVideo && (
                   <View style={styles.videoBadge}>
                     <AppIcon androidName="play_arrow" iosName="play.fill" color={Colors.onMedia} size={24} />
@@ -365,18 +449,20 @@ export function FeedCard<T extends FeedCardItem>({
         )}
       </View>
 
-      <PostItemsModal
-        visible={allItemsVisible}
-        items={items}
-        videoItems={videoItems}
-        colors={colors}
-        getThumbnail={getThumbnail}
-        isVideoItem={(entry) => Boolean(entry.is_video || getFileCategory(entry.path) === 'video')}
-        onClose={() => setAllItemsVisible(false)}
-        onOpenReels={onOpenReels}
-        onDownloadPost={onDownloadPost}
-        onPreview={onPreview}
-      />
+      {allItemsVisible && (
+        <PostItemsModal
+          visible
+          items={items}
+          videoItems={videoItems}
+          colors={colors}
+          getThumbnail={getThumbnail}
+          isVideoItem={(entry) => Boolean(entry.is_video || getFileCategory(entry.path) === 'video')}
+          onClose={() => setAllItemsVisible(false)}
+          onOpenReels={onOpenReels}
+          onDownloadPost={onDownloadPost}
+          onPreview={onPreview}
+        />
+      )}
 
       <View style={styles.body}>
         <ReactionEmojiBar
@@ -439,6 +525,8 @@ export function FeedCard<T extends FeedCardItem>({
     </View>
   );
 }
+
+export const FeedCard = React.memo(FeedCardInner) as typeof FeedCardInner;
 
 const styles = StyleSheet.create({
   card: {

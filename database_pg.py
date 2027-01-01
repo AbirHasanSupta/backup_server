@@ -353,6 +353,7 @@ def init_pg_db():
                 UNIQUE (share_id, target_device_id)
             );
             CREATE INDEX IF NOT EXISTS idx_share_targets_device ON device_share_targets(target_device_id, seen);
+            CREATE INDEX IF NOT EXISTS idx_share_targets_target ON device_share_targets(target_device_id, share_id);
 
             CREATE TABLE IF NOT EXISTS saved_reels (
                 id BIGSERIAL PRIMARY KEY,

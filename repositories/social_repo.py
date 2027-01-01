@@ -105,39 +105,50 @@ def get_media_reactions(media_id: int, scope: str = "post") -> Dict[str, Any]:
 
 def get_reactions_for_media_ids(media_ids: List[int], current_source_id: str | None = None, scope: str = "post") -> Tuple[Dict[int, Dict[str, int]], Dict[int, List[str]]]:
     scope = (scope or "post").strip().lower()
+    unique_ids = list(dict.fromkeys(media_ids)) if media_ids else []
     if is_postgres():
-        if not media_ids:
+        if not unique_ids:
             return {}, {}
-        placeholders = ",".join(["?"] * len(media_ids))
-        rows = execute_read_query(
-            f"SELECT media_id, emoji, source_id FROM reactions WHERE media_id IN ({placeholders}) AND scope = ?",
-            media_ids + [scope],
-        )
         counts: Dict[int, Dict[str, int]] = {}
         user_reacts: Dict[int, List[str]] = {}
-        for r in rows:
-            mid = r["media_id"]
-            em = r["emoji"]
-            counts.setdefault(mid, {})
-            counts[mid][em] = counts[mid].get(em, 0) + 1
-            if current_source_id and r["source_id"] == current_source_id:
-                user_reacts.setdefault(mid, []).append(em)
+        chunk_size = 500
+        for i in range(0, len(unique_ids), chunk_size):
+            chunk = unique_ids[i:i + chunk_size]
+            placeholders = ",".join(["?"] * len(chunk))
+            rows = execute_read_query(
+                f"SELECT media_id, emoji, source_id FROM reactions WHERE media_id IN ({placeholders}) AND scope = ?",
+                chunk + [scope],
+            )
+            for r in rows:
+                mid = r["media_id"]
+                em = r["emoji"]
+                counts.setdefault(mid, {})
+                counts[mid][em] = counts[mid].get(em, 0) + 1
+                if current_source_id and r["source_id"] == current_source_id:
+                    user_reacts.setdefault(mid, []).append(em)
         return counts, user_reacts
-    return db_get_reactions_for_media_ids(media_ids, current_source_id, scope=scope)
+    return db_get_reactions_for_media_ids(unique_ids, current_source_id, scope=scope)
 
 
 def get_comment_counts_for_media_ids(media_ids: List[int], scope: str = "post") -> Dict[int, int]:
     scope = (scope or "post").strip().lower()
+    unique_ids = list(dict.fromkeys(media_ids)) if media_ids else []
     if is_postgres():
-        if not media_ids:
+        if not unique_ids:
             return {}
-        placeholders = ",".join(["?"] * len(media_ids))
-        rows = execute_read_query(
-            f"SELECT media_id, COUNT(*) as cnt FROM comments WHERE media_id IN ({placeholders}) AND scope = ? GROUP BY media_id",
-            media_ids + [scope],
-        )
-        return {r["media_id"]: r["cnt"] for r in rows}
-    return db_get_comment_counts_for_media_ids(media_ids, scope=scope)
+        counts: Dict[int, int] = {}
+        chunk_size = 500
+        for i in range(0, len(unique_ids), chunk_size):
+            chunk = unique_ids[i:i + chunk_size]
+            placeholders = ",".join(["?"] * len(chunk))
+            rows = execute_read_query(
+                f"SELECT media_id, COUNT(*) as cnt FROM comments WHERE media_id IN ({placeholders}) AND scope = ? GROUP BY media_id",
+                chunk + [scope],
+            )
+            for r in rows:
+                counts[r["media_id"]] = r["cnt"]
+        return counts
+    return db_get_comment_counts_for_media_ids(unique_ids, scope=scope)
 
 
 def add_comment(media_id: int, source_id: str, text: str, scope: str = "post") -> Dict[str, Any]:
@@ -282,6 +293,7 @@ def get_device_shares_for_target(device_id: str) -> List[Dict[str, Any]]:
                ds.shared_by_device_id, ds.created_at, ds.share_group_id,
                ds.original_shared_by_device_id, ds.repost_of_share_id, ds.is_library_reel,
                d.device_name AS shared_by_name, d.username AS shared_by_username,
+               d.device_model AS shared_by_model,
                orig_d.device_name AS orig_shared_by_name, orig_d.username AS orig_shared_by_username,
                COALESCE(dsg.caption, ds.caption) AS group_caption,
                dsg.post_kind AS post_kind, dsg.post_title AS post_title,
@@ -292,6 +304,7 @@ def get_device_shares_for_target(device_id: str) -> List[Dict[str, Any]]:
         LEFT JOIN devices orig_d ON orig_d.device_id = ds.original_shared_by_device_id
         LEFT JOIN device_share_groups dsg ON dsg.group_id = ds.share_group_id
         WHERE t.target_device_id = ?
+          AND COALESCE(ds.is_library_reel, 0) = 0
         ORDER BY ds.created_at DESC, ds.share_id ASC
         """
         return execute_read_query(sql, (device_id,))
@@ -306,6 +319,7 @@ def get_device_shares_by_sharer(device_id: str) -> List[Dict[str, Any]]:
                ds.shared_by_device_id, ds.created_at, ds.share_group_id,
                ds.original_shared_by_device_id, ds.repost_of_share_id, ds.is_library_reel,
                d.device_name AS shared_by_name, d.username AS shared_by_username,
+               d.device_model AS shared_by_model,
                orig_d.device_name AS orig_shared_by_name, orig_d.username AS orig_shared_by_username,
                COALESCE(dsg.caption, ds.caption) AS group_caption,
                dsg.post_kind AS post_kind, dsg.post_title AS post_title,
@@ -315,6 +329,7 @@ def get_device_shares_by_sharer(device_id: str) -> List[Dict[str, Any]]:
         LEFT JOIN devices orig_d ON orig_d.device_id = ds.original_shared_by_device_id
         LEFT JOIN device_share_groups dsg ON dsg.group_id = ds.share_group_id
         WHERE ds.shared_by_device_id = ?
+          AND COALESCE(ds.is_library_reel, 0) = 0
         ORDER BY ds.created_at DESC, ds.share_id ASC
         """
         return execute_read_query(sql, (device_id,))

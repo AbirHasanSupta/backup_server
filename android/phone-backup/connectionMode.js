@@ -10,6 +10,15 @@ let _isChecking = false;
 const CACHE_TTL_MS = 10_000; // 10 seconds cache validity
 
 /**
+ * Synchronous read of the last known server reachability state.
+ * Returns null if unknown (probe has not completed yet).
+ * @returns {boolean | null}
+ */
+export function getCachedServerAvailable() {
+  return _serverAvailable;
+}
+
+/**
  * Returns true if the central desktop backup server is currently reachable.
  * If cached recently, returns cached value immediately. Otherwise does a fast ping probe.
  *

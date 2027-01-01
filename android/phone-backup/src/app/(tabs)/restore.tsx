@@ -73,6 +73,7 @@ import {
   removeGoogleDriveSource,
   downloadSharedFile,
   getConfig,
+  getCachedConfig,
   buildPreviewUrl,
   buildThumbnailUrl,
   buildVideoPreviewUrl,
@@ -88,6 +89,8 @@ import {
   reactToMedia,
   getFeed,
   getCachedFeed,
+  hydrateFeedCache,
+  hydrateP2PFeedCache,
   getCachedBrowseFiles,
   getCachedBrowseSharedFiles,
   createDeviceShare,
@@ -102,7 +105,7 @@ import {
   downloadShareFile,
 } from '../../../downloader';
 import { getServerIp } from '../../../settings';
-import { checkServerReachable, setServerAvailable } from '../../../connectionMode';
+import { checkServerReachable, setServerAvailable, getCachedServerAvailable } from '../../../connectionMode';
 import { sanitizeErrorMessage } from '@/utils/errorUtils';
 import { hapticSelection, hapticLongPress, hapticSuccess, hapticError, hapticLight } from '@/utils/haptics';
 
@@ -176,6 +179,7 @@ type FileCategory = 'image' | 'video' | 'audio' | 'other';
 
 const RESTORE_SORT_PREFERENCE_KEY = 'restore_sort_preference_v1';
 const FEED_SORT_PREFERENCE_KEY = 'feed_sort_preference_v1';
+const FEED_PAGE_SIZE = 15;
 
 function parseSortPreference(raw: string | null): SortPreference | null {
   if (!raw) return null;
@@ -559,7 +563,9 @@ function compareRemoteFiles(a: RemoteFile, b: RemoteFile, field: SortField, dir:
   } else if (field === 'size') {
     cmp = (a.size ?? 0) - (b.size ?? 0);
   } else if (field === 'date') {
-    cmp = (a.uploaded_time ?? a.modified_time ?? 0) - (b.uploaded_time ?? b.modified_time ?? 0);
+    const ta = a.created_at ?? a.uploaded_time ?? a.modified_time ?? 0;
+    const tb = b.created_at ?? b.uploaded_time ?? b.modified_time ?? 0;
+    cmp = ta - tb;
   } else if (field === 'type') {
     cmp = getExt(a.path).localeCompare(getExt(b.path));
     if (cmp === 0) cmp = nameA.localeCompare(nameB);
@@ -567,54 +573,59 @@ function compareRemoteFiles(a: RemoteFile, b: RemoteFile, field: SortField, dir:
   return dir === 'asc' ? cmp : -cmp;
 }
 
-// Normalize one raw item from GET /api/feed into a RemoteFile.
+// Normalize one raw item from GET /api/feed or a raw P2P post event into a RemoteFile.
 function mapFeedItem(f: any): RemoteFile {
-  const rawSubItems = f.items || f.group_items || [];
-  const items: RemoteFile[] = rawSubItems.map((it: any, index: number) => ({
-    path: it.path,
-    size: it.size ?? 0,
-    modified_time: it.modified_time ?? 0,
-    media_id: it.media_id,
-    share_id: it.share_id,
-    is_video: it.is_video,
-    kind: 'share' as const,
-    is_device_share: true,
-    created_at: it.created_at ?? f.created_at,
-    uploaded_time: it.uploaded_time ?? f.created_at,
-    shared_by: it.shared_by ?? f.shared_by,
-    shared_by_device_id: it.shared_by_device_id ?? f.shared_by_device_id,
-    group_id: it.group_id ?? f.group_id,
-    group_caption: it.group_caption ?? f.caption,
-    caption: it.caption ?? f.caption,
-    is_own_post: it.is_own_post ?? f.is_own_post,
-    source_id: it.source_id ?? f.source_id,
-    uri: it.uri || (index === 0 ? f.uri : null) || null,
-    download_uri: it.uri || (index === 0 ? f.uri : null) || null,
-    thumb_uri: it.thumb_uri || it.thumbUri || it.uri || (index === 0 ? (f.thumb_uri || f.thumbUri || f.uri) : null) || null,
-    is_p2p: it.is_p2p ?? f.is_p2p,
-    duration: it.duration ?? f.duration ?? null,
-    duration_sec: it.duration_sec ?? f.duration_sec ?? null,
-  }));
+  const rawSubItems = f.items || f.group_items || f.files || [];
+  const isP2PPost = Boolean(f.is_p2p || (typeof f.id === 'string' && f.id.startsWith('p2p_')));
+  const resolvedGroupId = f.group_id ?? (typeof f.id === 'string' ? f.id : undefined);
+  const items: RemoteFile[] = rawSubItems.map((it: any, index: number) => {
+    const itemPath = it.path || it.name || it.fileName || '';
+    return {
+      path: itemPath,
+      size: it.size ?? 0,
+      modified_time: it.modified_time ?? 0,
+      media_id: it.media_id ?? it.id,
+      share_id: it.share_id ?? (isP2PPost ? (it.id || `${resolvedGroupId}_${index}`) : undefined),
+      is_video: it.is_video ?? /\.(mp4|mov|avi|mkv|webm|3gp|m4v|wmv)$/i.test(itemPath),
+      kind: 'share' as const,
+      is_device_share: true,
+      created_at: it.created_at ?? f.created_at,
+      uploaded_time: it.uploaded_time ?? f.created_at,
+      shared_by: it.shared_by ?? f.shared_by ?? f.shared_by_username ?? f.shared_by_device_name,
+      shared_by_device_id: it.shared_by_device_id ?? f.shared_by_device_id,
+      group_id: it.group_id ?? resolvedGroupId,
+      group_caption: it.group_caption ?? f.caption,
+      caption: it.caption ?? f.caption,
+      is_own_post: it.is_own_post ?? f.is_own_post,
+      source_id: it.source_id ?? f.source_id,
+      uri: it.uri || (index === 0 ? f.uri : null) || null,
+      download_uri: it.uri || (index === 0 ? f.uri : null) || null,
+      thumb_uri: it.thumb_uri || it.thumbUri || it.uri || (index === 0 ? (f.thumb_uri || f.thumbUri || f.uri) : null) || null,
+      is_p2p: it.is_p2p ?? isP2PPost,
+      duration: it.duration ?? f.duration ?? null,
+      duration_sec: it.duration_sec ?? f.duration_sec ?? null,
+    };
+  });
   const firstItem = items[0] || {};
   return {
-    path: firstItem.path || f.path || '',
+    path: firstItem.path || f.path || f.name || f.fileName || '',
     size: items.length > 0 ? items.reduce((acc, it) => acc + (it.size || 0), 0) : (f.size || 0),
     modified_time: firstItem.modified_time ?? f.modified_time ?? 0,
-    media_id: f.media_id ?? firstItem.media_id,
+    media_id: f.media_id ?? firstItem.media_id ?? (isP2PPost ? f.id : undefined),
     reaction_counts: f.reaction_counts,
     user_reactions: f.user_reactions,
     is_video: firstItem.is_video ?? f.is_video,
     kind: 'share',
     is_device_share: true,
-    share_id: firstItem.share_id ?? f.share_id,
+    share_id: firstItem.share_id ?? f.share_id ?? (isP2PPost ? f.id : undefined),
     source_id: f.source_id,
     caption: f.caption,
     group_caption: f.group_caption ?? f.caption,
-    group_id: f.group_id,
+    group_id: resolvedGroupId,
     group_items: items.length > 0 ? items : undefined,
-    shared_by: f.shared_by,
+    shared_by: f.shared_by ?? f.shared_by_username ?? f.shared_by_device_name,
     shared_by_device_id: f.shared_by_device_id,
-    comment_count: f.comment_count,
+    comment_count: f.comment_count ?? (Array.isArray(f.comments) ? f.comments.length : undefined),
     created_at: f.created_at,
     uploaded_time: f.uploaded_time ?? f.created_at,
     is_own_post: f.is_own_post,
@@ -622,7 +633,7 @@ function mapFeedItem(f: any): RemoteFile {
     post_title: f.post_title,
     uri: firstItem.uri || f.uri || null,
     thumb_uri: firstItem.thumb_uri || f.thumb_uri || f.thumbUri || firstItem.uri || f.uri || null,
-    is_p2p: f.is_p2p ?? firstItem.is_p2p,
+    is_p2p: isP2PPost,
     duration: firstItem.duration ?? f.duration ?? null,
     duration_sec: firstItem.duration_sec ?? f.duration_sec ?? null,
     targets: f.targets,
@@ -630,14 +641,32 @@ function mapFeedItem(f: any): RemoteFile {
   };
 }
 
-// Group feed items: unreacted on top, reacted at bottom.
-function buildFeedDisplayList(rawItems: any[], field: SortField, dir: SortDir): RemoteFile[] {
-  const mapped = (rawItems || []).map(mapFeedItem);
+function isRenderableFeedPostPayload(payload: any): boolean {
+  if (!payload || typeof payload !== 'object') return false;
+  if (!(payload.id || payload.group_id)) return false;
+  return Array.isArray(payload.items) || Array.isArray(payload.group_items) || Array.isArray(payload.files);
+}
+
+// Sort already-mapped feed items: unreacted on top, reacted at bottom.
+function sortFeedItems(mapped: RemoteFile[], field: SortField, dir: SortDir): RemoteFile[] {
   const hasReacted = (f: RemoteFile) => (f.user_reactions?.length ?? 0) > 0;
   const unreacted = mapped.filter(f => !hasReacted(f));
   const reacted = mapped.filter(f => hasReacted(f));
   const sortGroup = (g: RemoteFile[]) => g.slice().sort((x, y) => compareRemoteFiles(x, y, field, dir));
   return [...sortGroup(unreacted), ...sortGroup(reacted)];
+}
+
+// Normalize raw API feed items and group unreacted on top, reacted at bottom.
+function buildFeedDisplayList(rawItems: any[], field: SortField, dir: SortDir): RemoteFile[] {
+  return sortFeedItems((rawItems || []).map(mapFeedItem), field, dir);
+}
+
+function feedItemIdentity(f: RemoteFile): string {
+  return f.group_id != null
+    ? `group:${f.group_id}`
+    : f.share_id != null
+      ? `share:${f.share_id}`
+      : `shared:${f.source_id ?? ''}:${f.path}`;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -691,6 +720,8 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
 
   // Feed pagination and management state
   const [feedOffset, setFeedOffset] = useState(0);
+  const feedOffsetRef = useRef(0);
+  feedOffsetRef.current = feedOffset;
   const [feedHasMore, setFeedHasMore] = useState(false);
   const [feedLoadingMore, setFeedLoadingMore] = useState(false);
   const [manageGroupItem, setManageGroupItem] = useState<RemoteFile | null>(null);
@@ -717,8 +748,8 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
     return () => sub.remove();
   }, [isFeedMode, feedDeviceFilter]));
 
-  // Server Config cache
-  const [serverConfig, setServerConfig] = useState<ServerConfig>(null);
+  // Server Config cache (initialized synchronously so frame-1 feed cards have URLs)
+  const [serverConfig, setServerConfig] = useState<ServerConfig>(() => getCachedConfig());
 
   const loadServerConfig = useCallback(async () => {
     try {
@@ -741,6 +772,10 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
   const [files, setFiles] = useState<RemoteFile[]>([]);
   const feedFilesCountRef = useRef(files.length);
   feedFilesCountRef.current = files.length;
+  const feedKeysRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    feedKeysRef.current = new Set(isFeedMode ? files.map(feedItemIdentity) : []);
+  }, [files, isFeedMode]);
   const [tree, setTree] = useState<TreeNode | null>(null);
   const [libraryViewMode, setLibraryViewMode] = useState<'list' | 'grid'>('list');
   const [gridPath, setGridPath] = useState<string[]>([]);
@@ -764,8 +799,12 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
   // Sort state
   const [sortField, setSortField] = useState<SortField>('date');
   const [sortDir, setSortDir] = useState<SortDir>('desc');
-  // Mirrors of the sort state so the feed poll (a long-lived interval) can
-  // re-rank with the latest sort without tearing down/recreating the timer.
+  // In Feed mode, wait for AsyncStorage sort preference before the first fetch
+  // so a non-default sort order never flashes default ordering on initial load.
+  const [sortLoaded, setSortLoaded] = useState(!isFeedMode);
+  const sortLoadedRef = useRef(!isFeedMode);
+  // Mirrors of the sort state so async fetches, focus hooks, and polls always
+  // read the latest sort order synchronously.
   const sortFieldRef = useRef(sortField);
   const sortDirRef = useRef(sortDir);
   useEffect(() => {
@@ -783,14 +822,39 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
     let active = true;
     const sortKey = variant === 'feed' ? FEED_SORT_PREFERENCE_KEY : RESTORE_SORT_PREFERENCE_KEY;
     AsyncStorage.getItem(sortKey)
-      .then(raw => {
+      .then(async (raw) => {
+        if (!active) return;
         const preference = parseSortPreference(raw);
-        if (!active || !preference) return;
-        setSortField(preference.field);
-        setSortDir(preference.dir);
+        const effField = preference?.field ?? 'date';
+        const effDir = preference?.dir ?? 'desc';
+        if (preference) {
+          sortFieldRef.current = effField;
+          sortDirRef.current = effDir;
+          setSortField(effField);
+          setSortDir(effDir);
+        }
+        // Hydrate the matching sort's cache before the first fetch so cold starts
+        // paint immediately in the exact saved sort order for the active mode.
+        if (variant === 'feed') {
+          const cached = getCachedServerAvailable() === false
+            ? await hydrateP2PFeedCache().catch(() => null)
+            : await hydrateFeedCache(effField, effDir).catch(() => null);
+          if (active && cached && Array.isArray(cached.items) && cached.items.length > 0 && feedFilesCountRef.current === 0) {
+            setFiles(buildFeedDisplayList(cached.items, effField, effDir));
+            feedOffsetRef.current = cached.items.length;
+            setFeedOffset(cached.items.length);
+            setFeedHasMore(Boolean(cached.has_more));
+            setIsFetching(false);
+          }
+        }
       })
       .catch(() => {
-        // Storage failures should not prevent the Restore screen from working.
+        // Storage failures should not prevent the screen from working.
+      })
+      .finally(() => {
+        if (!active) return;
+        sortLoadedRef.current = true;
+        setSortLoaded(true);
       });
     return () => { active = false; };
   }, [variant]);
@@ -1318,29 +1382,41 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
   }, []);
 
   // Silently refresh reaction counts and comment counts from the server without
-  // disrupting scroll position. Called every 30 s while the Feed tab is focused.
+  // disrupting scroll position. Called every 45 s while the Feed tab is focused.
   const handleSilentFeedUpdate = useCallback(async () => {
-    if (!isFeedMode || fetchingRef.current || isOffline) return;
+    if (!isFeedMode || fetchingRef.current || isOffline || !sortLoadedRef.current) return;
     try {
-      const feedData = await getFeed(0, 50);
-      if (!restoreMountedRef.current) return;
-      const fresh = (feedData.items || []).map(mapFeedItem);
+      const limit = Math.min(200, Math.max(FEED_PAGE_SIZE, feedFilesCountRef.current));
+      const feedData = await getFeed(0, limit, sortFieldRef.current, sortDirRef.current);
+      if (!restoreMountedRef.current || feedData?.error) return;
+      const freshByKey = new Map<string, RemoteFile>();
+      for (const raw of feedData.items || []) {
+        const mapped = mapFeedItem(raw);
+        freshByKey.set(feedItemIdentity(mapped), mapped);
+      }
+      if (freshByKey.size === 0) return;
       setFiles(prev => {
         if (!prev.length) return prev;
-        return prev.map(existing => {
-          const updated = fresh.find(f =>
-            existing.group_id
-              ? f.group_id === existing.group_id
-              : existing.media_id != null && f.media_id === existing.media_id,
-          );
+        let changed = false;
+        const next = prev.map(existing => {
+          const updated = freshByKey.get(feedItemIdentity(existing));
           if (!updated) return existing;
+          const nextCounts = updated.reaction_counts ?? existing.reaction_counts;
+          const nextUserReacts = updated.user_reactions ?? existing.user_reactions;
+          const nextCommentCount = updated.comment_count ?? existing.comment_count;
+          const sameComments = nextCommentCount === existing.comment_count;
+          const sameUser = JSON.stringify(nextUserReacts ?? []) === JSON.stringify(existing.user_reactions ?? []);
+          const sameCounts = JSON.stringify(nextCounts ?? {}) === JSON.stringify(existing.reaction_counts ?? {});
+          if (sameComments && sameUser && sameCounts) return existing;
+          changed = true;
           return {
             ...existing,
-            reaction_counts: updated.reaction_counts ?? existing.reaction_counts,
-            user_reactions: updated.user_reactions ?? existing.user_reactions,
-            comment_count: updated.comment_count ?? existing.comment_count,
+            reaction_counts: nextCounts,
+            user_reactions: nextUserReacts,
+            comment_count: nextCommentCount,
           };
         });
+        return changed ? next : prev;
       });
     } catch {
       // Silent errors — polling is best-effort
@@ -1436,13 +1512,17 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
   }, [sourceMode, selectedSourceId, serverConfig, singleShareFile, selectedPaths, filesByPath, showToast]);
 
   // Fetch files from server
-  const handleFetch = useCallback(async (opts?: { quiet?: boolean; ignoreOffline?: boolean; preserveSelection?: boolean; showEmptyFeedSkeleton?: boolean; missingOnly?: boolean }) => {
-    if (fetchingRef.current || isDownloading) return;
+  const handleFetch = useCallback(async (opts?: { quiet?: boolean; ignoreOffline?: boolean; preserveSelection?: boolean; showEmptyFeedSkeleton?: boolean; missingOnly?: boolean; force?: boolean; sortOverride?: SortPreference; mergeTopOnly?: boolean }) => {
+    if (isDownloading) return;
+    if (isFeedMode && !sortLoadedRef.current && !opts?.sortOverride) return;
+    if (fetchingRef.current && !opts?.force) return;
     if (!opts?.ignoreOffline && isOffline && !isFeedMode && !localDriveSourceId) return;
     if (sourceMode === 'shared' && !effectiveSharedSourceId) {
       if (!opts?.quiet) showToast({ type: 'warning', message: 'Select a shared folder first.' });
       return;
     }
+    const activeSortField = opts?.sortOverride?.field ?? sortFieldRef.current;
+    const activeSortDir = opts?.sortOverride?.dir ?? sortDirRef.current;
     fetchingRef.current = true;
     const fetchGen = ++libraryFetchGenRef.current;
     const useMissingOnly = !isFeedMode && sourceMode === 'phone' && (opts?.missingOnly ?? missingOnlyRef.current);
@@ -1450,13 +1530,18 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
     // SWR Fast Rendering: check in-memory cache to render instantly without blocking spinner
     let hasCachedData = false;
     if (isFeedMode) {
-      const cached: any = getCachedFeed();
-      if (cached && Array.isArray(cached.items) && cached.items.length > 0) {
-        setFiles(buildFeedDisplayList(cached.items, sortField, sortDir));
-        setFeedOffset(cached.items.length);
-        setFeedHasMore(Boolean(cached.has_more));
-        setTree(null);
+      if (opts?.mergeTopOnly && feedFilesCountRef.current > 0) {
         hasCachedData = true;
+      } else {
+        const cached: any = getCachedFeed(activeSortField, activeSortDir);
+        if (cached && Array.isArray(cached.items) && cached.items.length > 0) {
+          setFiles(buildFeedDisplayList(cached.items, activeSortField, activeSortDir));
+          feedOffsetRef.current = cached.items.length;
+          setFeedOffset(cached.items.length);
+          setFeedHasMore(Boolean(cached.has_more));
+          setTree(null);
+          hasCachedData = true;
+        }
       }
     } else if (!useMissingOnly) {
       const cachedBrowse: any = sourceMode === 'shared'
@@ -1501,12 +1586,54 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
     try {
       await loadServerConfig();
       if (isFeedMode) {
-        const feedData = await getFeed(0, 50);
+        const feedData = await getFeed(0, FEED_PAGE_SIZE, activeSortField, activeSortDir);
         if (!restoreMountedRef.current || fetchGen !== libraryFetchGenRef.current) return;
+        // Do not wipe visible feed posts on a transient non-network HTTP error.
+        if (feedData?.error) {
+          if (!opts?.quiet) {
+            showToast({ type: 'error', message: 'Could not refresh feed right now.' });
+          }
+          return;
+        }
         const feedItems = feedData.items || [];
-        setFiles(buildFeedDisplayList(feedItems, sortField, sortDir));
-        setFeedOffset(feedItems.length);
-        setFeedHasMore(Boolean(feedData.has_more));
+        const isP2PResponse = Boolean(feedData?.is_p2p);
+        const shouldMerge = Boolean(
+          !isP2PResponse &&
+          serverStatusRef.current !== 'disconnected' &&
+          opts?.mergeTopOnly &&
+          feedFilesCountRef.current > FEED_PAGE_SIZE,
+        );
+        if (shouldMerge) {
+          const freshMapped = feedItems.map(mapFeedItem);
+          const freshMap = new Map<string, RemoteFile>();
+          for (const item of freshMapped) freshMap.set(feedItemIdentity(item), item);
+          const isScrolledDown = scrollYRef.current > 240;
+          const hasBrandNew = freshMapped.some(it => !feedKeysRef.current.has(feedItemIdentity(it)));
+          if (hasBrandNew && isScrolledDown) {
+            setNewPostsPending(true);
+          }
+          setFiles(prev => {
+            const seen = new Set<string>();
+            const updatedExisting = prev.map(existing => {
+              const key = feedItemIdentity(existing);
+              seen.add(key);
+              const fresh = freshMap.get(key);
+              return fresh ? { ...existing, ...fresh } : existing;
+            });
+            if (isScrolledDown) {
+              return updatedExisting;
+            }
+            const brandNew = freshMapped.filter(it => !seen.has(feedItemIdentity(it)));
+            const merged = brandNew.length > 0 ? [...brandNew, ...updatedExisting] : updatedExisting;
+            return sortFeedItems(merged, activeSortField, activeSortDir);
+          });
+          setFeedHasMore(Boolean(feedData.has_more || feedFilesCountRef.current < Number(feedData.total ?? 0)));
+        } else {
+          setFiles(buildFeedDisplayList(feedItems, activeSortField, activeSortDir));
+          feedOffsetRef.current = feedItems.length;
+          setFeedOffset(feedItems.length);
+          setFeedHasMore(Boolean(feedData.has_more));
+        }
         setTree(null);
       } else {
         const data = sourceMode === 'shared'
@@ -1565,60 +1692,72 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
         if (restoreMountedRef.current) setIsFetching(false);
       }
     }
-  }, [isOffline, isDownloading, sourceMode, effectiveSharedSourceId, localDriveSourceId, isFeedMode, sortField, sortDir, loadServerConfig, isLocalDriveSelection, showToast]);
+  }, [isOffline, isDownloading, sourceMode, effectiveSharedSourceId, localDriveSourceId, isFeedMode, loadServerConfig, isLocalDriveSelection, showToast]);
 
   // Real-time listener: refresh feed and update social metrics live
   useEffect(() => {
     const feedSub = DeviceEventEmitter.addListener('feed_updated', (newPost?: any) => {
       if (isFeedMode && restoreMountedRef.current) {
-        if (newPost && (newPost.id || newPost.group_id)) {
-          setFiles((prev) => {
-            const mapped = mapFeedItem(newPost);
-            const targetId = mapped.group_id || mapped.id;
-            const existingIdx = prev.findIndex((f) => (f.group_id || f.id) === targetId);
-            if (existingIdx >= 0) {
-              const updated = [...prev];
-              updated[existingIdx] = { ...updated[existingIdx], ...mapped };
-              return updated;
-            }
-            return [mapped, ...prev];
-          });
-          if (scrollYRef.current > 240) {
+        const isScrolledDown = scrollYRef.current > 240;
+        const incomingIsP2P = Boolean(newPost?.is_p2p || (typeof newPost?.id === 'string' && newPost.id.startsWith('p2p_')));
+        const allowOptimistic =
+          isRenderableFeedPostPayload(newPost) &&
+          !(incomingIsP2P && serverStatusRef.current === 'connected');
+        if (allowOptimistic) {
+          const mapped = mapFeedItem(newPost);
+          const targetId = mapped.group_id || mapped.id;
+          const alreadyExists = feedKeysRef.current.has(feedItemIdentity(mapped));
+          if (isScrolledDown && !alreadyExists) {
             setNewPostsPending(true);
+          } else {
+            setFiles((prev) => {
+              const existingIdx = prev.findIndex((f) => (f.group_id || f.id) === targetId);
+              if (existingIdx >= 0) {
+                const updated = [...prev];
+                updated[existingIdx] = { ...updated[existingIdx], ...mapped };
+                return updated;
+              }
+              return sortFeedItems([mapped, ...prev], sortFieldRef.current, sortDirRef.current);
+            });
           }
         }
         fetchingRef.current = false;
-        void handleFetch({ quiet: true, ignoreOffline: true, preserveSelection: true });
+        void handleFetch({ quiet: true, ignoreOffline: true, preserveSelection: true, mergeTopOnly: true });
       }
     });
 
     const p2pFeedSub = DeviceEventEmitter.addListener('p2p-feed-updated', () => {
       if (isFeedMode && restoreMountedRef.current) {
+        if (serverStatusRef.current === 'connected') return;
         fetchingRef.current = false;
-        void handleFetch({ quiet: true, ignoreOffline: true, preserveSelection: true });
+        void handleFetch({ quiet: true, ignoreOffline: true, preserveSelection: true, force: true });
       }
     });
 
     const p2pShareSub = DeviceEventEmitter.addListener('p2p-share-received', (newPost?: any) => {
       if (isFeedMode && restoreMountedRef.current) {
-        if (newPost && (newPost.id || newPost.group_id)) {
-          setFiles((prev) => {
-            const mapped = mapFeedItem(newPost);
-            const targetId = mapped.group_id || mapped.id;
-            const existingIdx = prev.findIndex((f) => (f.group_id || f.id) === targetId);
-            if (existingIdx >= 0) {
-              const updated = [...prev];
-              updated[existingIdx] = { ...updated[existingIdx], ...mapped };
-              return updated;
-            }
-            return [mapped, ...prev];
-          });
-          if (scrollYRef.current > 240) {
+        if (serverStatusRef.current === 'connected') return;
+        const isScrolledDown = scrollYRef.current > 240;
+        if (isRenderableFeedPostPayload(newPost)) {
+          const mapped = mapFeedItem(newPost);
+          const targetId = mapped.group_id || mapped.id;
+          const alreadyExists = feedKeysRef.current.has(feedItemIdentity(mapped));
+          if (isScrolledDown && !alreadyExists) {
             setNewPostsPending(true);
+          } else {
+            setFiles((prev) => {
+              const existingIdx = prev.findIndex((f) => (f.group_id || f.id) === targetId);
+              if (existingIdx >= 0) {
+                const updated = [...prev];
+                updated[existingIdx] = { ...updated[existingIdx], ...mapped };
+                return updated;
+              }
+              return sortFeedItems([mapped, ...prev], sortFieldRef.current, sortDirRef.current);
+            });
           }
         }
         fetchingRef.current = false;
-        void handleFetch({ quiet: true, ignoreOffline: true, preserveSelection: true });
+        void handleFetch({ quiet: true, ignoreOffline: true, preserveSelection: true, force: true });
       }
     });
 
@@ -1626,15 +1765,18 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
       if (isFeedMode && restoreMountedRef.current) {
         setServerStatus(mode === 'server' ? 'connected' : 'disconnected');
         fetchingRef.current = false;
-        void handleFetch({ quiet: true, ignoreOffline: true, preserveSelection: true });
+        // Replace cleanly on Server <-> P2P mode switch so the two modes never mix.
+        void handleFetch({ quiet: true, ignoreOffline: true, preserveSelection: true, force: true });
       }
     });
 
     const socialSub = DeviceEventEmitter.addListener('social_updated', (data: any) => {
       if (!restoreMountedRef.current || !data?.media_id) return;
-      setFiles((prev) =>
-        prev.map((f) => {
+      setFiles((prev) => {
+        let changed = false;
+        const next = prev.map((f) => {
           if (f.media_id === data.media_id) {
+            changed = true;
             return {
               ...f,
               reaction_counts: data.counts || f.reaction_counts,
@@ -1642,8 +1784,9 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
             };
           }
           return f;
-        })
-      );
+        });
+        return changed ? next : prev;
+      });
     });
 
     return () => {
@@ -1656,22 +1799,39 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
   }, [isFeedMode, handleFetch]);
 
   const handleLoadMoreFeed = useCallback(async () => {
-
-    if (feedLoadingMore || !feedHasMore || isFetching || isOffline || isDownloading) return;
+    if (feedLoadingMore || !feedHasMore || isFetching || isOffline || isDownloading || !sortLoadedRef.current) return;
+    const reqSortField = sortFieldRef.current;
+    const reqSortDir = sortDirRef.current;
+    const reqOffset = feedOffsetRef.current;
+    const loadGen = libraryFetchGenRef.current;
     setFeedLoadingMore(true);
     try {
-      const feedData = await getFeed(feedOffset, 50);
-      if (!restoreMountedRef.current) return;
+      const feedData = await getFeed(reqOffset, FEED_PAGE_SIZE, reqSortField, reqSortDir);
+      if (!restoreMountedRef.current || loadGen !== libraryFetchGenRef.current || feedData?.error) return;
       const newItems = (feedData.items || []).map(mapFeedItem);
-      setFiles(prev => [...prev, ...newItems]);
-      setFeedOffset(prev => prev + (feedData.items?.length || 0));
+      const nextOffset = reqOffset + newItems.length;
+      feedOffsetRef.current = nextOffset;
+      setFeedOffset(nextOffset);
       setFeedHasMore(Boolean(feedData.has_more));
+      if (newItems.length > 0) {
+        setFiles(prev => {
+          const seen = new Set(prev.map(feedItemIdentity));
+          const unique = newItems.filter(f => {
+            const key = feedItemIdentity(f);
+            if (seen.has(key)) return false;
+            seen.add(key);
+            return true;
+          });
+          if (!unique.length) return prev;
+          return sortFeedItems([...prev, ...unique], reqSortField, reqSortDir);
+        });
+      }
     } catch {
       // Ignore load more errors
     } finally {
       if (restoreMountedRef.current) setFeedLoadingMore(false);
     }
-  }, [feedLoadingMore, feedHasMore, isFetching, isOffline, isDownloading, feedOffset]);
+  }, [feedLoadingMore, feedHasMore, isFetching, isOffline, isDownloading]);
 
   const buildDirectPostFileItems = useCallback(async (uris: { uri: string; name: string; size?: number | null }[]) => {
     const items: DeviceFileItem[] = [];
@@ -1828,7 +1988,7 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
           const mapped = mapFeedItem(shareRes.post);
           const targetId = mapped.group_id || mapped.id;
           if (prev.some((f) => (f.group_id || f.id) === targetId)) return prev;
-          return [mapped, ...prev];
+          return sortFeedItems([mapped, ...prev], sortFieldRef.current, sortDirRef.current);
         });
       }
 
@@ -1868,6 +2028,8 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
         await removeShareTarget(String(file.share_id), serverConfig.deviceId);
       }
       setFiles(prev => prev.filter(f => f.group_id ? f.group_id !== file.group_id : f.share_id !== file.share_id));
+      feedOffsetRef.current = Math.max(0, feedOffsetRef.current - 1);
+      setFeedOffset(feedOffsetRef.current);
       hapticSuccess();
       showToast({ type: 'info', message: 'Post hidden from your feed' });
     } catch {
@@ -1878,16 +2040,18 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
 
   useEffect(() => {
     if (isDownloading) return;
+    if (isFeedMode && !sortLoaded) return;
     if (isOffline && !isFeedMode && !isLocalDriveSelection) return;
     // Feed sources from /api/feed (no shared source needed); shared mode requires selectedSourceId.
     if (!isFeedMode && sourceMode === 'shared' && !selectedSourceId) return;
     queueMicrotask(() => {
       void handleFetch({ quiet: true, preserveSelection: true, showEmptyFeedSkeleton: isFeedMode });
     });
-  }, [isFeedMode, sourceMode, selectedSourceId, isOffline, isDownloading, handleFetch, isLocalDriveSelection]);
+  }, [isFeedMode, sortLoaded, sourceMode, selectedSourceId, isOffline, isDownloading, handleFetch, isLocalDriveSelection]);
 
   useFocusEffect(useCallback(() => {
     if (isDownloading) return;
+    if (isFeedMode && !sortLoaded) return;
     if (isOffline && !isFeedMode && !isLocalDriveSelection) return;
     if (!isFeedMode && sourceMode === 'shared' && !selectedSourceId) return;
 
@@ -1898,14 +2062,16 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
         if (flag === '1') {
           void AsyncStorage.removeItem('feed_force_refresh');
           fetchingRef.current = false; // reset guard so handleFetch won't be skipped
+          void handleFetch({ quiet: true, preserveSelection: true, showEmptyFeedSkeleton: true, force: true });
+          return;
         }
-        void handleFetch({ quiet: true, preserveSelection: true, showEmptyFeedSkeleton: true });
+        void handleFetch({ quiet: true, preserveSelection: true, showEmptyFeedSkeleton: true, mergeTopOnly: true });
       });
       return;
     }
 
     void handleFetch({ quiet: true, preserveSelection: true });
-  }, [isFeedMode, sourceMode, selectedSourceId, isOffline, isDownloading, handleFetch, isLocalDriveSelection]));
+  }, [isFeedMode, sortLoaded, sourceMode, selectedSourceId, isOffline, isDownloading, handleFetch, isLocalDriveSelection]));
 
   // If the feed is empty when it loses focus, prepare its loading state before
   // the next focused render so the empty message cannot flash ahead of fetch.
@@ -1990,19 +2156,32 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
 
   // Sort handler
   const handleSortChange = useCallback((field: SortField, dir: SortDir) => {
+    sortFieldRef.current = field;
+    sortDirRef.current = dir;
+    sortLoadedRef.current = true;
     setSortField(field);
     setSortDir(dir);
+    setSortLoaded(true);
     const sortKey = variant === 'feed' ? FEED_SORT_PREFERENCE_KEY : RESTORE_SORT_PREFERENCE_KEY;
     void AsyncStorage.setItem(sortKey, JSON.stringify({ field, dir }))
       .catch(() => {
         // Keep the in-memory choice when the device cannot persist it.
       });
-    // The feed is an explicitly-ordered list, so re-rank it now (an explicit
-    // user action — unlike a reaction, which never reorders under the finger).
+    // The feed is an explicitly-ordered list, so re-rank immediately AND
+    // refetch page 0 from the server so global pagination order matches.
     if (variant === 'feed') {
-      setFiles(prev => buildFeedDisplayList(prev, field, dir));
+      setFiles(prev => sortFeedItems(prev, field, dir));
+      feedOffsetRef.current = 0;
+      setFeedOffset(0);
+      fetchingRef.current = false;
+      void handleFetch({
+        quiet: true,
+        force: true,
+        preserveSelection: true,
+        sortOverride: { field, dir },
+      });
     }
-  }, [variant]);
+  }, [variant, handleFetch]);
 
   const handleShareFromPreview = useCallback((file: RemoteFile) => {
     setSingleShareFile(file);
@@ -2632,6 +2811,17 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
       clearSelection: false,
     });
   }, [handleDownloadFiles, isFeedMode]);
+
+  const handleDownloadPost = useCallback((postItems: RemoteFile[]) => {
+    void handleDownloadFiles(
+      new Set(),
+      postItems.map(file => ({
+        ...file,
+        uri: file.download_uri === undefined ? file.uri : file.download_uri,
+      })),
+      { isPost: true, clearSelection: false },
+    );
+  }, [handleDownloadFiles]);
 
   const handleDownload = useCallback(() => {
     hapticLight();
@@ -3329,7 +3519,7 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
             <FeedCard
               item={item as RemoteFile}
               serverConfig={serverConfig}
-              sourceId={selectedSourceId!}
+              sourceId={selectedSourceId ?? ''}
               getFileCategory={getFileCategory}
               formatDate={formatDate}
               onPreview={handlePreview}
@@ -3341,16 +3531,7 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
               onHide={handleHidePost}
               onOpenDeviceProfile={openDeviceFeed}
               onOpenReels={handleOpenFeedItemsInReels}
-              onDownloadPost={postItems => {
-                void handleDownloadFiles(
-                  new Set(),
-                  postItems.map(file => ({
-                    ...file,
-                    uri: file.download_uri === undefined ? file.uri : file.download_uri,
-                  })),
-                  { isPost: true, clearSelection: false },
-                );
-              }}
+              onDownloadPost={handleDownloadPost}
               colors={colors}
             />
           ) : libraryViewMode === 'grid' ? (() => {
@@ -3439,6 +3620,8 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
             scrollYRef.current = y;
             if (y < 120 && newPostsPending) {
               setNewPostsPending(false);
+              scrollYRef.current = 0;
+              void handleFetch({ quiet: true, ignoreOffline: true, preserveSelection: true, mergeTopOnly: true });
             }
           }
         }}
@@ -3460,13 +3643,13 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
             />
           )
         }
-        removeClippedSubviews={isFeedMode}
+        removeClippedSubviews={false}
         onEndReached={isFeedMode && feedHasMore ? () => { void handleLoadMoreFeed(); } : undefined}
-        onEndReachedThreshold={0.45}
-        initialNumToRender={24}
-        maxToRenderPerBatch={24}
+        onEndReachedThreshold={isFeedMode ? 0.6 : 0.45}
+        initialNumToRender={isFeedMode ? 3 : 24}
+        maxToRenderPerBatch={isFeedMode ? 3 : 24}
         updateCellsBatchingPeriod={50}
-        windowSize={9}
+        windowSize={isFeedMode ? 5 : 9}
         ListHeaderComponent={
           isFeedMode && !feedDeviceFilter && !isFiltering ? (
             <ScrollView
@@ -3560,7 +3743,7 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
           ) : null
         }
         ListEmptyComponent={
-          isFeedMode && isFetching && files.length === 0 && serverStatus !== 'disconnected' ? (
+          isFeedMode && (isFetching || !sortLoaded) && files.length === 0 && serverStatus !== 'disconnected' ? (
             <View accessibilityLabel="Loading feed" style={{ paddingHorizontal: Spacing.four, paddingTop: Spacing.three }}>
               {[0, 1, 2].map((item) => (
                 <FeedSkeletonCard key={item} />
@@ -3704,7 +3887,7 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
             : (!serverConfig && !canUseOfflineDrive)
               ? ''
               : isShare
-                ? buildShareThumbnailUrl(serverConfig, f.share_id!)
+                ? buildShareThumbnailUrl(serverConfig, f.share_id!, isFeedMode && cat === 'image' ? 'feed' : null)
                 : isShared
                   ? buildThumbnailUrl(serverConfig, f.path, 'shared', canUseOfflineDrive ? localDriveSourceId : fileSourceId)
                   : buildThumbnailUrl(serverConfig, f.path, sourceMode, effectiveSharedSourceId);
@@ -3812,6 +3995,8 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
           const targetId = manageGroupItem?.group_id || (manageGroupItem as any)?.id || manageGroupItem?.share_id;
           if (targetId != null) {
             setFiles(prev => prev.filter(f => f.group_id !== targetId && (f as any).id !== targetId && f.share_id !== targetId));
+            feedOffsetRef.current = Math.max(0, feedOffsetRef.current - 1);
+            setFeedOffset(feedOffsetRef.current);
           }
           setManageGroupItem(null);
         }}
@@ -3942,6 +4127,7 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
             scrollYRef.current = 0;
             expandHeader(0);
             listRef.current?.scrollToOffset({ offset: 0, animated: true });
+            void handleFetch({ quiet: true, ignoreOffline: true, preserveSelection: true, force: true, mergeTopOnly: true });
           }}
           style={{
             position: 'absolute',

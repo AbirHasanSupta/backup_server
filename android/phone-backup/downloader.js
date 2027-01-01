@@ -18,7 +18,7 @@ import {
 import { DeviceEventEmitter, NativeModules } from 'react-native';
 import { getPairedPeers, getLocalP2PFeed, saveP2PFeedItem, getLocalPeerIdentity, deleteP2PFeedItem } from './p2pSettings';
 import { sendDirectShareToPeer, sendDirectReaction, sendDirectComment } from './p2pClient';
-import { isServerMode, setServerAvailable } from './connectionMode';
+import { isServerMode, setServerAvailable, getCachedServerAvailable } from './connectionMode';
 
 const P2PServerModule = NativeModules.PhoneBackupP2PServer;
 const DRIVE_SOURCES_KEY = 'google_drive_shared_folders_v1';
@@ -163,6 +163,7 @@ async function listDriveChildren(folderId) {
 
 const _uiMemoryCache = {
   feed: null,
+  feedBySort: {},
   reelsFeed: {},
   browse: {},
   browseShared: {},
@@ -183,6 +184,9 @@ const PLACES_DISK_KEY = 'places_trips_cache_v1:clusters';
 const PLACE_ITEMS_DISK_PREFIX = 'places_trips_cache_v1:items:';
 const TRIPS_DISK_PREFIX = 'places_trips_cache_v1:trips:';
 const TRIP_MEDIA_DISK_PREFIX = 'places_trips_cache_v1:trip_media:';
+const FEED_DISK_CACHE_PREFIX = 'feed_disk_cache_v1:';
+
+let _cachedConfig = null;
 
 let _placesTripsHydratePromise = null;
 let _placesTripsHydrateGen = 0;
@@ -319,13 +323,77 @@ export async function invalidatePlacesTripsCache() {
   );
 }
 
-export function getCachedFeed() {
-  return _uiMemoryCache.feed;
+/**
+ * @param {string | null} [sortBy=null]
+ * @param {string | null} [sortDir=null]
+ */
+export function getCachedFeed(sortBy = null, sortDir = null) {
+  const knownAvailable = getCachedServerAvailable();
+  const expectedMode = knownAvailable === null ? null : (knownAvailable ? 'server' : 'p2p');
+  if (sortBy && sortDir) {
+    const key = `${sortBy}:${sortDir}`;
+    const entry = _uiMemoryCache.feedBySort[key] || null;
+    if (!entry) return null;
+    if (expectedMode && entry.mode && entry.mode !== expectedMode) return null;
+    return entry;
+  }
+  const entry = _uiMemoryCache.feed;
+  if (!entry) return null;
+  if (expectedMode && entry.mode && entry.mode !== expectedMode) return null;
+  return entry;
+}
+
+/**
+ * Hydrate page-0 server feed cache from AsyncStorage for a specific sort order.
+ * Returns null immediately when already known to be in offline/P2P mode so dead
+ * server image URLs never flash during offline cold starts.
+ * @param {string} [sortBy='date']
+ * @param {string} [sortDir='desc']
+ * @returns {Promise<{items: Array<any>, has_more: boolean, total: number, mode?: string} | null>}
+ */
+export async function hydrateFeedCache(sortBy = 'date', sortDir = 'desc') {
+  if (getCachedServerAvailable() === false) {
+    return null;
+  }
+  const safeSortBy = sortBy || 'date';
+  const safeSortDir = sortDir || 'desc';
+  const key = `${safeSortBy}:${safeSortDir}`;
+  const mem = _uiMemoryCache.feedBySort[key];
+  if (mem && (!mem.mode || mem.mode === 'server')) {
+    return mem;
+  }
+  const disk = await _readJson(`${FEED_DISK_CACHE_PREFIX}${key}`);
+  if (disk && Array.isArray(disk.items)) {
+    const tagged = { ...disk, mode: 'server' };
+    _uiMemoryCache.feedBySort[key] = tagged;
+    if (!_uiMemoryCache.feed || _uiMemoryCache.feed.mode === 'server') {
+      _uiMemoryCache.feed = tagged;
+    }
+    return tagged;
+  }
+  return null;
+}
+
+/**
+ * Hydrate local P2P feed items directly (0ms, zero network) for offline/P2P cold starts.
+ * @returns {Promise<{items: Array<any>, has_more: boolean, total: number, is_p2p: boolean, mode: string}>}
+ */
+export async function hydrateP2PFeedCache() {
+  const p2pPosts = await getLocalP2PFeedDisplayItems();
+  return {
+    items: p2pPosts,
+    has_more: false,
+    total: p2pPosts.length,
+    is_p2p: true,
+    mode: 'p2p',
+  };
 }
 
 export function invalidateFeedCache() {
   _uiMemoryCache.feed = null;
+  _uiMemoryCache.feedBySort = {};
   _uiMemoryCache.reelsFeed = {};
+  void _clearDiskByPrefixes([FEED_DISK_CACHE_PREFIX]);
 }
 
 export function getCachedReelsFeed(section = 'for-you') {
@@ -415,12 +483,22 @@ export function getCachedTripMedia(tripId) {
   return _uiMemoryCache.tripMedia[tripId] || _uiMemoryCache.tripMedia[String(tripId)] || null;
 }
 
+/**
+ * Return the most recently loaded server config synchronously (or null before first load).
+ * @returns {{ ip: string, rawIp: string, port: string, key: string, deviceId: string } | null}
+ */
+export function getCachedConfig() {
+  return _cachedConfig;
+}
+
 export async function getConfig() {
   const [rawIp, port, apiKey, deviceId, deviceToken] = await Promise.all([
     getServerIp(), getServerPort(), getApiKey(), getDeviceId(), getDeviceToken(),
   ]);
   const ip = formatHostForUrl(rawIp);
-  return { ip, rawIp, port, key: deviceToken || apiKey, deviceId };
+  const cfg = { ip, rawIp, port, key: deviceToken || apiKey, deviceId };
+  _cachedConfig = cfg;
+  return cfg;
 }
 
 export function buildPreviewUrl(config, relativePath, sourceMode, sourceId) {
@@ -478,13 +556,19 @@ export function buildSharePreviewUrl(config, shareId) {
   return `http://${host}:${config.port}/share/${encodeURIComponent(shareId)}/preview?device_id=${encodeURIComponent(config.deviceId)}&token=${encodeURIComponent(config.key)}`;
 }
 
-export function buildShareThumbnailUrl(config, shareId) {
+/**
+ * @param {any} config
+ * @param {string | number | null | undefined} shareId
+ * @param {string | null} [size=null]
+ */
+export function buildShareThumbnailUrl(config, shareId, size = null) {
   if (typeof shareId === 'string' && (shareId.startsWith('file:') || shareId.startsWith('content:') || shareId.startsWith('http:') || shareId.startsWith('https:'))) {
     return shareId;
   }
   if (!config || !config.ip || !config.port) return '';
   const host = formatHostForUrl(config.ip);
-  return `http://${host}:${config.port}/share/${encodeURIComponent(shareId)}/thumbnail?device_id=${encodeURIComponent(config.deviceId)}&token=${encodeURIComponent(config.key)}`;
+  const sizeParam = size === 'feed' ? '&size=feed' : '';
+  return `http://${host}:${config.port}/share/${encodeURIComponent(shareId)}/thumbnail?device_id=${encodeURIComponent(config.deviceId)}&token=${encodeURIComponent(config.key)}${sizeParam}`;
 }
 
 export async function warmVideoPreviews(relativePaths, sourceMode, sourceId) {
@@ -2549,23 +2633,43 @@ async function getLocalP2PReels() {
  * In P2P Mode: loads directly and instantly from local P2P feed (0ms).
  * Either Server or P2P is used — never both at the same time.
  * @param {number} [offset=0] - Pagination offset
- * @param {number} [limit=50] - Max posts per page
- * @returns {Promise<{items: Array<any>, has_more: boolean, total: number}>}
+ * @param {number} [limit=15] - Max posts per page
+ * @param {string} [sortBy='date'] - Sort field ('date' | 'name' | 'type' | 'size')
+ * @param {string} [sortDir='desc'] - Sort direction ('asc' | 'desc')
+ * @returns {Promise<{items: Array<any>, has_more: boolean, total: number, is_p2p?: boolean, error?: boolean}>}
  */
-export async function getFeed(offset = 0, limit = 50) {
+export async function getFeed(offset = 0, limit = 15, sortBy = 'date', sortDir = 'desc') {
   const isServer = await isServerMode();
+  const safeSortBy = sortBy || 'date';
+  const safeSortDir = sortDir || 'desc';
+  const sortKey = `${safeSortBy}:${safeSortDir}`;
 
   if (isServer) {
     try {
       const { ip, port, key, deviceId } = await getConfig();
-      if (!ip || !port) return { items: [], has_more: false, total: 0 };
+      if (!ip || !port) return { items: [], has_more: false, total: 0, error: true };
       const serverFeed = await fetchJsonWithTimeout(
-        `http://${ip}:${port}/api/feed?device_id=${encodeURIComponent(deviceId)}&offset=${offset}&limit=${limit}`,
+        `http://${ip}:${port}/api/feed?device_id=${encodeURIComponent(deviceId)}&offset=${offset}&limit=${limit}&sort_by=${encodeURIComponent(safeSortBy)}&sort_dir=${encodeURIComponent(safeSortDir)}`,
         { headers: { Authorization: `Bearer ${key}` } },
-        3500
+        8000
       );
       if (offset === 0 && Array.isArray(serverFeed?.items)) {
-        _uiMemoryCache.feed = serverFeed;
+        const snapshot = {
+          items: serverFeed.items,
+          has_more: Boolean(serverFeed.has_more),
+          total: Number(serverFeed.total ?? serverFeed.items.length),
+          mode: 'server',
+        };
+        _uiMemoryCache.feed = snapshot;
+        _uiMemoryCache.feedBySort[sortKey] = snapshot;
+        // Persist a compact page-0 snapshot per sort order for instant cold start.
+        if (limit <= 50) {
+          _persistJson(`${FEED_DISK_CACHE_PREFIX}${sortKey}`, {
+            items: snapshot.items,
+            has_more: snapshot.has_more,
+            total: snapshot.total,
+          });
+        }
       }
       return serverFeed || { items: [], has_more: false, total: 0 };
     } catch (err) {
@@ -2573,7 +2677,7 @@ export async function getFeed(offset = 0, limit = 50) {
         // Desktop server became unreachable: immediately activate P2P mode
         await setServerAvailable(false);
       } else {
-        return { items: [], has_more: false, total: 0 };
+        return { items: [], has_more: false, total: 0, error: true };
       }
     }
   }
@@ -2586,10 +2690,13 @@ export async function getFeed(offset = 0, limit = 50) {
     items: p2pPosts,
     has_more: false,
     total: p2pPosts.length,
+    is_p2p: true,
+    mode: 'p2p',
   };
 
   if (offset === 0) {
     _uiMemoryCache.feed = result;
+    _uiMemoryCache.feedBySort[sortKey] = result;
   }
   return result;
 }

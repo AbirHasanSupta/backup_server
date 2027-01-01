@@ -3614,6 +3614,7 @@ def get_device_shares_for_target(target_device_id: str) -> list[dict]:
                ds.shared_by_device_id, ds.created_at, ds.share_group_id,
                ds.original_shared_by_device_id, ds.repost_of_share_id,
                d.device_name AS shared_by_name, d.username AS shared_by_username,
+               d.device_model AS shared_by_model,
                orig_d.device_name AS orig_shared_by_name, orig_d.username AS orig_shared_by_username,
                COALESCE(dsg.caption, ds.caption) AS group_caption,
                dsg.post_kind AS post_kind, dsg.post_title AS post_title,
@@ -3624,6 +3625,7 @@ def get_device_shares_for_target(target_device_id: str) -> list[dict]:
         LEFT JOIN devices orig_d ON orig_d.device_id = ds.original_shared_by_device_id
         LEFT JOIN device_share_groups dsg ON dsg.id = ds.share_group_id
         WHERE t.target_device_id = ?
+          AND COALESCE(ds.is_library_reel, 0) = 0
         ORDER BY ds.created_at DESC, ds.id ASC
         """,
         (target_device_id,),
@@ -3821,6 +3823,7 @@ def get_device_shares_by_sharer(sharer_device_id: str) -> list[dict]:
                ds.shared_by_device_id, ds.created_at, ds.share_group_id,
                ds.original_shared_by_device_id, ds.repost_of_share_id,
                d.device_name AS shared_by_name, d.username AS shared_by_username,
+               d.device_model AS shared_by_model,
                orig_d.device_name AS orig_shared_by_name, orig_d.username AS orig_shared_by_username,
                COALESCE(dsg.caption, ds.caption) AS group_caption,
                dsg.post_kind AS post_kind, dsg.post_title AS post_title,
@@ -3830,6 +3833,7 @@ def get_device_shares_by_sharer(sharer_device_id: str) -> list[dict]:
         LEFT JOIN devices orig_d ON orig_d.device_id = ds.original_shared_by_device_id
         LEFT JOIN device_share_groups dsg ON dsg.id = ds.share_group_id
         WHERE ds.shared_by_device_id = ?
+          AND COALESCE(ds.is_library_reel, 0) = 0
         ORDER BY ds.created_at DESC, ds.id ASC
         """,
         (sharer_device_id,),
