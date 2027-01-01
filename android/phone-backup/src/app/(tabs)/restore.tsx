@@ -87,6 +87,7 @@ import {
   removeServerFiles,
   deleteServerFiles,
   reactToMedia,
+  patchFeedCacheSocial,
   getFeed,
   getCachedFeed,
   hydrateFeedCache,
@@ -727,6 +728,11 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
   const [manageGroupItem, setManageGroupItem] = useState<RemoteFile | null>(null);
   const [feedDeviceFilter, setFeedDeviceFilter] = useState<{ id: string; name: string } | null>(null);
   const [newPostsPending, setNewPostsPending] = useState(false);
+  const feedDeviceFilterRef = useRef(feedDeviceFilter);
+  feedDeviceFilterRef.current = feedDeviceFilter;
+  const reactionSeqRef = useRef<Map<string, number>>(new Map());
+  const reactionInFlightRef = useRef<Set<string>>(new Set());
+  const feedRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const scrollYRef = useRef(0);
 
   const openDeviceFeed = useCallback((deviceId: string, deviceName: string) => {
@@ -1198,6 +1204,8 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
   }, [sortedTree, expandedKeys]);
 
   const isFiltering = searchQuery.trim().length > 0;
+  const isFilteringRef = useRef(isFiltering);
+  isFilteringRef.current = isFiltering;
 
   const baseFeedFiles = useMemo(() => {
     if (!isFeedMode || !feedDeviceFilter) return files;
@@ -1309,16 +1317,16 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
     return gridFolder?.children ?? [];
   }, [isFiltering, listRows, gridFolder]);
 
-  // Reaction handler
+  // Reaction handler (sequence-guarded against rapid double-taps / emoji switches)
   const handleToggleReaction = useCallback(async (file: RemoteFile, emoji: string) => {
     const isP2PGroup = String(file.group_id || '').startsWith('p2p_');
     const targetId = file.media_id ?? (isP2PGroup ? file.group_id : undefined) ?? file.share_id ?? file.group_id ?? (file as any).id;
     if (!targetId) return;
+    const targetKey = String(targetId);
+    const seq = (reactionSeqRef.current.get(targetKey) ?? 0) + 1;
+    reactionSeqRef.current.set(targetKey, seq);
+    reactionInFlightRef.current.add(targetKey);
     hapticSelection();
-
-    const currentReactions = file.user_reactions || [];
-    const currentCounts = { ...(file.reaction_counts || {}) };
-    const hasReacted = currentReactions.includes(emoji);
 
     const sameMedia = (f: RemoteFile) => {
       if (file.media_id != null && f.media_id != null) return f.media_id === file.media_id;
@@ -1327,58 +1335,70 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
       return f.path === file.path;
     };
 
-    const updatedReactions = hasReacted
-      ? currentReactions.filter(e => e !== emoji)
-      : [...currentReactions, emoji];
-
-    const updatedCounts = {
-      ...currentCounts,
-      [emoji]: Math.max(0, (currentCounts[emoji] || 0) + (hasReacted ? -1 : 1)),
-    };
-
-    const updateList = (list: RemoteFile[]) =>
-      list.map(f =>
-        sameMedia(f)
-          ? { ...f, user_reactions: updatedReactions, reaction_counts: updatedCounts }
-          : f
-      );
-
-    setFiles(updateList);
+    // Derive optimistic state from the latest list snapshot rather than a
+    // potentially stale card closure when the user taps rapidly.
+    let prevReactions: string[] = file.user_reactions || [];
+    let prevCounts: Record<string, number> = { ...(file.reaction_counts || {}) };
+    setFiles(list =>
+      list.map(f => {
+        if (!sameMedia(f)) return f;
+        prevReactions = f.user_reactions || [];
+        prevCounts = { ...(f.reaction_counts || {}) };
+        const hasReacted = prevReactions.includes(emoji);
+        const updatedReactions = hasReacted
+          ? prevReactions.filter(e => e !== emoji)
+          : [...prevReactions, emoji];
+        const updatedCounts = {
+          ...prevCounts,
+          [emoji]: Math.max(0, (prevCounts[emoji] || 0) + (hasReacted ? -1 : 1)),
+        };
+        return { ...f, user_reactions: updatedReactions, reaction_counts: updatedCounts };
+      })
+    );
 
     try {
       const res = await reactToMedia(targetId, emoji);
-      if (res?.counts && res?.user_reactions) {
-        const syncServer = (list: RemoteFile[]) =>
+      if (reactionSeqRef.current.get(targetKey) !== seq) return;
+      if (res?.counts && Array.isArray(res?.user_reactions)) {
+        setFiles(list =>
           list.map(f =>
             sameMedia(f)
               ? { ...f, user_reactions: res.user_reactions, reaction_counts: res.counts }
               : f
-          );
-        setFiles(syncServer);
+          )
+        );
       }
     } catch (err) {
       console.warn('[Restore] reaction error:', err);
-      const revertList = (list: RemoteFile[]) =>
+      if (reactionSeqRef.current.get(targetKey) !== seq) return;
+      setFiles(list =>
         list.map(f =>
           sameMedia(f)
-            ? { ...f, user_reactions: currentReactions, reaction_counts: currentCounts }
+            ? { ...f, user_reactions: prevReactions, reaction_counts: prevCounts }
             : f
-        );
-      setFiles(revertList);
+        )
+      );
+    } finally {
+      if (reactionSeqRef.current.get(targetKey) === seq) {
+        reactionInFlightRef.current.delete(targetKey);
+      }
     }
   }, []);
 
   // Keep a feed card's comment count in sync after add/delete inside the
   // CommentsModal, without refetching the whole feed (snapshot ordering holds).
   const handleCommentCountChange = useCallback((mediaId: number | string, delta: number) => {
-    setFiles(list =>
-      list.map(f => {
+    patchFeedCacheSocial(mediaId, { comment_delta: delta });
+    setFiles(list => {
+      let changed = false;
+      const next = list.map(f => {
         const matches = f.media_id === mediaId || f.group_id === mediaId || f.share_id === mediaId;
-        return matches
-          ? { ...f, comment_count: Math.max(0, (f.comment_count || 0) + delta) }
-          : f;
-      })
-    );
+        if (!matches) return f;
+        changed = true;
+        return { ...f, comment_count: Math.max(0, (f.comment_count || 0) + delta) };
+      });
+      return changed ? next : list;
+    });
   }, []);
 
   // Silently refresh reaction counts and comment counts from the server without
@@ -1401,8 +1421,10 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
         const next = prev.map(existing => {
           const updated = freshByKey.get(feedItemIdentity(existing));
           if (!updated) return existing;
-          const nextCounts = updated.reaction_counts ?? existing.reaction_counts;
-          const nextUserReacts = updated.user_reactions ?? existing.user_reactions;
+          const rKey = String(existing.media_id ?? existing.group_id ?? existing.share_id ?? '');
+          const skipReaction = Boolean(rKey && reactionInFlightRef.current.has(rKey));
+          const nextCounts = skipReaction ? existing.reaction_counts : (updated.reaction_counts ?? existing.reaction_counts);
+          const nextUserReacts = skipReaction ? existing.user_reactions : (updated.user_reactions ?? existing.user_reactions);
           const nextCommentCount = updated.comment_count ?? existing.comment_count;
           const sameComments = nextCommentCount === existing.comment_count;
           const sameUser = JSON.stringify(nextUserReacts ?? []) === JSON.stringify(existing.user_reactions ?? []);
@@ -1609,7 +1631,7 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
           for (const item of freshMapped) freshMap.set(feedItemIdentity(item), item);
           const isScrolledDown = scrollYRef.current > 240;
           const hasBrandNew = freshMapped.some(it => !feedKeysRef.current.has(feedItemIdentity(it)));
-          if (hasBrandNew && isScrolledDown) {
+          if (hasBrandNew && isScrolledDown && !isFilteringRef.current && !feedDeviceFilterRef.current) {
             setNewPostsPending(true);
           }
           setFiles(prev => {
@@ -1696,6 +1718,20 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
 
   // Real-time listener: refresh feed and update social metrics live
   useEffect(() => {
+    const scheduleFeedRefresh = (opts: { force?: boolean; mergeTopOnly?: boolean }) => {
+      if (feedRefreshTimerRef.current) {
+        clearTimeout(feedRefreshTimerRef.current);
+      }
+      // Coalesce burst events (e.g. new_share + new_post, or multi-event P2P
+      // emissions) into a single network/storage read.
+      feedRefreshTimerRef.current = setTimeout(() => {
+        feedRefreshTimerRef.current = null;
+        if (!restoreMountedRef.current) return;
+        fetchingRef.current = false;
+        void handleFetch({ quiet: true, ignoreOffline: true, preserveSelection: true, ...opts });
+      }, 250);
+    };
+
     const feedSub = DeviceEventEmitter.addListener('feed_updated', (newPost?: any) => {
       if (isFeedMode && restoreMountedRef.current) {
         const isScrolledDown = scrollYRef.current > 240;
@@ -1707,8 +1743,12 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
           const mapped = mapFeedItem(newPost);
           const targetId = mapped.group_id || mapped.id;
           const alreadyExists = feedKeysRef.current.has(feedItemIdentity(mapped));
+          const activeFilter = feedDeviceFilterRef.current;
+          const matchesDeviceFilter = !activeFilter || (mapped.shared_by_device_id || '') === activeFilter.id;
           if (isScrolledDown && !alreadyExists) {
-            setNewPostsPending(true);
+            if (!isFilteringRef.current && matchesDeviceFilter) {
+              setNewPostsPending(true);
+            }
           } else {
             setFiles((prev) => {
               const existingIdx = prev.findIndex((f) => (f.group_id || f.id) === targetId);
@@ -1721,16 +1761,14 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
             });
           }
         }
-        fetchingRef.current = false;
-        void handleFetch({ quiet: true, ignoreOffline: true, preserveSelection: true, mergeTopOnly: true });
+        scheduleFeedRefresh({ mergeTopOnly: true });
       }
     });
 
     const p2pFeedSub = DeviceEventEmitter.addListener('p2p-feed-updated', () => {
       if (isFeedMode && restoreMountedRef.current) {
         if (serverStatusRef.current === 'connected') return;
-        fetchingRef.current = false;
-        void handleFetch({ quiet: true, ignoreOffline: true, preserveSelection: true, force: true });
+        scheduleFeedRefresh({ force: true });
       }
     });
 
@@ -1742,8 +1780,12 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
           const mapped = mapFeedItem(newPost);
           const targetId = mapped.group_id || mapped.id;
           const alreadyExists = feedKeysRef.current.has(feedItemIdentity(mapped));
+          const activeFilter = feedDeviceFilterRef.current;
+          const matchesDeviceFilter = !activeFilter || (mapped.shared_by_device_id || '') === activeFilter.id;
           if (isScrolledDown && !alreadyExists) {
-            setNewPostsPending(true);
+            if (!isFilteringRef.current && matchesDeviceFilter) {
+              setNewPostsPending(true);
+            }
           } else {
             setFiles((prev) => {
               const existingIdx = prev.findIndex((f) => (f.group_id || f.id) === targetId);
@@ -1756,13 +1798,16 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
             });
           }
         }
-        fetchingRef.current = false;
-        void handleFetch({ quiet: true, ignoreOffline: true, preserveSelection: true, force: true });
+        scheduleFeedRefresh({ force: true });
       }
     });
 
     const modeSub = DeviceEventEmitter.addListener('app_mode_changed', ({ mode }: { mode: string }) => {
       if (isFeedMode && restoreMountedRef.current) {
+        if (feedRefreshTimerRef.current) {
+          clearTimeout(feedRefreshTimerRef.current);
+          feedRefreshTimerRef.current = null;
+        }
         setServerStatus(mode === 'server' ? 'connected' : 'disconnected');
         fetchingRef.current = false;
         // Replace cleanly on Server <-> P2P mode switch so the two modes never mix.
@@ -1772,15 +1817,31 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
 
     const socialSub = DeviceEventEmitter.addListener('social_updated', (data: any) => {
       if (!restoreMountedRef.current || !data?.media_id) return;
+      // Only apply Feed-scoped social events (never let Reels likes/comments overwrite Feed posts).
+      if (data.scope && data.scope !== 'post') return;
+      const hasCounts = data.counts && typeof data.counts === 'object';
+      const hasCommentTotal = typeof data.total_comments === 'number' && data.total_comments >= 0;
+      if (!hasCounts && !hasCommentTotal) return;
+      const targetKey = String(data.media_id);
+      const skipReaction = reactionInFlightRef.current.has(targetKey);
+      if (hasCounts && !skipReaction) {
+        patchFeedCacheSocial(data.media_id, { counts: data.counts });
+      }
+      if (hasCommentTotal) {
+        patchFeedCacheSocial(data.media_id, { comment_count: data.total_comments });
+      }
       setFiles((prev) => {
         let changed = false;
         const next = prev.map((f) => {
           if (f.media_id === data.media_id) {
+            const nextCounts = hasCounts && !skipReaction ? data.counts : f.reaction_counts;
+            const nextCommentCount = hasCommentTotal ? data.total_comments : f.comment_count;
+            if (nextCounts === f.reaction_counts && nextCommentCount === f.comment_count) return f;
             changed = true;
             return {
               ...f,
-              reaction_counts: data.counts || f.reaction_counts,
-              comment_count: data.total_comments !== undefined ? data.total_comments : f.comment_count,
+              reaction_counts: nextCounts,
+              comment_count: nextCommentCount,
             };
           }
           return f;
@@ -1790,6 +1851,10 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
     });
 
     return () => {
+      if (feedRefreshTimerRef.current) {
+        clearTimeout(feedRefreshTimerRef.current);
+        feedRefreshTimerRef.current = null;
+      }
       feedSub.remove();
       p2pFeedSub.remove();
       p2pShareSub.remove();
@@ -1809,9 +1874,8 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
       const feedData = await getFeed(reqOffset, FEED_PAGE_SIZE, reqSortField, reqSortDir);
       if (!restoreMountedRef.current || loadGen !== libraryFetchGenRef.current || feedData?.error) return;
       const newItems = (feedData.items || []).map(mapFeedItem);
-      const nextOffset = reqOffset + newItems.length;
-      feedOffsetRef.current = nextOffset;
-      setFeedOffset(nextOffset);
+      feedOffsetRef.current = Math.max(0, feedOffsetRef.current + newItems.length);
+      setFeedOffset(feedOffsetRef.current);
       setFeedHasMore(Boolean(feedData.has_more));
       if (newItems.length > 0) {
         setFiles(prev => {
@@ -1823,7 +1887,9 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
             return true;
           });
           if (!unique.length) return prev;
-          return sortFeedItems([...prev, ...unique], reqSortField, reqSortDir);
+          // Append server-sorted page items without re-sorting already visible rows,
+          // so posts the user just liked never jump out of view while scrolling.
+          return [...prev, ...unique];
         });
       }
     } catch {

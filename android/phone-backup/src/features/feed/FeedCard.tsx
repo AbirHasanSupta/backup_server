@@ -168,11 +168,17 @@ function FeedCardInner<T extends FeedCardItem>({
   const [allItemsVisible, setAllItemsVisible] = useState(false);
   const [captionExpanded, setCaptionExpanded] = useState(false);
   const prevIdentityRef = useRef(itemIdentity);
+  const prevServerKeyRef = useRef(`${serverConfig?.ip ?? ''}:${serverConfig?.port ?? ''}`);
   useEffect(() => {
     if (prevIdentityRef.current !== itemIdentity) {
       prevIdentityRef.current = itemIdentity;
+      if (singleTapTimerRef.current) {
+        clearTimeout(singleTapTimerRef.current);
+        singleTapTimerRef.current = null;
+      }
       activeIndexRef.current = 0;
       setActiveIndex(0);
+      setShowHeart(false);
       carouselRef.current?.scrollToOffset({ offset: 0, animated: false });
       setMediaAspectRatio(_aspectRatioCache.get(itemIdentity) ?? null);
       setCaptionExpanded(false);
@@ -180,6 +186,13 @@ function FeedCardInner<T extends FeedCardItem>({
       setAllItemsVisible(false);
     }
   }, [itemIdentity]);
+  useEffect(() => {
+    const nextServerKey = `${serverConfig?.ip ?? ''}:${serverConfig?.port ?? ''}`;
+    if (prevServerKeyRef.current !== nextServerKey) {
+      prevServerKeyRef.current = nextServerKey;
+      setFailedFeedKeys({});
+    }
+  }, [serverConfig?.ip, serverConfig?.port]);
   const reducedMotion = useReducedMotion();
   const heartScale = useSharedValue(0);
   const heartAnimStyle = useAnimatedStyle(() => ({

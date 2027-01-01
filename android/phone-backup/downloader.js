@@ -396,6 +396,58 @@ export function invalidateFeedCache() {
   void _clearDiskByPrefixes([FEED_DISK_CACHE_PREFIX]);
 }
 
+/**
+ * Surgically update reaction/comment counts in cached feed snapshots without
+ * evicting the cache (keeps cold starts instant and accurate after likes/comments).
+ * @param {number | string} mediaId
+ * @param {{ counts?: Record<string, number>, user_reactions?: string[], comment_count?: number, comment_delta?: number }} patch
+ */
+export function patchFeedCacheSocial(mediaId, patch) {
+  if (mediaId == null || !patch) return;
+  const targetStr = String(mediaId);
+  const applyToEntry = (entry) => {
+    if (!entry || !Array.isArray(entry.items)) return false;
+    let changed = false;
+    const nextItems = entry.items.map((it) => {
+      const idMatch =
+        String(it?.media_id ?? '') === targetStr ||
+        String(it?.group_id ?? '') === targetStr ||
+        String(it?.share_id ?? '') === targetStr;
+      if (!idMatch) return it;
+      changed = true;
+      const next = { ...it };
+      if (patch.counts && typeof patch.counts === 'object') {
+        next.reaction_counts = patch.counts;
+      }
+      if (Array.isArray(patch.user_reactions)) {
+        next.user_reactions = patch.user_reactions;
+      }
+      if (typeof patch.comment_count === 'number' && patch.comment_count >= 0) {
+        next.comment_count = patch.comment_count;
+      } else if (typeof patch.comment_delta === 'number') {
+        next.comment_count = Math.max(0, (Number(it.comment_count) || 0) + patch.comment_delta);
+      }
+      return next;
+    });
+    if (changed) {
+      entry.items = nextItems;
+    }
+    return changed;
+  };
+
+  applyToEntry(_uiMemoryCache.feed);
+  for (const [sortKey, entry] of Object.entries(_uiMemoryCache.feedBySort)) {
+    const changed = applyToEntry(entry);
+    if (changed && (!entry.mode || entry.mode === 'server')) {
+      _persistJson(`${FEED_DISK_CACHE_PREFIX}${sortKey}`, {
+        items: entry.items,
+        has_more: Boolean(entry.has_more),
+        total: Number(entry.total ?? entry.items.length),
+      });
+    }
+  }
+}
+
 export function getCachedReelsFeed(section = 'for-you') {
   return _uiMemoryCache.reelsFeed[section] || null;
 }
@@ -1854,6 +1906,12 @@ export async function reactToMedia(mediaId, emoji, scope = 'post') {
       },
       3000
     );
+    if (scope === 'post' && result?.counts && Array.isArray(result?.user_reactions)) {
+      patchFeedCacheSocial(mediaId, {
+        counts: result.counts,
+        user_reactions: result.user_reactions,
+      });
+    }
     return result;
   } catch (err) {
     if (isNetworkFailure(err)) {

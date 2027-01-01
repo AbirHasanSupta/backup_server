@@ -441,10 +441,12 @@ async def add_comment(
 
     try:
         from services.ws_service import ws_service
+        total_comments = social_repo.get_comment_counts_for_media_ids([media_id], scope=body.scope).get(media_id, 0)
         ws_service.notify_new_comment(
             media_id=media_id,
             comment=text[:2000],
             device_id=body.source_id,
+            total_comments=total_comments,
             scope=body.scope,
         )
     except Exception:
