@@ -54,21 +54,21 @@ export async function syncWidgetBackupSnapshot(overrides = {}) {
       getStreakData().catch(() => ({ currentStreak: 0, longestStreak: 0, atRisk: false })),
     ]);
 
-    let pendingCount = typeof overrides.pendingCount === 'number' ? overrides.pendingCount : 0;
-    if (typeof overrides.pendingCount !== 'number') {
+    let pendingCount = typeof overrides.pendingCount === 'number' ? overrides.pendingCount : null;
+    if (pendingCount === null) {
       try {
         const { getPendingBackupSummary } = require('./pendingBackup');
         const pendingSummary = await getPendingBackupSummary();
-        pendingCount = typeof pendingSummary?.count === 'number' ? pendingSummary.count : 0;
+        pendingCount = typeof pendingSummary?.count === 'number' ? pendingSummary.count : null;
       } catch {}
     }
 
-    let failedCount = typeof overrides.failedCount === 'number' ? overrides.failedCount : 0;
-    if (typeof overrides.failedCount !== 'number') {
+    let failedCount = typeof overrides.failedCount === 'number' ? overrides.failedCount : null;
+    if (failedCount === null) {
       try {
         const { getFailedUploadsSummary } = require('./src/utils/failedUploadsStore');
         const failedSummary = await getFailedUploadsSummary();
-        failedCount = typeof failedSummary?.count === 'number' ? failedSummary.count : 0;
+        failedCount = typeof failedSummary?.count === 'number' ? failedSummary.count : null;
       } catch {}
     }
 
@@ -76,13 +76,17 @@ export async function syncWidgetBackupSnapshot(overrides = {}) {
       lastSyncMs: typeof overrides.lastSyncMs === 'number' ? overrides.lastSyncMs : (Number(lastSync) || 0),
       totalSynced: Number(totalSynced) || 0,
       totalBytes: Number(totalBytes) || 0,
-      pendingCount: Math.max(0, pendingCount),
-      failedCount: Math.max(0, failedCount),
       streakCurrent: Number(streak?.currentStreak) || 0,
       streakLongest: Number(streak?.longestStreak) || 0,
       streakAtRisk: Boolean(streak?.atRisk),
       serverLabel: String(serverName || ''),
     };
+    if (typeof pendingCount === 'number') {
+      payload.pendingCount = Math.max(0, pendingCount);
+    }
+    if (typeof failedCount === 'number') {
+      payload.failedCount = Math.max(0, failedCount);
+    }
     if (typeof overrides.syncing === 'boolean') {
       payload.syncing = overrides.syncing;
     }

@@ -401,6 +401,13 @@ public class BackupWidgetModule extends ReactContextBaseJavaModule {
         BackupWidgetProvider.resetForServerChange(context);
         QuizWidgetProvider.resetForServerChange(context);
         OnThisDayWidgetProvider.resetForServerChange(context);
+        prefs.edit()
+          .remove(KEY_LAST_SYNC_MS)
+          .remove(KEY_TOTAL_SYNCED)
+          .remove(KEY_TOTAL_BYTES)
+          .remove(KEY_SERVER_LABEL)
+          .putBoolean(KEY_SYNCING, false)
+          .apply();
       }
 
       requestWidgetUpdate(context, configChanged);
@@ -451,6 +458,20 @@ public class BackupWidgetModule extends ReactContextBaseJavaModule {
     }
   }
 
+  private static int safeNonNegativeInt(ReadableMap map, String key) {
+    double raw = map.getDouble(key);
+    if (Double.isNaN(raw) || Double.isInfinite(raw) || raw <= 0.0) return 0;
+    if (raw >= Integer.MAX_VALUE) return Integer.MAX_VALUE;
+    return (int) Math.round(raw);
+  }
+
+  private static long safeNonNegativeLong(ReadableMap map, String key) {
+    double raw = map.getDouble(key);
+    if (Double.isNaN(raw) || Double.isInfinite(raw) || raw <= 0.0) return 0L;
+    if (raw >= Long.MAX_VALUE) return Long.MAX_VALUE;
+    return (long) raw;
+  }
+
   @ReactMethod
   public void updateBackupSnapshot(ReadableMap snapshot, Promise promise) {
     try {
@@ -459,25 +480,25 @@ public class BackupWidgetModule extends ReactContextBaseJavaModule {
       SharedPreferences.Editor editor = prefs.edit();
       if (snapshot != null) {
         if (snapshot.hasKey("lastSyncMs") && !snapshot.isNull("lastSyncMs")) {
-          editor.putLong(KEY_LAST_SYNC_MS, Math.max(0L, (long) snapshot.getDouble("lastSyncMs")));
+          editor.putLong(KEY_LAST_SYNC_MS, safeNonNegativeLong(snapshot, "lastSyncMs"));
         }
         if (snapshot.hasKey("totalSynced") && !snapshot.isNull("totalSynced")) {
-          editor.putInt(KEY_TOTAL_SYNCED, (int) Math.max(0L, Math.round(snapshot.getDouble("totalSynced"))));
+          editor.putInt(KEY_TOTAL_SYNCED, safeNonNegativeInt(snapshot, "totalSynced"));
         }
         if (snapshot.hasKey("totalBytes") && !snapshot.isNull("totalBytes")) {
-          editor.putLong(KEY_TOTAL_BYTES, Math.max(0L, (long) snapshot.getDouble("totalBytes")));
+          editor.putLong(KEY_TOTAL_BYTES, safeNonNegativeLong(snapshot, "totalBytes"));
         }
         if (snapshot.hasKey("pendingCount") && !snapshot.isNull("pendingCount")) {
-          editor.putInt(KEY_PENDING_COUNT, (int) Math.max(0L, Math.round(snapshot.getDouble("pendingCount"))));
+          editor.putInt(KEY_PENDING_COUNT, safeNonNegativeInt(snapshot, "pendingCount"));
         }
         if (snapshot.hasKey("failedCount") && !snapshot.isNull("failedCount")) {
-          editor.putInt(KEY_FAILED_COUNT, (int) Math.max(0L, Math.round(snapshot.getDouble("failedCount"))));
+          editor.putInt(KEY_FAILED_COUNT, safeNonNegativeInt(snapshot, "failedCount"));
         }
         if (snapshot.hasKey("streakCurrent") && !snapshot.isNull("streakCurrent")) {
-          editor.putInt(KEY_STREAK_CURRENT, (int) Math.max(0L, Math.round(snapshot.getDouble("streakCurrent"))));
+          editor.putInt(KEY_STREAK_CURRENT, safeNonNegativeInt(snapshot, "streakCurrent"));
         }
         if (snapshot.hasKey("streakLongest") && !snapshot.isNull("streakLongest")) {
-          editor.putInt(KEY_STREAK_LONGEST, (int) Math.max(0L, Math.round(snapshot.getDouble("streakLongest"))));
+          editor.putInt(KEY_STREAK_LONGEST, safeNonNegativeInt(snapshot, "streakLongest"));
         }
         if (snapshot.hasKey("streakAtRisk") && !snapshot.isNull("streakAtRisk")) {
           editor.putBoolean(KEY_STREAK_AT_RISK, snapshot.getBoolean("streakAtRisk"));
@@ -1999,13 +2020,16 @@ public class StreakStatusWidgetProvider extends AppWidgetProvider {
     if (kb < 1024.0) return String.format(Locale.US, "%.0f KB", kb);
     double mb = kb / 1024.0;
     if (mb < 1024.0) return String.format(Locale.US, "%.1f MB", mb);
-    return String.format(Locale.US, "%.1f GB", mb / 1024.0);
+    double gb = mb / 1024.0;
+    if (gb < 1024.0) return String.format(Locale.US, "%.1f GB", gb);
+    return String.format(Locale.US, "%.2f TB", gb / 1024.0);
   }
 
   private static String formatCountCompact(int count) {
     if (count < 1000) return String.valueOf(Math.max(0, count));
     if (count < 10000) return String.format(Locale.US, "%.1fk", count / 1000.0);
-    return (count / 1000) + "k";
+    if (count < 1000000) return (count / 1000) + "k";
+    return String.format(Locale.US, "%.1fM", count / 1000000.0);
   }
 
   private static RemoteViews buildRemoteViews(Context context) {
@@ -4111,8 +4135,8 @@ function writeWidgetResources(projectRoot) {
     path.join(xmlDir, 'sync_now_widget_info.xml'),
     `<?xml version="1.0" encoding="utf-8"?>
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
-    android:minWidth="130dp"
-    android:minHeight="90dp"
+    android:minWidth="120dp"
+    android:minHeight="72dp"
     android:targetCellWidth="2"
     android:targetCellHeight="1"
     android:updatePeriodMillis="1800000"
@@ -4135,7 +4159,10 @@ function writeWidgetResources(projectRoot) {
     android:orientation="vertical"
     android:gravity="center_vertical"
     android:background="@drawable/widget_bg_rounded"
-    android:padding="12dp">
+    android:paddingLeft="10dp"
+    android:paddingRight="10dp"
+    android:paddingTop="8dp"
+    android:paddingBottom="8dp">
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -4157,7 +4184,7 @@ function writeWidgetResources(projectRoot) {
             android:layout_weight="1"
             android:layout_marginStart="6dp"
             android:textColor="#FFFFFF"
-            android:textSize="13sp"
+            android:textSize="12sp"
             android:textStyle="bold"
             android:maxLines="1"
             android:ellipsize="end"
@@ -4168,7 +4195,7 @@ function writeWidgetResources(projectRoot) {
         android:id="@+id/sync_widget_last_sync"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="2dp"
+        android:layout_marginTop="1dp"
         android:textColor="#94A3B8"
         android:textSize="10sp"
         android:maxLines="1"
@@ -4178,17 +4205,17 @@ function writeWidgetResources(projectRoot) {
     <LinearLayout
         android:id="@+id/sync_widget_btn"
         android:layout_width="match_parent"
-        android:layout_height="38dp"
-        android:layout_marginTop="10dp"
+        android:layout_height="30dp"
+        android:layout_marginTop="6dp"
         android:orientation="horizontal"
         android:gravity="center"
         android:background="@drawable/widget_cta_bg"
-        android:paddingLeft="12dp"
-        android:paddingRight="12dp">
+        android:paddingLeft="10dp"
+        android:paddingRight="10dp">
 
         <ImageView
-            android:layout_width="16dp"
-            android:layout_height="16dp"
+            android:layout_width="14dp"
+            android:layout_height="14dp"
             android:src="@drawable/ic_widget_sync"
             android:contentDescription="Sync now icon" />
 
@@ -4196,10 +4223,12 @@ function writeWidgetResources(projectRoot) {
             android:id="@+id/sync_widget_btn_label"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginStart="6dp"
+            android:layout_marginStart="5dp"
             android:textColor="#FFFFFF"
-            android:textSize="12sp"
+            android:textSize="11sp"
             android:textStyle="bold"
+            android:maxLines="1"
+            android:ellipsize="end"
             android:text="Sync Now" />
     </LinearLayout>
 </LinearLayout>
