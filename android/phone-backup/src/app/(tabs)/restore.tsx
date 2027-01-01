@@ -1634,23 +1634,40 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
           if (hasBrandNew && isScrolledDown && !isFilteringRef.current && !feedDeviceFilterRef.current) {
             setNewPostsPending(true);
           }
+          let addedCount = 0;
           setFiles(prev => {
             const seen = new Set<string>();
             const updatedExisting = prev.map(existing => {
               const key = feedItemIdentity(existing);
               seen.add(key);
               const fresh = freshMap.get(key);
-              return fresh ? { ...existing, ...fresh } : existing;
+              if (!fresh) return existing;
+              const rKey = String(existing.media_id ?? existing.group_id ?? existing.share_id ?? '');
+              if (rKey && reactionInFlightRef.current.has(rKey)) {
+                return {
+                  ...existing,
+                  ...fresh,
+                  reaction_counts: existing.reaction_counts,
+                  user_reactions: existing.user_reactions,
+                };
+              }
+              return { ...existing, ...fresh };
             });
             if (isScrolledDown) {
               return updatedExisting;
             }
             const brandNew = freshMapped.filter(it => !seen.has(feedItemIdentity(it)));
+            addedCount = brandNew.length;
             const merged = brandNew.length > 0 ? [...brandNew, ...updatedExisting] : updatedExisting;
             return sortFeedItems(merged, activeSortField, activeSortDir);
           });
+          if (addedCount > 0) {
+            feedOffsetRef.current += addedCount;
+            setFeedOffset(feedOffsetRef.current);
+          }
           setFeedHasMore(Boolean(feedData.has_more || feedFilesCountRef.current < Number(feedData.total ?? 0)));
         } else {
+          setNewPostsPending(false);
           setFiles(buildFeedDisplayList(feedItems, activeSortField, activeSortDir));
           feedOffsetRef.current = feedItems.length;
           setFeedOffset(feedItems.length);
@@ -4085,13 +4102,23 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
               const first = updated.group_items[0];
               updated.path = first.path;
               updated.share_id = first.share_id;
+              updated.media_id = first.media_id ?? updated.media_id;
               updated.is_video = first.is_video;
+              updated.uri = first.uri ?? null;
+              updated.thumb_uri = first.thumb_uri ?? first.uri ?? null;
               updated.size = updated.group_items.reduce((acc, it) => acc + (it.size || 0), 0);
               updated.modified_time = first.modified_time;
             }
             return updated;
           };
-          setFiles(prev => prev.map(updateItem).filter((f): f is RemoteFile => f != null));
+          setFiles(prev => {
+            const next = prev.map(updateItem).filter((f): f is RemoteFile => f != null);
+            if (next.length < prev.length) {
+              feedOffsetRef.current = Math.max(0, feedOffsetRef.current - (prev.length - next.length));
+              setFeedOffset(feedOffsetRef.current);
+            }
+            return next;
+          });
           setManageGroupItem(prev => {
             if (!prev) return prev;
             const next = updateItem(prev);

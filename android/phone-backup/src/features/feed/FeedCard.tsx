@@ -193,6 +193,14 @@ function FeedCardInner<T extends FeedCardItem>({
       setFailedFeedKeys({});
     }
   }, [serverConfig?.ip, serverConfig?.port]);
+  useEffect(() => {
+    if (items.length > 0 && activeIndexRef.current >= items.length) {
+      const clamped = items.length - 1;
+      activeIndexRef.current = clamped;
+      setActiveIndex(clamped);
+      carouselRef.current?.scrollToOffset({ offset: clamped * cardWidth, animated: false });
+    }
+  }, [items.length, cardWidth]);
   const reducedMotion = useReducedMotion();
   const heartScale = useSharedValue(0);
   const heartAnimStyle = useAnimatedStyle(() => ({
