@@ -390,7 +390,7 @@ export function TimelineView<T extends TimelineFileLike>({
         keyExtractor={(row) => row.key}
         renderItem={renderRow}
         getItemLayout={getItemLayout}
-        stickyHeaderIndices={timeline.stickyHeaderIndices}
+        stickyHeaderIndices={timeline.rows.length > 0 ? timeline.stickyHeaderIndices : undefined}
         contentContainerStyle={{
           paddingTop,
           paddingBottom,

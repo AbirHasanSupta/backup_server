@@ -235,26 +235,30 @@ export function initializeP2PServer() {
         const reactorName = data.reactorName || 'Nearby Peer';
         const reactors = (Array.isArray(targetPost.reactors) ? targetPost.reactors : [])
           .filter((reactor) => typeof reactor === 'string' || (reactor && typeof reactor === 'object'));
+        const isNewReaction = data.action === 'remove'
+          ? false
+          : !reactors.some((r) => r.source_id === reactorDeviceId && r.emoji === emoji);
         if (data.action === 'remove') {
           counts[emoji] = Math.max(0, (counts[emoji] || 1) - 1);
           targetPost.reactors = reactors.filter((r) =>
             !(r.source_id === reactorDeviceId && r.emoji === emoji)
           );
         } else {
-          const exists = reactors.some((r) => r.source_id === reactorDeviceId && r.emoji === emoji);
-          counts[emoji] = (counts[emoji] || 0) + 1;
-          targetPost.reactors = exists ? reactors : [
-            ...reactors,
-            {
-              id: `${reactorDeviceId || reactorName}:${emoji}`,
-              media_id: targetPost.id,
-              source_id: reactorDeviceId,
-              emoji,
-              created_at: Date.now(),
-              display_name: reactorName,
-              is_own: false,
-            },
-          ];
+          if (isNewReaction) {
+            counts[emoji] = (counts[emoji] || 0) + 1;
+            targetPost.reactors = [
+              ...reactors,
+              {
+                id: `${reactorDeviceId || reactorName}:${emoji}`,
+                media_id: targetPost.id,
+                source_id: reactorDeviceId,
+                emoji,
+                created_at: Date.now(),
+                display_name: reactorName,
+                is_own: false,
+              },
+            ];
+          }
         }
         targetPost.reaction_counts = counts;
         await saveP2PFeedItem(targetPost);
@@ -268,7 +272,7 @@ export function initializeP2PServer() {
         DeviceEventEmitter.emit('feed_updated', { mediaId: targetPost.id, source: 'p2p_peer_reaction' });
         DeviceEventEmitter.emit('p2p-feed-updated', feed);
 
-        if (data.action !== 'remove') {
+        if (isNewReaction) {
           const [myId, prefs] = await Promise.all([
             getDeviceId().catch(() => ''),
             getNotificationPrefs().catch(() => ({})),
@@ -312,6 +316,8 @@ export function initializeP2PServer() {
       if (targetPost) {
         if (!Array.isArray(targetPost.comments)) targetPost.comments = [];
 
+        let insertedNewComment = false;
+        let parsedIncomingComment = null;
         if (data.action === 'delete') {
           targetPost.comments = targetPost.comments.filter(
             (c) => c.id !== data.commentId && c.comment_id !== data.commentId
@@ -319,10 +325,14 @@ export function initializeP2PServer() {
         } else if (data.commentJson) {
           try {
             const comment = JSON.parse(data.commentJson);
+            parsedIncomingComment = comment;
             const exists = targetPost.comments.some(
-              (c) => c.id === comment.id || c.comment_id === comment.comment_id
+              (c) =>
+                (comment.id != null && c.id === comment.id) ||
+                (comment.comment_id != null && c.comment_id === comment.comment_id),
             );
             if (!exists) {
+              insertedNewComment = true;
               const displayName = comment.display_name || comment.author_name || comment.username || comment.device_name || 'Nearby Peer';
               const deviceName = comment.device_name || comment.author_device_name || 'Nearby Device';
               targetPost.comments.push({
@@ -347,9 +357,9 @@ export function initializeP2PServer() {
         DeviceEventEmitter.emit('feed_updated', targetPost);
         DeviceEventEmitter.emit('p2p-feed-updated', feed);
 
-        if (data.action !== 'delete' && data.commentJson) {
+        if (insertedNewComment && parsedIncomingComment) {
           try {
-            const comment = JSON.parse(data.commentJson);
+            const comment = parsedIncomingComment;
             const [myId, prefs] = await Promise.all([
               getDeviceId().catch(() => ''),
               getNotificationPrefs().catch(() => ({})),

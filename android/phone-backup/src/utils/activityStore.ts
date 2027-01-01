@@ -513,6 +513,43 @@ export function initActivityCollector(): () => void {
   void resolveMyDeviceId();
 
   const subs = [
+    DeviceEventEmitter.addListener('server-share-notified', (post: any) => {
+      void (async () => {
+        if (!post) return;
+        const prefs = await readPrefsSafe();
+        if (prefs.activityInboxEnabled === false || prefs.newShares === false) return;
+        const myId = await resolveMyDeviceId();
+        if (myId && String(post.shared_by_device_id || '') === myId) return;
+        const groupId = String(post.group_id || post.id || '').trim();
+        if (!groupId) return;
+        const sender =
+          post.shared_by ||
+          post.shared_by_username ||
+          post.shared_by_name ||
+          post.shared_by_device_name ||
+          post.device_name ||
+          'Someone';
+        const itemCount = Number(post.item_count || (Array.isArray(post.items) ? post.items.length : 0));
+        const rawCaption = typeof post.caption === 'string' ? post.caption.trim() : '';
+        const createdAtMs =
+          typeof post.created_at === 'number' && post.created_at > 0
+            ? post.created_at < 1e12
+              ? post.created_at * 1000
+              : post.created_at
+            : Date.now();
+        await upsertActivityItem({
+          id: `share:${groupId}`,
+          category: 'share',
+          title: `${sender} shared a post`,
+          body: rawCaption || (itemCount > 1 ? `${itemCount} items added to your feed` : 'Tap to view in Feed'),
+          createdAt: createdAtMs,
+          read: false,
+          route: buildFeedTargetRoute({ groupId }),
+          serverGroupId: groupId,
+        });
+      })();
+    }),
+
     DeviceEventEmitter.addListener('ws_new_share', (data: any) => {
       void (async () => {
         // Listen strictly to targeted server share events so local feed UI refreshes

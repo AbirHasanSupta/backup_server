@@ -1971,15 +1971,29 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
       setFiles((prev) => {
         let changed = false;
         const next = prev.map((f) => {
-          if (f.media_id === data.media_id) {
+          const slideMatch = Array.isArray(f.group_items) && f.group_items.some((it) => it.media_id === data.media_id);
+          if (f.media_id === data.media_id || slideMatch) {
             const nextCounts = hasCounts && !skipReaction ? data.counts : f.reaction_counts;
             const nextCommentCount = hasCommentTotal ? data.total_comments : f.comment_count;
-            if (nextCounts === f.reaction_counts && nextCommentCount === f.comment_count) return f;
+            if (!slideMatch && nextCounts === f.reaction_counts && nextCommentCount === f.comment_count) return f;
             changed = true;
             return {
               ...f,
               reaction_counts: nextCounts,
               comment_count: nextCommentCount,
+              ...(slideMatch && Array.isArray(f.group_items)
+                ? {
+                    group_items: f.group_items.map((it) =>
+                      it.media_id === data.media_id
+                        ? {
+                            ...it,
+                            reaction_counts: hasCounts && !skipReaction ? data.counts : it.reaction_counts,
+                            comment_count: hasCommentTotal ? data.total_comments : it.comment_count,
+                          }
+                        : it,
+                    ),
+                  }
+                : {}),
             };
           }
           return f;

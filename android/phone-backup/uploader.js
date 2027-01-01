@@ -1,4 +1,5 @@
 import * as FileSystem from 'expo-file-system/legacy';
+import { DeviceEventEmitter } from 'react-native';
 import {
   getServerIp,
   getApiKey,
@@ -372,6 +373,11 @@ export async function checkAndNotifyNewShares() {
     const incoming = posts.filter((p) => !myDeviceId || p?.shared_by_device_id !== myDeviceId);
     for (const post of incoming) {
       await showNewSharePostNotification(post);
+      // Mirror into Activity Inbox before marking seen on the server so cold-start
+      // shares are never lost from the inbox bell.
+      try {
+        DeviceEventEmitter.emit('server-share-notified', post);
+      } catch {}
     }
     await markShareNotificationsSeen(posts.map((p) => p.group_id));
   } catch {
