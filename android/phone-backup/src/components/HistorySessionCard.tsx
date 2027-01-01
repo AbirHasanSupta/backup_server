@@ -240,7 +240,7 @@ export function HistorySessionCard({ session }: Props) {
             {(session.errorDetails?.length > 0 || (session.errors ?? 0) > 0) && (
               <>
                 <Text style={[styles.expandTitle, { color: colors.error, marginTop: session.uploadedFiles?.length > 0 ? Spacing.three : 0 }]}>
-                  Errors ({session.errorDetails?.length || session.errors})
+                  Errors ({Math.max(session.errors ?? 0, session.errorDetails?.length ?? 0)})
                 </Text>
                 {(session.errorDetails || []).map((msg, i) => (
                   <View key={i} style={styles.errorRow}>
@@ -248,6 +248,11 @@ export function HistorySessionCard({ session }: Props) {
                     <Text style={styles.errorText} numberOfLines={2}>{formatUserFriendlyError(msg)}</Text>
                   </View>
                 ))}
+                {(session.errors ?? 0) > (session.errorDetails?.length ?? 0) && (session.errorDetails?.length ?? 0) > 0 && (
+                  <Text style={styles.moreFiles}>
+                    +{(session.errors ?? 0) - (session.errorDetails?.length ?? 0)} more error{(session.errors ?? 0) - (session.errorDetails?.length ?? 0) === 1 ? '' : 's'}
+                  </Text>
+                )}
                 <TouchableOpacity
                   onPress={() => router.push('/pending?tab=failed')}
                   activeOpacity={0.8}
@@ -399,6 +404,12 @@ const createStyles = (colors: AppColors) => StyleSheet.create({
     fontSize: TextScale.xs,
     color: colors.error,
     fontWeight: '500',
+  },
+  moreFiles: {
+    fontSize: TextScale.xs,
+    color: colors.textMuted,
+    fontWeight: '600',
+    marginTop: 2,
   },
   inspectBtn: {
     marginTop: Spacing.two,

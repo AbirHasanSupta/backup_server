@@ -396,7 +396,9 @@ export function initActivityCollector(): () => void {
             meta: { mediaId, scope },
           });
         } else if (data.reaction !== undefined) {
-          const emoji = String(data.reaction || '❤️');
+          if (data.action === 'removed') return;
+          const emoji = typeof data.reaction === 'string' ? data.reaction.trim() : '';
+          if (!emoji) return;
           await upsertActivityItem({
             id: `reaction:${mediaId}:${actorId || 'peer'}:${emoji}`,
             category: 'reaction',

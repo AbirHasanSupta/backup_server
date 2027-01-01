@@ -384,6 +384,7 @@ async def react_media(
             device_id=body.source_id,
             counts=res.get("counts", {}),
             scope=body.scope,
+            action=res.get("action", "added"),
         )
     except Exception:
         pass

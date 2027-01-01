@@ -1073,13 +1073,19 @@ export async function performActualSync(onProgress, runOptions = {}) {
         } else {
           errors++;
           const rejectMsg = res?.error || 'Server rejected the file. Check server logs.';
-          lastError = rejectMsg;
+          const friendlyReject = sanitizeErrorForUser(rejectMsg);
+          lastError = friendlyReject;
           failedBatch.push({
             file,
             error: new Error(rejectMsg),
             source: 'sync',
             statusCode: typeof res?.statusCode === 'number' ? res.statusCode : null,
           });
+          if (runOptions.sessionBuilder) {
+            runOptions.sessionBuilder.errorDetails.push(
+              `${file.name || file.relativePath.split('/').pop()}: ${friendlyReject}`,
+            );
+          }
         }
       } catch (err) {
         // Abandoned so interactive screens can reclaim Wi‑Fi — re-queue and pause.

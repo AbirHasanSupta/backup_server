@@ -309,6 +309,12 @@ export function MediaDetailsDrawer({
             showsVerticalScrollIndicator={false}
             contentContainerStyle={styles.scrollContent}
           >
+            {loading ? (
+              <View style={styles.inlineLoading}>
+                <ActivityIndicator size="small" color="rgba(255,255,255,0.75)" />
+                <Text style={styles.inlineLoadingText}>Loading EXIF &amp; verification…</Text>
+              </View>
+            ) : null}
             {/* File basics */}
             <View style={styles.sectionCard}>
               <Text style={styles.fileName} numberOfLines={2}>
@@ -514,6 +520,18 @@ const styles = StyleSheet.create({
   loadingText: {
     color: 'rgba(255,255,255,0.72)',
     fontSize: TextScale.sm,
+    fontWeight: '600',
+  },
+  inlineLoading: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.two,
+    paddingHorizontal: Spacing.two,
+    paddingVertical: 2,
+  },
+  inlineLoadingText: {
+    color: 'rgba(255,255,255,0.68)',
+    fontSize: TextScale.xs,
     fontWeight: '600',
   },
   scrollContent: {

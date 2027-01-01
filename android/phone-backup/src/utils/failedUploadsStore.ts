@@ -423,6 +423,7 @@ export async function retryFailedUploads(
   }
 
   const succeeded: FailedUploadEntry[] = [];
+  const skippedEntries: FailedUploadEntry[] = [];
   const succeededFiles: {
     uri: string;
     relativePath: string;
@@ -477,8 +478,12 @@ export async function retryFailedUploads(
 
         const res = await uploadFile(enriched, undefined, { verifyDisk: false });
         if (res?.success) {
-          succeeded.push(entry);
-          succeededFiles.push(enriched);
+          if (res.status === 'skipped') {
+            skippedEntries.push(entry);
+          } else {
+            succeeded.push(entry);
+            succeededFiles.push(enriched);
+          }
         } else {
           const statusCode = typeof (res as any)?.statusCode === 'number' ? (res as any).statusCode : null;
           const rejectErr = new Error((res as any)?.error || 'Server rejected the file. Check server logs.');
@@ -525,6 +530,11 @@ export async function retryFailedUploads(
     } catch {
       // Non-fatal: Pending tab will refresh on next scan.
     }
+  }
+
+  if (skippedEntries.length > 0) {
+    const skippedKeys = skippedEntries.flatMap((e) => [e.uri, e.key, e.relativePath].filter(Boolean));
+    await removeFailedUploadsByUris(skippedKeys);
   }
 
   if (failed.length > 0) {

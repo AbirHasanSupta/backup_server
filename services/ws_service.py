@@ -190,13 +190,21 @@ class WebSocketService:
         WebSocketService.broadcast_event("new_post", event_data)
 
     @staticmethod
-    def notify_new_reaction(media_id: int, reaction: str, device_id: str, counts: Dict[str, int] | None = None, scope: str = "post") -> None:
+    def notify_new_reaction(
+        media_id: int,
+        reaction: str,
+        device_id: str,
+        counts: Dict[str, int] | None = None,
+        scope: str = "post",
+        action: str = "added",
+    ) -> None:
         WebSocketService.broadcast_event("new_reaction", {
             "media_id": media_id,
             "reaction": reaction,
             "device_id": device_id,
             "counts": counts or {},
             "scope": scope,
+            "action": action,
         })
 
     @staticmethod

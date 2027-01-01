@@ -791,6 +791,7 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
   const [libraryViewMode, setLibraryViewMode] = useState<'list' | 'grid' | 'timeline'>('list');
   const [timelineFiles, setTimelineFiles] = useState<RemoteFile[]>([]);
   const [timelineLoading, setTimelineLoading] = useState(false);
+  const [timelineLoadedKey, setTimelineLoadedKey] = useState<string>('');
   const timelineKeyRef = useRef<string>('');
   const timelineGenRef = useRef(0);
   const timelineFilesRef = useRef<RemoteFile[]>(timelineFiles);
@@ -1143,6 +1144,7 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
     if (sourceMode === 'shared' && !effectiveSharedSourceId) {
       timelineGenRef.current += 1;
       timelineKeyRef.current = '';
+      setTimelineLoadedKey('');
       setTimelineFiles([]);
       setTimelineLoading(false);
       return;
@@ -1150,7 +1152,9 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
     const isDrive = Boolean(sourceMode === 'shared' && isSelectedSourceDrive && localDriveSourceId);
     if (isDrive) {
       // Drive folders are loaded lazily per folder — display currently loaded items.
-      timelineKeyRef.current = `drive:${effectiveSharedSourceId || ''}`;
+      const driveKey = `drive:${effectiveSharedSourceId || ''}`;
+      timelineKeyRef.current = driveKey;
+      setTimelineLoadedKey(driveKey);
       setTimelineFiles(filesRef.current);
       setTimelineLoading(false);
       return;
@@ -1161,6 +1165,7 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
     // Immediately clear stale items when switching source or filter so old photos never flash.
     const switchingSource = timelineKeyRef.current !== sourceKey;
     if (switchingSource) {
+      setTimelineLoadedKey('');
       setTimelineFiles([]);
     }
 
@@ -1173,9 +1178,11 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
       if (gen !== timelineGenRef.current) return;
       const list = Array.isArray(res?.files) ? (res.files as RemoteFile[]) : [];
       timelineKeyRef.current = sourceKey;
+      setTimelineLoadedKey(sourceKey);
       setTimelineFiles(list);
     } catch {
       if (gen === timelineGenRef.current && (switchingSource || timelineFilesRef.current.length === 0)) {
+        setTimelineLoadedKey('');
         setTimelineFiles(filesRef.current);
       }
     } finally {
@@ -2125,7 +2132,7 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
       if (selectedFiles.length > DIRECT_POST_MAX_FILES) {
         throw new Error(`Too many files (max ${DIRECT_POST_MAX_FILES}).`);
       }
-      const oversized = selectedFiles.find((f) => (f.size || 0) > DIRECT_POST_MAX_FILE_BYTES);
+      const oversized = selectedFiles.find((f) => ((f.edit?.editedSize ?? f.size) || 0) > DIRECT_POST_MAX_FILE_BYTES);
       if (oversized) {
         throw new Error(`${oversized.name} exceeds the 100 MB limit.`);
       }
@@ -3663,7 +3670,16 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
       {/* File Tree, Timeline, or Shared Feed List */}
       {!isFeedMode && libraryViewMode === 'timeline' ? (
         <TimelineView<RemoteFile>
-          files={isFiltering ? filteredFiles : (timelineFiles.length > 0 ? timelineFiles : files)}
+          files={
+            isFiltering
+              ? filteredFiles
+              : timelineLoadedKey ===
+                  (sourceMode === 'shared' && isSelectedSourceDrive && localDriveSourceId
+                    ? `drive:${effectiveSharedSourceId || ''}`
+                    : `${sourceMode}:${sourceMode === 'shared' ? (effectiveSharedSourceId || '') : 'phone'}:${missingOnly ? 'missing' : 'all'}`)
+                ? timelineFiles
+                : files
+          }
           loading={timelineLoading}
           refreshing={refreshing}
           onRefresh={() => {

@@ -162,29 +162,41 @@ def add_comment(
     scope = (scope or "post").strip().lower()
     if is_postgres():
         now = int(time.time())
-        execute_write(
-            "INSERT INTO comments (media_id, source_id, text, created_at, scope, parent_comment_id) VALUES (?, ?, ?, ?, ?, ?)",
-            (media_id, source_id, text[:MAX_COMMENT_LENGTH], now, scope, parent_comment_id),
-        )
-        row = execute_read_one(
-            """
-            SELECT c.id, c.media_id, c.source_id, c.text, c.created_at, c.parent_comment_id,
-                   d.device_name AS device_name, d.username AS username
-            FROM comments c
-            LEFT JOIN devices d ON d.device_id = c.source_id
-            WHERE c.media_id = ? AND c.source_id = ? AND c.created_at = ? AND c.scope = ?
-            ORDER BY c.id DESC LIMIT 1
-            """,
-            (media_id, source_id, now, scope),
-        )
-        if row:
-            d = dict(row)
-            d["scope"] = scope
-            return d
+        inserted_id: int | None = None
+        try:
+            from database_pg import get_pg_connection
+            with get_pg_connection() as conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        "INSERT INTO comments (media_id, source_id, text, created_at, scope, parent_comment_id) "
+                        "VALUES (%s, %s, %s, %s, %s, %s) RETURNING id",
+                        (media_id, source_id, text[:MAX_COMMENT_LENGTH], now, scope, parent_comment_id),
+                    )
+                    res = cur.fetchone()
+                    if res:
+                        inserted_id = res[0]
+                conn.commit()
+        except Exception:
+            inserted_id = None
+        if inserted_id is not None:
+            row = execute_read_one(
+                """
+                SELECT c.id, c.media_id, c.source_id, c.text, c.created_at, c.parent_comment_id,
+                       d.device_name AS device_name, d.username AS username
+                FROM comments c
+                LEFT JOIN devices d ON d.device_id = c.source_id
+                WHERE c.id = ? LIMIT 1
+                """,
+                (inserted_id,),
+            )
+            if row:
+                d = dict(row)
+                d["scope"] = scope
+                return d
         return {
             "media_id": media_id,
             "source_id": source_id,
-            "text": text,
+            "text": text[:MAX_COMMENT_LENGTH],
             "created_at": now,
             "device_name": None,
             "username": None,

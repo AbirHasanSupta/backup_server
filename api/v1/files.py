@@ -577,8 +577,8 @@ async def get_file_metadata(
         src_dir = shared_dirs.get(source_id)
         if not src_dir:
             raise HTTPException(status_code=404, detail="Shared source not found")
-        src_norm = os.path.normpath(os.path.abspath(src_dir))
-        full_path = os.path.normpath(os.path.abspath(os.path.join(src_norm, target_path.lstrip("/\\"))))
+        src_norm = os.path.realpath(os.path.normpath(os.path.abspath(src_dir)))
+        full_path = os.path.realpath(os.path.normpath(os.path.abspath(os.path.join(src_norm, target_path.lstrip("/\\")))))
         try:
             if os.path.commonpath([src_norm, full_path]) != src_norm:
                 raise HTTPException(status_code=400, detail="Invalid path")
@@ -896,10 +896,14 @@ async def download_shared_file(
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         return await asyncio.to_thread(_drive_media_response, _drive_file_id(relative_path), request, metadata)
 
-    root = os.path.abspath(normalize_fs_path(entry["path"]))
+    root = os.path.realpath(os.path.abspath(normalize_fs_path(entry["path"])))
     safe_rel = os.path.normpath(relative_path.replace("\\", "/"))
-    full_path = os.path.abspath(os.path.join(root, safe_rel))
-    if os.path.commonpath([root, full_path]) != root or not os.path.isfile(full_path):
+    full_path = os.path.realpath(os.path.abspath(os.path.join(root, safe_rel)))
+    try:
+        inside = os.path.commonpath([root, full_path]) == root
+    except ValueError:
+        inside = False
+    if not inside or not os.path.isfile(full_path):
         raise HTTPException(status_code=404, detail="File not found")
     return preview_service.stream_file_range(full_path, request)
 
@@ -944,10 +948,14 @@ async def preview_shared_file(
             return await asyncio.to_thread(_drive_media_response, file_id, request, metadata)
         raise HTTPException(status_code=400, detail="Preview is only available for image and video files")
 
-    root = os.path.abspath(normalize_fs_path(entry["path"]))
+    root = os.path.realpath(os.path.abspath(normalize_fs_path(entry["path"])))
     safe_rel = os.path.normpath(relative_path.replace("\\", "/"))
-    full_path = os.path.abspath(os.path.join(root, safe_rel))
-    if os.path.commonpath([root, full_path]) != root or not os.path.isfile(full_path):
+    full_path = os.path.realpath(os.path.abspath(os.path.join(root, safe_rel)))
+    try:
+        inside = os.path.commonpath([root, full_path]) == root
+    except ValueError:
+        inside = False
+    if not inside or not os.path.isfile(full_path):
         raise HTTPException(status_code=404, detail="File not found")
     return await preview_service.build_media_preview_response(full_path, request)
 
@@ -983,10 +991,14 @@ async def thumbnail_shared_file(
             raise HTTPException(status_code=404, detail="Google Drive thumbnail is not available") from exc
         return StreamingResponse(iter([content]), media_type=media_type, headers={"Cache-Control": "private, max-age=3600"})
 
-    root = os.path.abspath(normalize_fs_path(entry["path"]))
+    root = os.path.realpath(os.path.abspath(normalize_fs_path(entry["path"])))
     safe_rel = os.path.normpath(relative_path.replace("\\", "/"))
-    full_path = os.path.abspath(os.path.join(root, safe_rel))
-    if os.path.commonpath([root, full_path]) != root or not os.path.isfile(full_path):
+    full_path = os.path.realpath(os.path.abspath(os.path.join(root, safe_rel)))
+    try:
+        inside = os.path.commonpath([root, full_path]) == root
+    except ValueError:
+        inside = False
+    if not inside or not os.path.isfile(full_path):
         raise HTTPException(status_code=404, detail="File not found")
     return await asyncio.to_thread(thumbnail_service.get_thumbnail_response, full_path)
 

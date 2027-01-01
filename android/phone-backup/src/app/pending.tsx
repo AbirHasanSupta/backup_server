@@ -592,12 +592,10 @@ export default function PendingBackupScreen() {
                 styles.segmentText,
                 {
                   color:
-                    activeTab === 'failed'
-                      ? failedEntries.length > 0
-                        ? colors.error
-                        : colors.text
-                      : failedEntries.length > 0
-                        ? colors.error
+                    failedEntries.length > 0
+                      ? colors.error
+                      : activeTab === 'failed'
+                        ? colors.text
                         : colors.textSecondary,
                 },
               ]}

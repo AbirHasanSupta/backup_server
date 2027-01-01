@@ -36,45 +36,51 @@ export function VideoTrimScrubber({
   const safeDuration = Math.max(MIN_GAP_SEC, duration || MIN_GAP_SEC);
   const startBaseRef = useRef(startSec);
   const endBaseRef = useRef(endSec);
+  const startSecRef = useRef(startSec);
+  const endSecRef = useRef(endSec);
+  const safeDurationRef = useRef(safeDuration);
+  const trackWidthRef = useRef(trackWidth);
+  const onChangeRangeRef = useRef(onChangeRange);
+  const onSeekRef = useRef(onSeek);
 
-  const clampStart = useCallback(
-    (next: number) => Math.max(0, Math.min(next, endSec - MIN_GAP_SEC)),
-    [endSec],
-  );
-  const clampEnd = useCallback(
-    (next: number) => Math.min(safeDuration, Math.max(next, startSec + MIN_GAP_SEC)),
-    [safeDuration, startSec],
-  );
+  startSecRef.current = startSec;
+  endSecRef.current = endSec;
+  safeDurationRef.current = safeDuration;
+  trackWidthRef.current = trackWidth;
+  onChangeRangeRef.current = onChangeRange;
+  onSeekRef.current = onSeek;
 
-  const updateStart = useCallback(
-    (dx: number) => {
-      const deltaSec = (dx / Math.max(1, trackWidth)) * safeDuration;
-      const next = Math.round(clampStart(startBaseRef.current + deltaSec) * 10) / 10;
-      onChangeRange(next, endSec);
-      onSeek?.(next);
-    },
-    [trackWidth, safeDuration, clampStart, endSec, onChangeRange, onSeek],
-  );
+  const updateStart = useCallback((dx: number) => {
+    const dur = safeDurationRef.current;
+    const width = Math.max(1, trackWidthRef.current);
+    const curEnd = endSecRef.current;
+    const deltaSec = (dx / width) * dur;
+    const raw = Math.max(0, Math.min(startBaseRef.current + deltaSec, curEnd - MIN_GAP_SEC));
+    const next = Math.round(raw * 10) / 10;
+    onChangeRangeRef.current(next, curEnd);
+    onSeekRef.current?.(next);
+  }, []);
 
-  const updateEnd = useCallback(
-    (dx: number) => {
-      const deltaSec = (dx / Math.max(1, trackWidth)) * safeDuration;
-      const next = Math.round(clampEnd(endBaseRef.current + deltaSec) * 10) / 10;
-      onChangeRange(startSec, next);
-      onSeek?.(Math.max(startSec, next - 0.5));
-    },
-    [trackWidth, safeDuration, clampEnd, startSec, onChangeRange, onSeek],
-  );
+  const updateEnd = useCallback((dx: number) => {
+    const dur = safeDurationRef.current;
+    const width = Math.max(1, trackWidthRef.current);
+    const curStart = startSecRef.current;
+    const deltaSec = (dx / width) * dur;
+    const raw = Math.min(dur, Math.max(endBaseRef.current + deltaSec, curStart + MIN_GAP_SEC));
+    const next = Math.round(raw * 10) / 10;
+    onChangeRangeRef.current(curStart, next);
+    onSeekRef.current?.(Math.max(curStart, next - 0.5));
+  }, []);
 
   const captureStartBase = useCallback(() => {
-    startBaseRef.current = startSec;
+    startBaseRef.current = startSecRef.current;
     hapticLight();
-  }, [startSec]);
+  }, []);
 
   const captureEndBase = useCallback(() => {
-    endBaseRef.current = endSec;
+    endBaseRef.current = endSecRef.current;
     hapticLight();
-  }, [endSec]);
+  }, []);
 
   const leftGesture = useMemo(
     () =>

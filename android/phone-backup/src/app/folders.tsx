@@ -231,9 +231,9 @@ export default function FoldersScreen() {
     if (enabled === syncHiddenFiles) return;
     hapticSelection();
     setSyncHiddenFilesState(enabled);
-    await setSyncHiddenFiles(enabled);
     await clearScanSnapshot().catch(() => {});
     invalidatePendingBackupCache();
+    await setSyncHiddenFiles(enabled);
     showToast({
       type: enabled ? 'warning' : 'info',
       message: enabled

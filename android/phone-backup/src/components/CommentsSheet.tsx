@@ -111,9 +111,9 @@ function CommentText({
 }) {
   const parts = useMemo(() => {
     try {
-      return text.split(/(@[\p{L}\p{N}_.-]+)/gu);
+      return text.split(/(@[\p{L}\p{N}_]+(?:[.-][\p{L}\p{N}_]+)*)/gu);
     } catch {
-      return text.split(/(@[\w.-]+)/g);
+      return text.split(/(@\w+(?:[.-]\w+)*)/g);
     }
   }, [text]);
   return (
@@ -430,6 +430,7 @@ export function CommentsSheet({
         if (activeMediaIdRef.current !== targetMediaId) return;
 
         if (created && created.id != null) {
+          const prevConfirmed = countConfirmedComments(commentsRef.current);
           const withoutDup = commentsRef.current.filter(
             (c) => String(c.id) !== String(created.id) || c.tempId === tempId,
           );
@@ -447,8 +448,10 @@ export function CommentsSheet({
           );
           commentsRef.current = next;
           setComments(next);
-          onCountChange?.(countConfirmedComments(next), 1);
+          const nextConfirmed = countConfirmedComments(next);
+          onCountChange?.(nextConfirmed, nextConfirmed - prevConfirmed);
         } else {
+          const prevConfirmed = countConfirmedComments(commentsRef.current);
           const res = await getComments(targetMediaId, targetScope);
           if (activeMediaIdRef.current !== targetMediaId) return;
           const serverList = Array.isArray(res?.comments) ? res.comments : [];
@@ -458,7 +461,7 @@ export function CommentsSheet({
           const next = [...serverList, ...remainingLocal];
           commentsRef.current = next;
           setComments(next);
-          onCountChange?.(serverList.length, 1);
+          onCountChange?.(serverList.length, serverList.length - prevConfirmed);
         }
         hapticSuccess();
       } catch (err: any) {
@@ -511,7 +514,7 @@ export function CommentsSheet({
     async (commentId: number | string) => {
       try {
         await deleteComment(commentId);
-        const next = commentsRef.current.filter((c) => c.id !== commentId);
+        const next = commentsRef.current.filter((c) => String(c.id) !== String(commentId));
         commentsRef.current = next;
         setComments(next);
         setReplyTarget((prev) => (prev && String(prev.rootId) === String(commentId) ? null : prev));
