@@ -15,6 +15,7 @@ import { hapticError, hapticLight, hapticSuccess } from '@/utils/haptics';
 import { notifyPairAccepted } from '../../p2pClient';
 import { getLocalPeerIdentity, savePairedPeer } from '../../p2pSettings';
 import { showDevicePairedNotification } from '../../notificationService';
+import { getNotificationPrefs } from '../../settings';
 
 const PAIR_TIMEOUT_SECONDS = 60;
 
@@ -105,7 +106,10 @@ export function P2PPairingRequestSheet() {
         notifyPairAccepted(request.ip, request.port || 8088, localIdentity, request.pin).catch(() => {});
       }
 
-      showDevicePairedNotification(displayName).catch(() => {});
+      const notifPrefs = await getNotificationPrefs().catch(() => ({}));
+      if (notifPrefs?.syncAlerts !== false) {
+        showDevicePairedNotification(displayName).catch(() => {});
+      }
       DeviceEventEmitter.emit('p2p-peer-paired', peerToSave);
       DeviceEventEmitter.emit('p2p-peers-updated');
       hapticSuccess();
