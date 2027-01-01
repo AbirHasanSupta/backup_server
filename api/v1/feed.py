@@ -284,20 +284,22 @@ async def get_feed(
     device_id: str,
     offset: int = 0,
     limit: int = 50,
-    sort_by: str = Query("date"),
-    sort_dir: str = Query("desc"),
+    sort_by: str = "date",
+    sort_dir: str = "desc",
     authorization: str = Header(None),
     token: str = Query(None),
 ):
     verify_api_key_or_device_token(authorization, token, device_id, device_repo.verify_device_token)
     # Feed assembly is synchronous PostgreSQL work.  Offload it so a slow
     # social scroll cannot pin this Uvicorn event loop and stall upload I/O.
+    safe_sort_by = sort_by if isinstance(sort_by, str) else "date"
+    safe_sort_dir = sort_dir if isinstance(sort_dir, str) else "desc"
     posts, has_more, total = await asyncio.to_thread(
-        feed_service.build_unified_feed, device_id, offset, limit, sort_by, sort_dir
+        feed_service.build_unified_feed, device_id, offset, limit, safe_sort_by, safe_sort_dir
     )
     _schedule_feed_thumbnail_warm(posts, offset=offset)
-    norm_sort_by = sort_by if sort_by in ("date", "name", "type", "size") else "date"
-    norm_sort_dir = "asc" if (sort_dir or "desc").lower() == "asc" else "desc"
+    norm_sort_by = safe_sort_by if safe_sort_by in ("date", "name", "type", "size") else "date"
+    norm_sort_dir = "asc" if (safe_sort_dir or "desc").lower() == "asc" else "desc"
     return {
         "items": posts,
         "has_more": has_more,
@@ -985,13 +987,14 @@ async def preview_share_item(
 async def thumbnail_share_item(
     share_id: int,
     device_id: str,
-    size: str | None = Query(None),
+    size: str | None = None,
     authorization: str = Header(None),
     token: str = Query(None),
 ):
     verify_api_key_or_device_token(authorization, token, device_id, device_repo.verify_device_token)
     share = _authorize_share_access(share_id, device_id)
-    variant = "feed" if (size or "").strip().lower() == "feed" else None
+    raw_size = size if isinstance(size, str) else ""
+    variant = "feed" if raw_size.strip().lower() == "feed" else None
     drive_file = await _library_drive_metadata(share)
     if drive_file:
         import re

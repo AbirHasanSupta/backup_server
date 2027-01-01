@@ -776,6 +776,8 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
 
   // File list & tree state
   const [files, setFiles] = useState<RemoteFile[]>([]);
+  const filesRef = useRef<RemoteFile[]>(files);
+  filesRef.current = files;
   const feedFilesCountRef = useRef(files.length);
   feedFilesCountRef.current = files.length;
   const feedKeysRef = useRef<Set<string>>(new Set());
@@ -1335,22 +1337,23 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
       return f.path === file.path;
     };
 
-    // Derive optimistic state from the latest list snapshot rather than a
-    // potentially stale card closure when the user taps rapidly.
-    let prevReactions: string[] = file.user_reactions || [];
-    let prevCounts: Record<string, number> = { ...(file.reaction_counts || {}) };
+    // Derive snapshot synchronously via filesRef so the state updater stays pure
+    // and safe under React 19 concurrent rendering.
+    const currentMatch = filesRef.current.find(sameMedia) ?? file;
+    const prevReactions: string[] = currentMatch.user_reactions || [];
+    const prevCounts: Record<string, number> = { ...(currentMatch.reaction_counts || {}) };
     setFiles(list =>
       list.map(f => {
         if (!sameMedia(f)) return f;
-        prevReactions = f.user_reactions || [];
-        prevCounts = { ...(f.reaction_counts || {}) };
-        const hasReacted = prevReactions.includes(emoji);
+        const curReacts = f.user_reactions || [];
+        const curCounts = { ...(f.reaction_counts || {}) };
+        const hasReacted = curReacts.includes(emoji);
         const updatedReactions = hasReacted
-          ? prevReactions.filter(e => e !== emoji)
-          : [...prevReactions, emoji];
+          ? curReacts.filter(e => e !== emoji)
+          : [...curReacts, emoji];
         const updatedCounts = {
-          ...prevCounts,
-          [emoji]: Math.max(0, (prevCounts[emoji] || 0) + (hasReacted ? -1 : 1)),
+          ...curCounts,
+          [emoji]: Math.max(0, (curCounts[emoji] || 0) + (hasReacted ? -1 : 1)),
         };
         return { ...f, user_reactions: updatedReactions, reaction_counts: updatedCounts };
       })
@@ -1630,11 +1633,10 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
           const freshMap = new Map<string, RemoteFile>();
           for (const item of freshMapped) freshMap.set(feedItemIdentity(item), item);
           const isScrolledDown = scrollYRef.current > 240;
-          const hasBrandNew = freshMapped.some(it => !feedKeysRef.current.has(feedItemIdentity(it)));
-          if (hasBrandNew && isScrolledDown && !isFilteringRef.current && !feedDeviceFilterRef.current) {
+          const brandNewKeysCount = freshMapped.filter(it => !feedKeysRef.current.has(feedItemIdentity(it))).length;
+          if (brandNewKeysCount > 0 && isScrolledDown && !isFilteringRef.current && !feedDeviceFilterRef.current) {
             setNewPostsPending(true);
           }
-          let addedCount = 0;
           setFiles(prev => {
             const seen = new Set<string>();
             const updatedExisting = prev.map(existing => {
@@ -1657,12 +1659,11 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
               return updatedExisting;
             }
             const brandNew = freshMapped.filter(it => !seen.has(feedItemIdentity(it)));
-            addedCount = brandNew.length;
             const merged = brandNew.length > 0 ? [...brandNew, ...updatedExisting] : updatedExisting;
             return sortFeedItems(merged, activeSortField, activeSortDir);
           });
-          if (addedCount > 0) {
-            feedOffsetRef.current += addedCount;
+          if (!isScrolledDown && brandNewKeysCount > 0) {
+            feedOffsetRef.current += brandNewKeysCount;
             setFeedOffset(feedOffsetRef.current);
           }
           setFeedHasMore(Boolean(feedData.has_more || feedFilesCountRef.current < Number(feedData.total ?? 0)));
@@ -4111,14 +4112,13 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
             }
             return updated;
           };
-          setFiles(prev => {
-            const next = prev.map(updateItem).filter((f): f is RemoteFile => f != null);
-            if (next.length < prev.length) {
-              feedOffsetRef.current = Math.max(0, feedOffsetRef.current - (prev.length - next.length));
-              setFeedOffset(feedOffsetRef.current);
-            }
-            return next;
-          });
+          const currentFiles = filesRef.current;
+          const nextFiles = currentFiles.map(updateItem).filter((f): f is RemoteFile => f != null);
+          setFiles(prev => prev.map(updateItem).filter((f): f is RemoteFile => f != null));
+          if (nextFiles.length < currentFiles.length) {
+            feedOffsetRef.current = Math.max(0, feedOffsetRef.current - (currentFiles.length - nextFiles.length));
+            setFeedOffset(feedOffsetRef.current);
+          }
           setManageGroupItem(prev => {
             if (!prev) return prev;
             const next = updateItem(prev);
