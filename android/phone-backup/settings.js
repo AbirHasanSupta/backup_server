@@ -35,7 +35,20 @@ const KEYS = {
   CHARGING_ONLY_SYNC: 'charging_only_sync',
   WAKELOCK_ENABLED: 'wakelock_enabled',
   FAILED_UPLOADS: 'failed_uploads_v1',
+  ACTIVITY_INBOX: 'activity_inbox_v1',
 };
+
+export async function getActivityInboxRaw() {
+  return await AsyncStorage.getItem(KEYS.ACTIVITY_INBOX);
+}
+
+export async function setActivityInboxRaw(json) {
+  await AsyncStorage.setItem(KEYS.ACTIVITY_INBOX, json);
+}
+
+export async function clearActivityInboxRaw() {
+  await AsyncStorage.removeItem(KEYS.ACTIVITY_INBOX);
+}
 
 export async function getFailedUploadsRaw() {
   return await AsyncStorage.getItem(KEYS.FAILED_UPLOADS);

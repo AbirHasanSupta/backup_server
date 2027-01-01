@@ -54,6 +54,7 @@ import { AppThemeProvider, useAppTheme } from '@/hooks/use-app-theme';
 import { ToastProvider } from '@/components/ui/Toast';
 import { DownloadProgressPill } from '@/components/ui/DownloadProgressPill';
 import { P2PPairingRequestSheet } from '@/components/P2PPairingRequestSheet';
+import { ActivityInboxProvider } from '@/components/ActivityInboxSheet';
 
 export const unstable_settings = {
   // Ensure cold deep links (e.g., notification taps) anchor back to the tab shell.
@@ -170,9 +171,11 @@ export default function RootLayout() {
       <SafeAreaProvider>
         <AppThemeProvider>
           <ToastProvider>
-            <RootLayoutContent />
-            <DownloadProgressPill />
-            <P2PPairingRequestSheet />
+            <ActivityInboxProvider>
+              <RootLayoutContent />
+              <DownloadProgressPill />
+              <P2PPairingRequestSheet />
+            </ActivityInboxProvider>
           </ToastProvider>
         </AppThemeProvider>
       </SafeAreaProvider>

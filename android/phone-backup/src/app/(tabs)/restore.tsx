@@ -54,6 +54,7 @@ import { formatCaptureDateTime } from '@/utils/dateFormat';
 import { ReactorsListSheet } from '@/components/ReactorsListSheet';
 import { DirectPostModal, DeviceFileItem } from '@/components/DirectPostModal';
 import { AnimatedPressable } from '@/components/AnimatedPressable';
+import { ActivityBellButton } from '@/components/ActivityBellButton';
 import { setCustomReelsSession } from '@/utils/customReelsQueue';
 import {
   startDownloadProgress,
@@ -3282,6 +3283,7 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
             </Text>
           </View>
           <View style={styles.headerButtons}>
+            {!feedDeviceFilter && <ActivityBellButton />}
             {isFeedMode && (
               <AnimatedPressable
                 onPress={handleOpenDirectPost}

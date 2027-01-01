@@ -50,6 +50,7 @@ import { useAppTheme } from '@/hooks/use-app-theme';
 import { useCollapsibleHeader } from '@/hooks/useCollapsibleHeader';
 import { getStreakData } from '../../../streak';
 import { StreakBadge } from '@/components/StreakBadge';
+import { ActivityBellButton } from '@/components/ActivityBellButton';
 import { getPendingBackupSummary, invalidatePendingBackupCache } from '../../../pendingBackup';
 import { getFailedUploadsSummary } from '@/utils/failedUploadsStore';
 import { getCleanupSummary, invalidateCleanupCache, formatFreeUpBytes } from '../../../freeUpStorage';
@@ -761,15 +762,18 @@ export default function HomeScreen() {
             <Text style={styles.appTitle}>Everything safe, quietly.</Text>
             <Text style={styles.appSubtitle}>Your folders sync to your own computer.</Text>
           </View>
-          {streakData.currentStreak > 0 && (
-            <AnimatedPressable
-              onPress={() => { hapticMedium(); setStreakModalVisible(true); }}
-              scaleDown={0.92}
-              accessibilityLabel="View streak details"
-            >
-              <StreakBadge colors={colors} streak={streakData.currentStreak} atRisk={streakData.atRisk} />
-            </AnimatedPressable>
-          )}
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: Spacing.two }}>
+            {streakData.currentStreak > 0 && (
+              <AnimatedPressable
+                onPress={() => { hapticMedium(); setStreakModalVisible(true); }}
+                scaleDown={0.92}
+                accessibilityLabel="View streak details"
+              >
+                <StreakBadge colors={colors} streak={streakData.currentStreak} atRisk={streakData.atRisk} />
+              </AnimatedPressable>
+            )}
+            <ActivityBellButton />
+          </View>
         </View>
         <AnimatedPressable style={[styles.serverPill, { borderColor: serverColor }]} onPress={loadAll}>
           <View style={[styles.statusDot, { backgroundColor: serverColor }]} />
