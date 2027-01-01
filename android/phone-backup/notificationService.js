@@ -379,13 +379,16 @@ export async function showStreakRiskNotification(streak) {
 export async function showRecapReadyNotification(year, month) {
   if (!N) return;
   try {
-    const monthLabel = MONTH_NAMES[(month || 1) - 1] || 'Monthly';
+    const hasMonth = month != null && month !== '' && Number.isFinite(Number(month)) && Number(month) >= 1 && Number(month) <= 12;
+    const label = hasMonth
+      ? `${MONTH_NAMES[Number(month) - 1]} ${year} Recap`
+      : `${year} Recap`;
     await N.scheduleNotificationAsync({
       identifier: RECAP_NOTIFICATION_ID,
       content: {
         title: '🎬 Your recap is ready',
-        body: `Your ${monthLabel} ${year} Recap has been stitched together. Tap to watch and share.`,
-        data: { type: 'recap', year, month },
+        body: `Your ${label} has been stitched together. Tap to watch and share.`,
+        data: { type: 'recap', year, month: hasMonth ? Number(month) : null },
       },
       trigger: recapNotificationTrigger(),
     });
@@ -446,7 +449,11 @@ export async function showCommentNotification({
     const cleanName = String(authorName || '').trim() || 'Someone';
     const cleanText = String(text || '').trim();
     const safeScope = scope === 'reel' ? 'reel' : 'post';
+    const identifier = commentId != null && String(commentId).trim()
+      ? `comment:${safeScope}:${String(commentId).trim()}`
+      : undefined;
     await N.scheduleNotificationAsync({
+      ...(identifier ? { identifier } : {}),
       content: {
         title: isReplyToMe
           ? `↩️ ${cleanName} replied to you`
@@ -473,6 +480,7 @@ export async function showCommentNotification({
  *   mediaId?: number | string | null;
  *   groupId?: string | null;
  *   scope?: string;
+ *   actorId?: string | null;
  *   actorName?: string;
  *   emoji?: string;
  * }} [opts]
@@ -481,6 +489,7 @@ export async function showReactionNotification({
   mediaId = null,
   groupId = null,
   scope = 'post',
+  actorId = null,
   actorName = '',
   emoji = '❤️',
 } = {}) {
@@ -489,7 +498,11 @@ export async function showReactionNotification({
     const safeScope = scope === 'reel' ? 'reel' : 'post';
     const safeEmoji = String(emoji || '❤️').trim() || '❤️';
     const cleanName = String(actorName || '').trim() || 'Someone';
+    const identifier = mediaId != null && String(mediaId).trim()
+      ? `reaction:${safeScope}:${String(mediaId).trim()}:${String(actorId || cleanName).trim()}:${safeEmoji}`
+      : undefined;
     await N.scheduleNotificationAsync({
+      ...(identifier ? { identifier } : {}),
       content: {
         title: `${safeEmoji} New reaction`,
         body: `${cleanName} reacted to your ${safeScope}`,
@@ -527,11 +540,16 @@ export async function showNewSharePostNotification(post) {
     if (!body) {
       body = post.post_title || `Shared ${count} ${count === 1 ? 'file' : 'files'} with you`;
     }
+    const groupId = post.group_id || post.id;
+    const identifier = groupId != null && String(groupId).trim()
+      ? `share:${String(groupId).trim()}`
+      : undefined;
     await N.scheduleNotificationAsync({
+      ...(identifier ? { identifier } : {}),
       content: {
         title: `📸 New post from ${sharer}`,
         body,
-        data: { type: 'shared_post', group_id: post.group_id || post.id },
+        data: { type: 'shared_post', group_id: groupId },
       },
       trigger: sharedPostNotificationTrigger(),
     });

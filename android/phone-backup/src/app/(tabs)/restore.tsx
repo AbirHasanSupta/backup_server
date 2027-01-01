@@ -923,6 +923,8 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
   const [highlightedPostKey, setHighlightedPostKey] = useState<string | null>(null);
   const handledFeedTargetRef = useRef<string | null>(null);
   const highlightPostTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const deepLinkScrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const scrollRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const deepLinkFetchAttemptedRef = useRef<string | null>(null);
   const deepLinkMorePagesRef = useRef<{ key: string; count: number }>({ key: '', count: 0 });
   const [reactorsItem, setReactorsItem] = useState<RemoteFile | null>(null);
@@ -1153,12 +1155,14 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
     return selectedSourceId;
   }, [sourceMode, isOffline, localDriveSourceId, selectedSourceId]);
 
+  const useLazyDriveTimeline = sourceMode === 'shared' && (isLocalDriveSelection || (isOffline && isSelectedSourceDrive));
+
   const expectedTimelineKey = useMemo(() => {
-    if (sourceMode === 'shared' && isSelectedSourceDrive && localDriveSourceId) {
+    if (useLazyDriveTimeline) {
       return `drive:${effectiveSharedSourceId || ''}`;
     }
     return `${sourceMode}:${sourceMode === 'shared' ? (effectiveSharedSourceId || '') : 'phone'}:${missingOnly ? 'missing' : 'all'}`;
-  }, [sourceMode, isSelectedSourceDrive, localDriveSourceId, effectiveSharedSourceId, missingOnly]);
+  }, [useLazyDriveTimeline, sourceMode, effectiveSharedSourceId, missingOnly]);
 
   const loadTimelineFiles = useCallback(async (force = false) => {
     if (isFeedMode) return;
@@ -1170,9 +1174,8 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
       setTimelineLoading(false);
       return;
     }
-    const isDrive = Boolean(sourceMode === 'shared' && isSelectedSourceDrive && localDriveSourceId);
-    if (isDrive) {
-      // Drive folders are loaded lazily per folder — display currently loaded items.
+    if (useLazyDriveTimeline) {
+      // Offline/local Drive folders are loaded lazily per folder — display currently loaded items.
       const driveKey = `drive:${effectiveSharedSourceId || ''}`;
       timelineKeyRef.current = driveKey;
       setTimelineLoadedKey(driveKey);
@@ -1217,7 +1220,7 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
         setTimelineLoading(false);
       }
     }
-  }, [isFeedMode, sourceMode, isSelectedSourceDrive, localDriveSourceId, effectiveSharedSourceId, missingOnly]);
+  }, [isFeedMode, sourceMode, useLazyDriveTimeline, effectiveSharedSourceId, missingOnly]);
 
   useEffect(() => {
     if (!isFeedMode && libraryViewMode === 'timeline') {
@@ -1226,10 +1229,10 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
   }, [isFeedMode, libraryViewMode, sourceMode, effectiveSharedSourceId, missingOnly, serverStatus, loadTimelineFiles]);
 
   useEffect(() => {
-    if (!isFeedMode && libraryViewMode === 'timeline' && isSelectedSourceDrive && localDriveSourceId) {
+    if (!isFeedMode && libraryViewMode === 'timeline' && useLazyDriveTimeline) {
       setTimelineFiles(files);
     }
-  }, [isFeedMode, libraryViewMode, isSelectedSourceDrive, localDriveSourceId, files]);
+  }, [isFeedMode, libraryViewMode, useLazyDriveTimeline, files]);
   useEffect(() => {
     if (localDriveSourceId) {
       void getGoogleDriveApiKey().catch(() => {});
@@ -1497,10 +1500,23 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
     setFiles(list => {
       let changed = false;
       const next = list.map(f => {
-        const matches = f.media_id === mediaId || f.group_id === mediaId || f.share_id === mediaId;
+        const slideMatch = Array.isArray(f.group_items) && f.group_items.some(it => it.media_id === mediaId);
+        const matches = f.media_id === mediaId || f.group_id === mediaId || f.share_id === mediaId || slideMatch;
         if (!matches) return f;
         changed = true;
-        return { ...f, comment_count: Math.max(0, (f.comment_count || 0) + delta) };
+        return {
+          ...f,
+          comment_count: Math.max(0, (f.comment_count || 0) + delta),
+          ...(slideMatch && Array.isArray(f.group_items)
+            ? {
+                group_items: f.group_items.map(it =>
+                  it.media_id === mediaId
+                    ? { ...it, comment_count: Math.max(0, (it.comment_count || 0) + delta) }
+                    : it,
+                ),
+              }
+            : {}),
+        };
       });
       return changed ? next : list;
     });
@@ -2390,7 +2406,8 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
       setHighlightedPostKey((cur) => (cur === postKey ? null : cur));
     }, 2800);
 
-    setTimeout(() => {
+    if (deepLinkScrollTimerRef.current) clearTimeout(deepLinkScrollTimerRef.current);
+    deepLinkScrollTimerRef.current = setTimeout(() => {
       try {
         listRef.current?.scrollToIndex({ index: idx, animated: true, viewPosition: 0.1 });
       } catch {}
@@ -2423,6 +2440,8 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
   useEffect(() => {
     return () => {
       if (highlightPostTimerRef.current) clearTimeout(highlightPostTimerRef.current);
+      if (deepLinkScrollTimerRef.current) clearTimeout(deepLinkScrollTimerRef.current);
+      if (scrollRetryTimerRef.current) clearTimeout(scrollRetryTimerRef.current);
     };
   }, []);
 
@@ -4059,7 +4078,8 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
             offset: Math.max(0, info.averageItemLength * info.index),
             animated: true,
           });
-          setTimeout(() => {
+          if (scrollRetryTimerRef.current) clearTimeout(scrollRetryTimerRef.current);
+          scrollRetryTimerRef.current = setTimeout(() => {
             try {
               listRef.current?.scrollToIndex({ index: info.index, animated: true, viewPosition: 0.1 });
             } catch {}

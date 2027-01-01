@@ -181,6 +181,7 @@ export function CommentsSheet({
   const lastTypingSentAtRef = useRef(0);
   const typingIdleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const scrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const scrollRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const focusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastScrolledHighlightRef = useRef<string | null>(null);
@@ -680,6 +681,7 @@ export function CommentsSheet({
   useEffect(() => {
     return () => {
       if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
+      if (scrollRetryTimerRef.current) clearTimeout(scrollRetryTimerRef.current);
     };
   }, []);
 
@@ -849,7 +851,8 @@ export function CommentsSheet({
               offset: Math.max(0, info.averageItemLength * info.index),
               animated: true,
             });
-            setTimeout(() => {
+            if (scrollRetryTimerRef.current) clearTimeout(scrollRetryTimerRef.current);
+            scrollRetryTimerRef.current = setTimeout(() => {
               try {
                 listRef.current?.scrollToIndex({ index: info.index, animated: true, viewPosition: 0.3 });
               } catch {}

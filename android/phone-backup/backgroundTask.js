@@ -40,6 +40,7 @@ import {
   ensureUploadCacheInitialized,
   getFileCacheMatchKey,
   formatHostForUrl,
+  getNotificationPrefs,
 } from './settings';
 import {
   showSyncProgressNotification,
@@ -331,6 +332,8 @@ try {
 
 async function checkStreakRiskInBackground() {
   try {
+    const prefs = await getNotificationPrefs().catch(() => ({}));
+    if (prefs?.streakRisk === false) return;
     const todayStr = streakTodayStr();
     const lastNotified = await getLastStreakRiskNotifiedDate();
     if (lastNotified === todayStr) return;
@@ -1453,7 +1456,10 @@ export async function runSync(onProgress, runOptions = {}) {
     }).catch(() => {});
 
     if ((!isBackgroundFetch || result.uploaded > 0) && !result.stopped && !wasForceStopped) {
-      await showSyncCompleteNotification(result.uploaded, result.skipped);
+      const notifPrefs = await getNotificationPrefs().catch(() => ({}));
+      if (notifPrefs?.syncAlerts !== false) {
+        await showSyncCompleteNotification(result.uploaded, result.skipped);
+      }
     }
     reconcileP2PMediaWithServer().catch(() => {});
 
@@ -1504,7 +1510,10 @@ export async function runSync(onProgress, runOptions = {}) {
     if (!isBackgroundFetch) {
       // Sanitize before showing to user — no native module names in UI
       const userMsg = sanitizeErrorForUser(err?.message || 'Unknown error');
-      await showSyncErrorNotification(userMsg).catch(() => {});
+      const notifPrefs = await getNotificationPrefs().catch(() => ({}));
+      if (notifPrefs?.syncAlerts !== false) {
+        await showSyncErrorNotification(userMsg).catch(() => {});
+      }
       emitSyncFailed(userMsg);
     }
     syncWidgetBackupSnapshot({ syncing: false }).catch(() => {});

@@ -13,7 +13,9 @@ import {
 } from '../../downloader';
 import {
   showCommentNotification,
+  showNewSharePostNotification,
   showReactionNotification,
+  showRecapReadyNotification,
 } from '../../notificationService';
 import { getFailedUploadsSummary } from '@/utils/failedUploadsStore';
 
@@ -517,7 +519,7 @@ export function initActivityCollector(): () => void {
         // (deletes, hides, P2P reactions) and non-target posts never create inbox alerts.
         if (!data || data.is_p2p) return;
         const prefs = await readPrefsSafe();
-        if (prefs.activityInboxEnabled === false || prefs.newShares === false) return;
+        if (prefs.newShares === false) return;
         const myId = await resolveMyDeviceId();
         const sharerId = String(data.shared_by_device_id || '');
         if (myId && sharerId === myId) return;
@@ -535,16 +537,24 @@ export function initActivityCollector(): () => void {
           data.device_name ||
           'Someone';
         const caption = typeof data.caption === 'string' ? data.caption.trim() : '';
-        await upsertActivityItem({
-          id: `share:${groupId}`,
-          category: 'share',
-          title: `${sender} shared a post`,
-          body: caption || 'Tap to view in Feed',
-          createdAt: Date.now(),
-          read: false,
-          route: buildFeedTargetRoute({ groupId }),
-          serverGroupId: groupId,
-        });
+        if (prefs.activityInboxEnabled !== false) {
+          await upsertActivityItem({
+            id: `share:${groupId}`,
+            category: 'share',
+            title: `${sender} shared a post`,
+            body: caption || 'Tap to view in Feed',
+            createdAt: Date.now(),
+            read: false,
+            route: buildFeedTargetRoute({ groupId }),
+            serverGroupId: groupId,
+          });
+        }
+        showNewSharePostNotification({
+          group_id: groupId,
+          shared_by: sender,
+          caption: caption || null,
+          post_kind: data.post_kind || null,
+        }).catch(() => {});
       })();
     }),
 
@@ -569,7 +579,7 @@ export function initActivityCollector(): () => void {
           createdAt: Date.now(),
           read: false,
           route: buildFeedTargetRoute({ groupId: shareId }),
-          serverGroupId: shareId,
+          meta: { groupId: shareId, isP2P: true },
         });
       })();
     }),
@@ -599,12 +609,12 @@ export function initActivityCollector(): () => void {
             commentId: data.comment_id ?? null,
             parentCommentId: data.parent_comment_id ?? null,
           }),
-          serverGroupId: groupId || undefined,
           meta: {
             mediaId,
             groupId: groupId || undefined,
             scope: 'post',
             commentId: data.comment_id ?? undefined,
+            isP2P: true,
           },
         });
       })();
@@ -628,8 +638,7 @@ export function initActivityCollector(): () => void {
           createdAt: Date.now(),
           read: false,
           route: buildFeedTargetRoute({ groupId: groupId || null, mediaId }),
-          serverGroupId: groupId || undefined,
-          meta: { mediaId, groupId: groupId || undefined, scope: 'post', emoji },
+          meta: { mediaId, groupId: groupId || undefined, scope: 'post', emoji, isP2P: true },
         });
       })();
     }),
@@ -685,7 +694,6 @@ export function initActivityCollector(): () => void {
               createdAt: Date.now(),
               read: false,
               route,
-              serverGroupId: groupId || undefined,
               meta: {
                 mediaId,
                 groupId: groupId || undefined,
@@ -724,7 +732,6 @@ export function initActivityCollector(): () => void {
               createdAt: Date.now(),
               read: false,
               route,
-              serverGroupId: groupId || undefined,
               meta: { mediaId, groupId: groupId || undefined, scope, emoji },
             });
           }
@@ -732,6 +739,7 @@ export function initActivityCollector(): () => void {
             mediaId,
             groupId: groupId || null,
             scope,
+            actorId: actorId || null,
             actorName,
             emoji,
           }).catch(() => {});
@@ -745,7 +753,7 @@ export function initActivityCollector(): () => void {
         const data = payload?.data || {};
         if (!eventName.startsWith('rewind_ready')) return;
         const prefs = await readPrefsSafe();
-        if (prefs.activityInboxEnabled === false || prefs.recap === false) return;
+        if (prefs.recap === false) return;
         const colonIdx = eventName.indexOf(':');
         const targetSourceId = colonIdx >= 0 ? eventName.slice(colonIdx + 1) : '';
         const myId = await resolveMyDeviceId();
@@ -753,18 +761,22 @@ export function initActivityCollector(): () => void {
           return;
         }
         const year = Number(data.year) || new Date().getFullYear();
-        const month = data.month != null ? String(data.month) : '';
-        await upsertActivityItem({
-          id: `rewind:${year}-${month || 'year'}`,
-          category: 'rewind',
-          title: 'Your Rewind Reel is ready',
-          body: month
-            ? `Watch your ${year}-${month.padStart(2, '0')} highlight reel`
-            : `Watch your ${year} highlight reel`,
-          createdAt: Date.now(),
-          read: false,
-          route: `/memories?recap=1&recapYear=${year}&recapMonth=${month}`,
-        });
+        const monthNum = data.month != null && data.month !== '' ? Number(data.month) : null;
+        const month = monthNum != null && Number.isFinite(monthNum) ? String(monthNum) : '';
+        if (prefs.activityInboxEnabled !== false) {
+          await upsertActivityItem({
+            id: `rewind:${year}-${month || 'year'}`,
+            category: 'rewind',
+            title: 'Your Rewind Reel is ready',
+            body: month
+              ? `Watch your ${year}-${month.padStart(2, '0')} highlight reel`
+              : `Watch your ${year} highlight reel`,
+            createdAt: Date.now(),
+            read: false,
+            route: `/memories?recap=1&recapYear=${encodeURIComponent(String(year))}&recapMonth=${encodeURIComponent(month)}`,
+          });
+        }
+        showRecapReadyNotification(year, monthNum).catch(() => {});
       })();
     }),
 

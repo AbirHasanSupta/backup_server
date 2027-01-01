@@ -212,7 +212,10 @@ export function initializeP2PServer() {
         lastSeen: Date.now(),
       };
       await savePairedPeer(peerToSave);
-      showDevicePairedNotification(displayName).catch(() => {});
+      const prefs = await getNotificationPrefs().catch(() => ({}));
+      if (prefs?.syncAlerts !== false) {
+        showDevicePairedNotification(displayName).catch(() => {});
+      }
       DeviceEventEmitter.emit('p2p-peer-paired', peerToSave);
       DeviceEventEmitter.emit('p2p-peers-updated');
     } catch (err) {
@@ -288,6 +291,7 @@ export function initializeP2PServer() {
                 mediaId: targetPost.media_id ?? targetPost.id,
                 groupId: targetPost.group_id || targetPost.id,
                 scope: 'post',
+                actorId: reactorDeviceId,
                 actorName: reactorName,
                 emoji,
               }).catch(() => {});

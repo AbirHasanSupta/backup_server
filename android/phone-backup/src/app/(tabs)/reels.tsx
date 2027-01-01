@@ -194,6 +194,13 @@ export default function ReelsScreen() {
   const [viewportWidth, setViewportWidth] = useState(Math.round(SCREEN_W));
 
   const listRef = useRef<FlatList<ReelItem>>(null);
+  const deepLinkScrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (deepLinkScrollTimerRef.current) clearTimeout(deepLinkScrollTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     if (!params.mediaId || !screenFocused || loading || reels.length === 0) return;
@@ -206,7 +213,8 @@ export default function ReelsScreen() {
     handledReelTargetRef.current = key;
     if (authorFilter) setAuthorFilter(null);
     setActiveIndex(idx);
-    setTimeout(() => {
+    if (deepLinkScrollTimerRef.current) clearTimeout(deepLinkScrollTimerRef.current);
+    deepLinkScrollTimerRef.current = setTimeout(() => {
       try {
         listRef.current?.scrollToIndex({ index: idx, animated: false });
       } catch {
