@@ -8,3 +8,23 @@ export { GridTile } from './GridTile';
 export type { GridTileProps } from './GridTile';
 export { SelectionBar } from './SelectionBar';
 export type { SelectionBarProps } from './SelectionBar';
+export { TimelineView } from './TimelineView';
+export type { TimelineViewProps } from './TimelineView';
+export { DateScrubber } from './DateScrubber';
+export type { DateScrubberProps } from './DateScrubber';
+export {
+  buildTimelineRows,
+  findAnchorAtRatio,
+  getItemTimestampMs,
+  TIMELINE_COLUMNS,
+  TIMELINE_GAP,
+  TIMELINE_HEADER_HEIGHT,
+} from './timelineUtils';
+export type {
+  TimelineData,
+  TimelineFileLike,
+  TimelineHeaderRow,
+  TimelineMonthAnchor,
+  TimelineRow,
+  TimelineTilesRow,
+} from './timelineUtils';

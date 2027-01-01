@@ -32,6 +32,7 @@ import {
   LibraryFilterBar,
   TreeNodeRow,
   GridTile,
+  TimelineView,
   SelectionBar,
   SourceMode,
   SharedSource,
@@ -786,7 +787,13 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
     feedKeysRef.current = new Set(isFeedMode ? files.map(feedItemIdentity) : []);
   }, [files, isFeedMode]);
   const [tree, setTree] = useState<TreeNode | null>(null);
-  const [libraryViewMode, setLibraryViewMode] = useState<'list' | 'grid'>('list');
+  const [libraryViewMode, setLibraryViewMode] = useState<'list' | 'grid' | 'timeline'>('list');
+  const [timelineFiles, setTimelineFiles] = useState<RemoteFile[]>([]);
+  const [timelineLoading, setTimelineLoading] = useState(false);
+  const timelineKeyRef = useRef<string>('');
+  const timelineGenRef = useRef(0);
+  const timelineFilesRef = useRef<RemoteFile[]>(timelineFiles);
+  timelineFilesRef.current = timelineFiles;
   const [gridPath, setGridPath] = useState<string[]>([]);
   const [expandedKeys, setExpandedKeys] = useState<Set<string>>(() => new Set());
   const [selectedPaths, setSelectedPaths] = useState<Set<string>>(new Set());
@@ -872,13 +879,13 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
     let active = true;
     AsyncStorage.getItem('restore_library_view_mode_v1')
       .then(value => {
-        if (active && (value === 'grid' || value === 'list')) setLibraryViewMode(value);
+        if (active && (value === 'grid' || value === 'list' || value === 'timeline')) setLibraryViewMode(value);
       })
       .catch(() => {});
     return () => { active = false; };
   }, []);
 
-  const handleLibraryViewMode = useCallback((mode: 'list' | 'grid') => {
+  const handleLibraryViewMode = useCallback((mode: 'list' | 'grid' | 'timeline') => {
     setLibraryViewMode(mode);
     AsyncStorage.setItem('restore_library_view_mode_v1', mode).catch(() => {});
   }, []);
@@ -1129,6 +1136,65 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
     if (isOffline && localDriveSourceId) return localDriveSourceId;
     return selectedSourceId;
   }, [sourceMode, isOffline, localDriveSourceId, selectedSourceId]);
+
+  const loadTimelineFiles = useCallback(async (force = false) => {
+    if (isFeedMode) return;
+    if (sourceMode === 'shared' && !effectiveSharedSourceId) {
+      timelineGenRef.current += 1;
+      timelineKeyRef.current = '';
+      setTimelineFiles([]);
+      setTimelineLoading(false);
+      return;
+    }
+    const isDrive = Boolean(sourceMode === 'shared' && isSelectedSourceDrive && localDriveSourceId);
+    if (isDrive) {
+      // Drive folders are loaded lazily per folder — display currently loaded items.
+      timelineKeyRef.current = `drive:${effectiveSharedSourceId || ''}`;
+      setTimelineFiles(filesRef.current);
+      setTimelineLoading(false);
+      return;
+    }
+    const sourceKey = `${sourceMode}:${sourceMode === 'shared' ? (effectiveSharedSourceId || '') : 'phone'}:${missingOnly ? 'missing' : 'all'}`;
+    if (!force && timelineKeyRef.current === sourceKey) return;
+
+    // Immediately clear stale items when switching source or filter so old photos never flash.
+    const switchingSource = timelineKeyRef.current !== sourceKey;
+    if (switchingSource) {
+      setTimelineFiles([]);
+    }
+
+    const gen = ++timelineGenRef.current;
+    setTimelineLoading(true);
+    try {
+      const res = sourceMode === 'shared'
+        ? await listSharedFiles(effectiveSharedSourceId || '')
+        : await listServerFiles('', { missingOnly });
+      if (gen !== timelineGenRef.current) return;
+      const list = Array.isArray(res?.files) ? (res.files as RemoteFile[]) : [];
+      timelineKeyRef.current = sourceKey;
+      setTimelineFiles(list);
+    } catch {
+      if (gen === timelineGenRef.current && (switchingSource || timelineFilesRef.current.length === 0)) {
+        setTimelineFiles(filesRef.current);
+      }
+    } finally {
+      if (gen === timelineGenRef.current) {
+        setTimelineLoading(false);
+      }
+    }
+  }, [isFeedMode, sourceMode, isSelectedSourceDrive, localDriveSourceId, effectiveSharedSourceId, missingOnly]);
+
+  useEffect(() => {
+    if (!isFeedMode && libraryViewMode === 'timeline') {
+      void loadTimelineFiles(false);
+    }
+  }, [isFeedMode, libraryViewMode, sourceMode, effectiveSharedSourceId, missingOnly, loadTimelineFiles]);
+
+  useEffect(() => {
+    if (!isFeedMode && libraryViewMode === 'timeline' && isSelectedSourceDrive && localDriveSourceId) {
+      setTimelineFiles(files);
+    }
+  }, [isFeedMode, libraryViewMode, isSelectedSourceDrive, localDriveSourceId, files]);
   useEffect(() => {
     if (localDriveSourceId) {
       void getGoogleDriveApiKey().catch(() => {});
@@ -1481,6 +1547,9 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
     for (const f of files) {
       if (f?.path) map.set(f.path, f);
     }
+    for (const f of timelineFiles) {
+      if (f?.path && !map.has(f.path)) map.set(f.path, f);
+    }
     for (const f of searchResults) {
       if (f?.path && !map.has(f.path)) map.set(f.path, f);
     }
@@ -1488,7 +1557,7 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
       if (f?.path && !map.has(f.path)) map.set(f.path, f);
     }
     return map;
-  }, [files, searchResults, previewableFiles]);
+  }, [files, timelineFiles, searchResults, previewableFiles]);
 
   // Device-to-device share: build items from the current selection (or single previewed file)
   // and post them. source_type/source_key are derived from the active Library section
@@ -2292,7 +2361,7 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
     // Clear preloader immediately so Preloader and VideoPreviewPlayer never
     // compete for the exact same Media3 cache key simultaneously.
     setWarmPreviewFile(null);
-    if (isFeedMode && postItems && postItems.length > 0) {
+    if (postItems && postItems.length > 0) {
       setFeedPreviewItems(postItems);
       openPreview(file, postItems);
     } else {
@@ -2961,6 +3030,12 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
       setSelectedPaths(new Set());
       setSelectionMode(false);
       setGridPath([]);
+      {
+        const removedSet = new Set(paths);
+        const failedSet = new Set(failedDiskPaths);
+        setTimelineFiles(prev => prev.filter(item => !removedSet.has(item.path) || failedSet.has(item.path)));
+        timelineKeyRef.current = '';
+      }
 
       if (searchQuery.trim()) {
         const removedSet = new Set(paths);
@@ -3470,8 +3545,11 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
                   { backgroundColor: colors.surface, borderColor: colors.surfaceBorder },
                 ]}
               >
-                {(['list', 'grid'] as const).map(mode => {
+                {(['list', 'grid', 'timeline'] as const).map(mode => {
                   const active = libraryViewMode === mode;
+                  const label = mode === 'grid' ? 'Grid' : mode === 'timeline' ? 'Time' : 'List';
+                  const androidIcon = mode === 'grid' ? 'grid_view' : mode === 'timeline' ? 'calendar_month' : 'view_list';
+                  const iosIcon = mode === 'grid' ? 'square.grid.2x2' : mode === 'timeline' ? 'calendar' : 'list.bullet';
                   return (
                     <TouchableOpacity
                       key={mode}
@@ -3483,16 +3561,16 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
                       activeOpacity={0.75}
                       accessibilityRole="button"
                       accessibilityState={{ selected: active }}
-                      accessibilityLabel={`${mode === 'grid' ? 'Grid' : 'List'} view`}
+                      accessibilityLabel={`${mode === 'grid' ? 'Grid' : mode === 'timeline' ? 'Timeline' : 'List'} view`}
                     >
                       <AppIcon
-                        androidName={mode === 'grid' ? 'grid_view' : 'view_list'}
-                        iosName={mode === 'grid' ? 'square.grid.2x2' : 'list.bullet'}
+                        androidName={androidIcon}
+                        iosName={iosIcon}
                         color={active ? colors.primary : colors.textMuted}
                         size={15}
                       />
                       <Text style={[styles.viewModeButtonText, { color: active ? colors.primary : colors.textSecondary }]}>
-                        {mode === 'grid' ? 'Grid' : 'List'}
+                        {label}
                       </Text>
                     </TouchableOpacity>
                   );
@@ -3581,7 +3659,68 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
       </ReAnimated.View>
 
       <View style={scrollAreaStyle}>
-      {/* File Tree or Shared Feed List */}
+      {/* File Tree, Timeline, or Shared Feed List */}
+      {!isFeedMode && libraryViewMode === 'timeline' ? (
+        <TimelineView<RemoteFile>
+          files={isFiltering ? filteredFiles : (timelineFiles.length > 0 ? timelineFiles : files)}
+          loading={timelineLoading}
+          refreshing={refreshing}
+          onRefresh={() => {
+            void onRefreshLibrary();
+            void loadTimelineFiles(true);
+          }}
+          paddingTop={containerPaddingTop + Spacing.two}
+          paddingBottom={BottomTabInset + insets.bottom + Spacing.six}
+          getCategory={getFileCategory}
+          getCategoryMeta={categoryMeta}
+          getThumbUrl={(file, cat) =>
+            (cat === 'image' || cat === 'video') && (serverConfig || Boolean(effectiveSharedSourceId && sourceMode === 'shared' && localDriveSourceId))
+              ? buildThumbnailUrl(serverConfig, file.path, sourceMode, sourceMode === 'shared' ? effectiveSharedSourceId : undefined)
+              : (file.uri || '')
+          }
+          selectedPaths={selectedPaths}
+          selectionMode={selectionMode}
+          onPressFile={(file, orderedFiles) => {
+            if (selectionMode) {
+              setSelectedPaths(prev => {
+                const next = new Set(prev);
+                if (next.has(file.path)) next.delete(file.path);
+                else next.add(file.path);
+                if (next.size === 0) setSelectionMode(false);
+                return next;
+              });
+            } else {
+              handlePreview(file, orderedFiles);
+            }
+          }}
+          onWarmFile={handleWarmPreview}
+          onLongPressFile={(file) => {
+            hapticLongPress();
+            setSelectionMode(true);
+            setSelectedPaths(prev => {
+              const next = new Set(prev);
+              next.add(file.path);
+              return next;
+            });
+          }}
+          onToggleMonthPaths={(paths) => {
+            setSelectedPaths(prev => {
+              const next = new Set(prev);
+              const allSelected = paths.length > 0 && paths.every(p => next.has(p));
+              if (allSelected) paths.forEach(p => next.delete(p));
+              else paths.forEach(p => next.add(p));
+              if (next.size === 0) setSelectionMode(false);
+              return next;
+            });
+          }}
+          onScroll={onListScroll}
+          onScrollEndDrag={onListScrollEndDrag}
+          onMomentumScrollEnd={onListMomentumScrollEnd}
+          colors={colors}
+          emptyTitle={isFiltering ? 'No matching files' : 'No files yet'}
+          emptySubtitle={isFiltering ? 'Try a different search query.' : 'Pull down to refresh your backup timeline.'}
+        />
+      ) : (
       <FlatList
         key={isFeedMode ? 'feed-list' : libraryViewMode === 'grid' ? 'library-grid' : 'library-list'}
         ref={listRef}
@@ -3908,6 +4047,7 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
           ) : null
         }
       />
+      )}
       </View>
 
       {/* Bottom Action Bar (Share & Download, or Remove & Delete when selected items are missing on disk) */}
@@ -4397,8 +4537,8 @@ const createStyles = (colors: AppColors) =>
     viewModeButton: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 4,
-      paddingHorizontal: 9,
+      gap: 3,
+      paddingHorizontal: 7,
       paddingVertical: 5,
       borderRadius: Radius.full,
       borderWidth: 1,
