@@ -330,16 +330,17 @@ def browse(folder_id: str, prefix: str = "", *, root_id: str | None = None) -> d
     return result
 
 
-def all_files(folder_id: str) -> list[dict]:
+def all_files(folder_id: str, *, root_id: str | None = None, base_path: str = "") -> list[dict]:
     output: list[dict] = []
-    pending = [(folder_id, "")]
+    cache_root_id = root_id or folder_id
+    pending = [(folder_id, base_path.replace("\\", "/").strip("/"))]
     while pending:
         current_id, parent_path = pending.pop()
         children = list_children(current_id)
         # The Reels catalog uses this same traversal to verify playback and
         # thumbnails. Remember every descendant against the shared root so
         # those requests do not need to crawl the Drive tree again.
-        _remember_descendants(folder_id, children)
+        _remember_descendants(cache_root_id, children)
         for item in children:
             name = display_name(item.get("name", "file"), item.get("mimeType"))
             rel = f"{parent_path}/{name}" if parent_path else name

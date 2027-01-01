@@ -203,6 +203,7 @@ export default function MemoriesScreen() {
   const [storyMuted, setStoryMuted] = useState<boolean>(false);
   const [flashbackMuted, setFlashbackMuted] = useState<boolean>(false);
   const [savingItem, setSavingItem] = useState<boolean>(false);
+  const [appActive, setAppActive] = useState<boolean>(AppState.currentState === 'active');
   const [shareVisible, setShareVisible] = useState(false);
   const [shareItem, setShareItem] = useState<MemoryItem | null>(null);
   // When sharing a full memory card (multiple files), shareItems overrides shareItem
@@ -440,7 +441,7 @@ export default function MemoriesScreen() {
   }, [activeItemIdx]);
 
   useEffect(() => {
-    if (activeDayIdx === null || !currentItem || isPaused || shareVisible) {
+    if (activeDayIdx === null || !currentItem || isPaused || shareVisible || savingItem || !appActive) {
       if (photoTimerRef.current) clearInterval(photoTimerRef.current);
       return;
     }
@@ -466,7 +467,7 @@ export default function MemoriesScreen() {
     return () => {
       if (photoTimerRef.current) clearInterval(photoTimerRef.current);
     };
-  }, [activeDayIdx, activeItemIdx, currentItem, isPaused, shareVisible, advanceItem]);
+  }, [activeDayIdx, activeItemIdx, currentItem, isPaused, shareVisible, savingItem, appActive, advanceItem]);
 
   const openFlashback = useCallback(async (prefetched?: FlashbackItem | null) => {
     setFlashbackVisible(true);
@@ -880,12 +881,19 @@ export default function MemoriesScreen() {
   useEffect(() => {
     const sub = AppState.addEventListener('change', (state) => {
       if (state !== 'active') {
-        stopAllPlayback();
+        // Pause playback instead of dismissing open memory/flashback/rewind modals:
+        // Android permission/save dialogs and pulling down the notification shade
+        // briefly move AppState to 'inactive'/'background' and must not kick the
+        // user out of their current memory card (e.g. card 56 of a day story).
+        // Using appActive avoids leaving the manual "Paused" pill stuck on return.
+        setAppActive(false);
         return;
       }
+      setAppActive(true);
       const today = localTodayStr();
       // Calendar day rolled over while backgrounded — clear stale "Today" and refetch.
       if (today !== calendarDayKey) {
+        stopAllPlayback();
         setData(null);
         setLoading(true);
         setError(null);
@@ -1010,7 +1018,8 @@ export default function MemoriesScreen() {
       }
 
       const cacheDir = FileSystem.cacheDirectory || FileSystem.documentDirectory || '';
-      tmpUri = `${cacheDir}memory_save_${Date.now()}_${displayName}`;
+      const safeName = displayName.replace(/[^a-zA-Z0-9._-]/g, '_');
+      tmpUri = `${cacheDir}memory_save_${Date.now()}_${safeName}`;
       const onProg = (written: number, totalBytes: number) => {
         updateDownloadProgress(progressId, {
           current: 0,
@@ -1677,7 +1686,7 @@ export default function MemoriesScreen() {
                   {currentItem.is_video ? (
                     <StoryVideoPlayer
                       uri={getMediaUrl(currentItem)}
-                      isPaused={isPaused || shareVisible}
+                      isPaused={isPaused || shareVisible || savingItem || !appActive}
                       muted={storyMuted}
                       onEnded={advanceItem}
                       onProgressRatio={setProgressRatio}
@@ -1859,7 +1868,7 @@ export default function MemoriesScreen() {
                     {flashbackItem.is_video ? (
                       <StoryVideoPlayer
                         uri={getMediaUrl(flashbackItem)}
-                        isPaused={shareVisible}
+                        isPaused={shareVisible || flashbackSaving || !appActive}
                         muted={flashbackMuted}
                         onEnded={() => {}}
                         onProgressRatio={() => {}}
@@ -2003,6 +2012,7 @@ export default function MemoriesScreen() {
           {rewindStatus === 'ready' && serverConfig && rewindYear ? (
             <RewindVideoPlayer
               uri={buildRewindReelStreamUrl(serverConfig, rewindYear, rewindMonth ?? undefined)}
+              forcePaused={shareVisible || rewindSaving || !appActive}
               styles={styles}
             />
           ) : (
@@ -2470,7 +2480,7 @@ function NativeStoryVideoPlayer({
   );
 }
 
-function RewindVideoPlayer({ uri, styles }: { uri: string; styles: any }) {
+function RewindVideoPlayer({ uri, forcePaused = false, styles }: { uri: string; forcePaused?: boolean; styles: any }) {
   if (!expoVideoModule) {
     return (
       <View style={styles.videoFallbackContainer}>
@@ -2479,21 +2489,24 @@ function RewindVideoPlayer({ uri, styles }: { uri: string; styles: any }) {
       </View>
     );
   }
-  return <NativeRewindVideoPlayer uri={uri} videoModule={expoVideoModule} styles={styles} />;
+  return <NativeRewindVideoPlayer uri={uri} forcePaused={forcePaused} videoModule={expoVideoModule} styles={styles} />;
 }
 
 function NativeRewindVideoPlayer({
   uri,
+  forcePaused = false,
   videoModule,
   styles,
 }: {
   uri: string;
+  forcePaused?: boolean;
   videoModule: ExpoVideoModule;
   styles: any;
 }) {
   const [paused, setPaused] = useState(false);
   const [muted, setMuted] = useState(false);
   const [rewindProgress, setRewindProgress] = useState(0);
+  const effectivePaused = paused || forcePaused;
   const source = useMemo<VideoSource>(() => ({ uri, useCaching: true, contentType: 'progressive' }), [uri]);
   const player = videoModule.useVideoPlayer(source, p => {
     p.loop = true;
@@ -2503,7 +2516,15 @@ function NativeRewindVideoPlayer({
   });
 
   useEffect(() => {
-    if (paused) return;
+    if (effectivePaused) {
+      safeMediaCall(() => player.pause());
+    } else {
+      safeMediaCall(() => player.play());
+    }
+  }, [effectivePaused, player]);
+
+  useEffect(() => {
+    if (effectivePaused) return;
     const timer = setInterval(() => {
       try {
         const dur = Number(player.duration || 0);
@@ -2512,7 +2533,7 @@ function NativeRewindVideoPlayer({
       } catch {}
     }, 250);
     return () => clearInterval(timer);
-  }, [paused, player]);
+  }, [effectivePaused, player]);
 
   useEffect(() => () => {
     try { player.pause(); } catch {}

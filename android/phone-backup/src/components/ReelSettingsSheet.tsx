@@ -26,6 +26,7 @@ export type ReelSettingsTarget = {
   download_url?: string | null;
   uri?: string | null;
   is_local_drive?: boolean;
+  source_key?: string | null;
 };
 
 const SPEED_OPTIONS = [0.75, 1.0, 1.25, 1.5, 2.0] as const;
@@ -163,7 +164,10 @@ export function ReelSettingsSheet({
           bytesTotal: 100,
           message: 'Saving reel',
         });
-      }, sourceUrl);
+      }, sourceUrl, {
+        isLocalDrive: Boolean(item.is_local_drive),
+        sourceKey: item.source_key || '',
+      });
       setSaveSuccess(true);
       hapticSuccess();
       finishDownloadProgress(progressId, {

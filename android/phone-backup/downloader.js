@@ -426,7 +426,7 @@ export async function getConfig() {
 export function buildPreviewUrl(config, relativePath, sourceMode, sourceId) {
   if (sourceMode === 'shared' && isLocalDriveSource(sourceId)) {
     const fileId = String(relativePath).split('/')[0];
-    return `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media&key=${encodeURIComponent(DRIVE_API_KEY)}`;
+    return `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media&supportsAllDrives=true&key=${encodeURIComponent(DRIVE_API_KEY)}`;
   }
   if (!config || !config.ip || !config.port) return '';
   const host = formatHostForUrl(config.ip);
@@ -439,7 +439,7 @@ export function buildPreviewUrl(config, relativePath, sourceMode, sourceId) {
 export function buildVideoPreviewUrl(config, relativePath, sourceMode, sourceId) {
   if (sourceMode === 'shared' && isLocalDriveSource(sourceId)) {
     const fileId = String(relativePath).split('/')[0];
-    return `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media&key=${encodeURIComponent(DRIVE_API_KEY)}`;
+    return `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media&supportsAllDrives=true&key=${encodeURIComponent(DRIVE_API_KEY)}`;
   }
   if (!config || !config.ip || !config.port) return '';
   const host = formatHostForUrl(config.ip);
@@ -707,19 +707,99 @@ function isLocalDriveSource(sourceId) {
   return String(sourceId || '').startsWith('local_drive_');
 }
 
-async function driveContentUrl(fileId) {
+function isGoogleDriveUrl(url) {
+  if (!url || typeof url !== 'string') return false;
+  return /^https:\/\/(?:www\.googleapis\.com\/drive\/v3\/files\/|drive\.google\.com\/|docs\.google\.com\/)/i.test(url);
+}
+
+function extractDriveFileId(sourceUrl, relativePath) {
+  if (typeof sourceUrl === 'string' && sourceUrl) {
+    const apiMatch = sourceUrl.match(/googleapis\.com\/drive\/v3\/files\/([A-Za-z0-9_-]+)/i);
+    if (apiMatch) return apiMatch[1];
+    const queryMatch = sourceUrl.match(/[?&]id=([A-Za-z0-9_-]+)/i);
+    if (queryMatch) return queryMatch[1];
+  }
+  const firstSegment = String(relativePath || '').replace(/\\/g, '/').replace(/^\/+/, '').split('/')[0];
+  if (/^[A-Za-z0-9_-]{10,}$/.test(firstSegment)) return firstSegment;
+  return '';
+}
+
+async function driveContentUrls(fileId) {
+  const key = await getDriveApiKey();
   const metadata = await driveRequest(`files/${encodeURIComponent(fileId)}`, {
     fields: 'mimeType,webContentLink,exportLinks', supportsAllDrives: 'true',
   });
+  const candidates = [];
+  const push = (url) => {
+    if (url && !candidates.includes(url)) candidates.push(url);
+  };
   const exportFormat = DRIVE_EXPORT_FORMATS[metadata.mimeType];
   if (exportFormat) {
-    if (metadata.exportLinks?.[exportFormat[0]]) return metadata.exportLinks[exportFormat[0]];
-    const key = await getDriveApiKey();
-    return `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}/export?mimeType=${encodeURIComponent(exportFormat[0])}&key=${encodeURIComponent(key)}`;
+    push(metadata.exportLinks?.[exportFormat[0]]);
+    if (key) {
+      push(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}/export?mimeType=${encodeURIComponent(exportFormat[0])}&key=${encodeURIComponent(key)}`);
+    }
+    return candidates;
   }
-  if (metadata.webContentLink) return metadata.webContentLink;
-  const key = await getDriveApiKey();
-  return `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media&key=${encodeURIComponent(key)}`;
+  if (key) {
+    push(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media&supportsAllDrives=true&key=${encodeURIComponent(key)}`);
+  }
+  push(metadata.webContentLink);
+  return candidates;
+}
+
+async function driveContentUrl(fileId) {
+  const urls = await driveContentUrls(fileId);
+  if (!urls.length) throw new Error('Could not resolve a Google Drive download URL.');
+  return urls[0];
+}
+
+async function downloadDriveFileById(fileId, destUri, onProgress, fallbackUrl = null) {
+  const candidates = [];
+  const push = (url) => {
+    if (url && !candidates.includes(url)) candidates.push(url);
+  };
+  let metadataError = null;
+  try {
+    const urls = await driveContentUrls(fileId);
+    for (const url of urls) push(url);
+  } catch (err) {
+    metadataError = err;
+  }
+  const key = await getDriveApiKey().catch(() => '');
+  if (key) {
+    push(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media&supportsAllDrives=true&key=${encodeURIComponent(key)}`);
+  }
+  if (fallbackUrl && isGoogleDriveUrl(fallbackUrl)) {
+    push(fallbackUrl);
+  }
+  if (!candidates.length) {
+    throw metadataError || new Error('Google Drive download URL is unavailable.');
+  }
+  let lastError = null;
+  for (const url of candidates) {
+    try {
+      const result = await FileSystem.createDownloadResumable(url, destUri, {}, progress => {
+        onProgress?.(progress.totalBytesWritten, progress.totalBytesExpectedToWrite);
+      }).downloadAsync();
+      if (!result || result.status < 200 || result.status >= 300) {
+        await FileSystem.deleteAsync(destUri, { idempotent: true }).catch(() => undefined);
+        lastError = new Error(`Google Drive download failed (${result?.status || 'unknown'}).`);
+        continue;
+      }
+      const contentType = String(result.headers?.['Content-Type'] || result.headers?.['content-type'] || result.mimeType || '').toLowerCase();
+      if (contentType.startsWith('text/html') && !/\.html?$/i.test(String(destUri || ''))) {
+        await FileSystem.deleteAsync(destUri, { idempotent: true }).catch(() => undefined);
+        lastError = new Error('Google Drive returned a confirmation page instead of the file.');
+        continue;
+      }
+      return result;
+    } catch (err) {
+      await FileSystem.deleteAsync(destUri, { idempotent: true }).catch(() => undefined);
+      lastError = err;
+    }
+  }
+  throw lastError || metadataError || new Error('Google Drive download failed.');
 }
 
 function driveFilePath(item, parentPath = '') {
@@ -738,9 +818,9 @@ function driveTimestamp(value) {
   return Number.isFinite(parsed) ? Math.floor(parsed / 1000) : 0;
 }
 
-async function driveFilesForFolder(folderId) {
+async function driveFilesForFolder(folderId, basePath = '') {
   const result = [];
-  const queue = [{ id: folderId, parentPath: '' }];
+  const queue = [{ id: folderId, parentPath: String(basePath || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '') }];
   while (queue.length) {
     const { id: current, parentPath } = queue.pop();
     const children = await listDriveChildren(current);
@@ -764,8 +844,13 @@ async function driveFilesForFolder(folderId) {
 
 export async function listSharedFiles(sourceId, prefix = '') {
   if (isLocalDriveSource(sourceId)) {
-    const folderId = prefix ? prefix.split('/')[0] : sourceId.slice('local_drive_'.length);
-    return driveFilesForFolder(folderId);
+    const normPrefix = String(prefix || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+    const slashIdx = normPrefix.indexOf('/');
+    const folderId = normPrefix
+      ? (slashIdx >= 0 ? normPrefix.slice(0, slashIdx) : normPrefix)
+      : sourceId.slice('local_drive_'.length);
+    const basePath = slashIdx >= 0 ? normPrefix.slice(slashIdx + 1) : '';
+    return driveFilesForFolder(folderId, basePath);
   }
   const query = prefix ? `&prefix=${encodeURIComponent(prefix)}` : '';
   const data = await fetchJsonWithMeshRetry(async () => {
@@ -973,9 +1058,9 @@ export async function downloadFile(relativePath, destUri, onProgress) {
   });
 }
 
-function localDriveVideoUrl(file) {
+function localDriveVideoUrl(file, apiKeyOverride = '') {
   if (file.web_content_link) return file.web_content_link;
-  const apiKey = DRIVE_API_KEY;
+  const apiKey = apiKeyOverride || DRIVE_API_KEY;
   return `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(file.drive_id)}?alt=media&supportsAllDrives=true&key=${encodeURIComponent(apiKey)}`;
 }
 
@@ -994,6 +1079,7 @@ async function getLocalDriveVideoReels() {
   if (_localDriveReelCache.key === cacheKey && _localDriveReelCache.expiresAt > Date.now()) {
     return _localDriveReelCache.reels;
   }
+  const apiKey = await getDriveApiKey();
   const folders = await Promise.all(sources.map(async source => {
     try {
       const files = await driveFilesForFolder(source.folderId);
@@ -1001,7 +1087,7 @@ async function getLocalDriveVideoReels() {
         .filter(file => String(file.mime_type || '').toLowerCase().startsWith('video/') || /\.(mp4|mov|avi|mkv|webm|3gp|m4v|wmv)$/i.test(file.name || file.path))
         .map(file => {
           const identity = `${source.folderId}:${file.drive_id}`;
-          const uri = localDriveVideoUrl(file);
+          const uri = localDriveVideoUrl(file, apiKey);
           return {
             reel_id: `local-drive:${identity}`,
             share_id: localDriveReelId(identity),
@@ -1097,12 +1183,7 @@ export async function getFilePreviewUrl(relativePath) {
 export async function downloadSharedFile(sourceId, relativePath, destUri, onProgress) {
   if (isLocalDriveSource(sourceId)) {
     const fileId = String(relativePath).split('/')[0];
-    const url = await driveContentUrl(fileId);
-    const result = await FileSystem.createDownloadResumable(url, destUri, {}, progress => {
-      onProgress?.(progress.totalBytesWritten, progress.totalBytesExpectedToWrite);
-    }).downloadAsync();
-    if (!result || result.status < 200 || result.status >= 300) throw new Error(`Google Drive download failed (${result?.status || 'unknown'}).`);
-    return result;
+    return downloadDriveFileById(fileId, destUri, onProgress);
   }
   return withDownloadMeshRetry(async () => {
     const { ip, port, key, deviceId } = await getConfig();
@@ -3743,7 +3824,7 @@ export async function getLibraryReels(source, offset = 0, limit = 30, seed = 0) 
  * @param {(progress: number) => void} [onProgress]
  * @param {string|null} [sourceUrl]
  */
-export async function saveReelToDevice(shareId, relativePath, onProgress, sourceUrl = null) {
+export async function saveReelToDevice(shareId, relativePath, onProgress, sourceUrl = null, options = {}) {
   const { status } = await MediaLibrary.requestPermissionsAsync();
   if (status !== 'granted') {
     throw new Error('Media permission denied. Enable photo/video access in device settings.');
@@ -3768,7 +3849,16 @@ export async function saveReelToDevice(shareId, relativePath, onProgress, source
     return true;
   }
 
-  const ext = (relativePath || '').split('.').pop()?.toLowerCase() || 'mp4';
+  const sourceKey = String(options?.sourceKey || '');
+  const isDriveHint = Boolean(
+    options?.isLocalDrive ||
+    isLocalDriveSource(sourceKey) ||
+    sourceKey.startsWith('drive_') ||
+    isGoogleDriveUrl(sourceUrl)
+  );
+  const driveFileId = isDriveHint ? extractDriveFileId(sourceUrl, relativePath) : '';
+
+  const ext = (relativePath || '').split('.').pop()?.toLowerCase().replace(/[^a-z0-9]/g, '') || 'mp4';
   const filename = `reel_${shareId}_${Date.now()}.${ext}`;
   const tmpUri = `${FileSystem.cacheDirectory}${filename}`;
 
@@ -3776,11 +3866,28 @@ export async function saveReelToDevice(shareId, relativePath, onProgress, source
     const progress = (written, total) => {
       if (total > 0) onProgress?.(written / total);
     };
-    const result = sourceUrl
-      ? await FileSystem.createDownloadResumable(sourceUrl, tmpUri, {}, ({ totalBytesWritten, totalBytesExpectedToWrite }) => {
-        progress(totalBytesWritten, totalBytesExpectedToWrite);
-      }).downloadAsync()
-      : await downloadShareFile(shareId, tmpUri, progress);
+    let result = null;
+    if (driveFileId && (!isServer || options?.isLocalDrive || isGoogleDriveUrl(sourceUrl))) {
+      result = await downloadDriveFileById(driveFileId, tmpUri, progress, sourceUrl);
+    } else if (sourceUrl) {
+      try {
+        result = await FileSystem.createDownloadResumable(sourceUrl, tmpUri, {}, ({ totalBytesWritten, totalBytesExpectedToWrite }) => {
+          progress(totalBytesWritten, totalBytesExpectedToWrite);
+        }).downloadAsync();
+        if (result && result.status >= 400) {
+          throw new Error(`Download failed with server status ${result.status}`);
+        }
+      } catch (err) {
+        if (driveFileId) {
+          await FileSystem.deleteAsync(tmpUri, { idempotent: true }).catch(() => {});
+          result = await downloadDriveFileById(driveFileId, tmpUri, progress);
+        } else {
+          throw err;
+        }
+      }
+    } else {
+      result = await downloadShareFile(shareId, tmpUri, progress);
+    }
     if (result && result.status >= 400) {
       throw new Error(`Download failed with server status ${result.status}`);
     }

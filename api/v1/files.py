@@ -638,12 +638,18 @@ async def list_shared_files(
     if _drive_source(entry):
         try:
             root_id = entry.get("drive_folder_id") or folder_id_from_link(entry.get("path", ""))
-            folder_id = prefix.split("/", 1)[0] if prefix else root_id
+            norm_prefix = prefix.replace("\\", "/").strip("/")
+            if norm_prefix:
+                folder_id, _, base_path = norm_prefix.partition("/")
+            else:
+                folder_id, base_path = root_id, ""
             if folder_id != root_id:
                 nested = await asyncio.to_thread(drive_ensure_descendant, root_id, folder_id)
                 if nested.get("mimeType") != "application/vnd.google-apps.folder":
                     raise GoogleDriveError("Invalid Google Drive folder path.")
-            files = await asyncio.to_thread(drive_all_files, folder_id)
+            files = await asyncio.to_thread(
+                drive_all_files, folder_id, root_id=root_id, base_path=base_path
+            )
         except GoogleDriveError as exc:
             raise HTTPException(status_code=502, detail=str(exc)) from exc
         return {"files": files, "source_id": source_id, "label": entry.get("label")}

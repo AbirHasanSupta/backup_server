@@ -729,7 +729,10 @@ export default function ReelsScreen() {
           bytesTotal: 100,
           message: 'Saving reel',
         });
-      }, sourceUrl);
+      }, sourceUrl, {
+        isLocalDrive: Boolean(item.is_local_drive),
+        sourceKey: (item as any).source_key || '',
+      });
       hapticSuccess();
       finishDownloadProgress(progressId, {
         status: 'success',

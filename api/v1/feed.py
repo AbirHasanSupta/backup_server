@@ -80,7 +80,7 @@ def _schedule_feed_thumbnail_warm(posts: list[dict], *, offset: int = 0, limit: 
             for sid in share_ids:
                 try:
                     share = social_repo.get_device_share_by_id(sid)
-                    if not share:
+                    if not share or _library_drive_source(share):
                         continue
                     path = _resolve_share_path(share)
                     if path and os.path.isfile(path):
@@ -227,12 +227,20 @@ def _resolve_share_path(share: dict) -> str:
 
 
 def _library_drive_source(share: dict) -> dict | None:
-    if share.get("source_type") != "reel_shared" or not share.get("is_library_reel"):
+    if share.get("source_type") not in ("shared", "reel_shared"):
         return None
+    source_key = str(share.get("source_key") or "")
+    local_folder_id = (
+        source_key[len("local_drive_"):]
+        if source_key.startswith("local_drive_")
+        else None
+    )
     for entry in get_shared_dirs():
-        if entry.get("id") == share.get("source_key") and (
-            entry.get("type") == "google_drive" or entry.get("kind") == "google_drive"
-        ):
+        if entry.get("type") != "google_drive" and entry.get("kind") != "google_drive":
+            continue
+        if entry.get("id") == source_key:
+            return entry
+        if local_folder_id and entry.get("drive_folder_id") == local_folder_id:
             return entry
     return None
 
@@ -254,18 +262,19 @@ async def _library_drive_metadata(share: dict) -> tuple[str, dict] | None:
         raise
     except Exception as exc:
         raise HTTPException(status_code=404, detail="Google Drive file is not available") from exc
-    video_extensions = {".mp4", ".mov", ".avi", ".mkv", ".webm", ".3gp", ".m4v", ".wmv"}
-    filename = relative_path.split("/", 1)[-1]
-    mime_type = str(metadata.get("mimeType") or "").lower()
-    is_video = (
-        mime_type.startswith("video/")
-        or (
-            mime_type in ("", "application/octet-stream", "binary/octet-stream")
-            and os.path.splitext(filename)[1].lower() in video_extensions
+    if share.get("is_library_reel"):
+        video_extensions = {".mp4", ".mov", ".avi", ".mkv", ".webm", ".3gp", ".m4v", ".wmv"}
+        filename = relative_path.split("/", 1)[-1]
+        mime_type = str(metadata.get("mimeType") or "").lower()
+        is_video = (
+            mime_type.startswith("video/")
+            or (
+                mime_type in ("", "application/octet-stream", "binary/octet-stream")
+                and os.path.splitext(filename)[1].lower() in video_extensions
+            )
         )
-    )
-    if not is_video:
-        raise HTTPException(status_code=404, detail="Google Drive video is not available")
+        if not is_video:
+            raise HTTPException(status_code=404, detail="Google Drive video is not available")
     return file_id, metadata
 
 
@@ -927,8 +936,28 @@ async def preview_share_item(
     share = _authorize_share_access(share_id, device_id)
     drive_file = await _library_drive_metadata(share)
     if drive_file:
-        from api.v1.files import _drive_media_response
+        import re
+        from api.v1.files import _drive_media_response, _fetch_drive_thumbnail
         file_id, metadata = drive_file
+        mime = str(metadata.get("mimeType") or "").lower()
+        rel_path = str(share.get("relative_path") or "").lower()
+        if (
+            mime in ("image/heic", "image/heif", "image/tiff", "image/x-tiff")
+            or rel_path.endswith((".heic", ".heif", ".tif", ".tiff"))
+        ):
+            thumbnail_url = metadata.get("thumbnailLink")
+            if thumbnail_url:
+                candidates = [re.sub(r"=s\d+$", "=s2048", thumbnail_url), thumbnail_url]
+                for candidate in candidates:
+                    try:
+                        content, media_type = await asyncio.to_thread(_fetch_drive_thumbnail, candidate)
+                        if content and str(media_type or "").lower().startswith("image/"):
+                            return StreamingResponse(
+                                iter([content]), media_type=media_type,
+                                headers={"Cache-Control": "private, max-age=3600"},
+                            )
+                    except Exception:
+                        continue
         return await asyncio.to_thread(_drive_media_response, file_id, request, metadata)
     path = _resolve_share_path(share)
     if not os.path.isfile(path):
@@ -949,19 +978,34 @@ async def thumbnail_share_item(
     share = _authorize_share_access(share_id, device_id)
     drive_file = await _library_drive_metadata(share)
     if drive_file:
-        from api.v1.files import _fetch_drive_thumbnail
-        _, metadata = drive_file
+        import re
+        import urllib.parse
+        from api.v1.files import _drive_media_response, _fetch_drive_thumbnail
+        file_id, metadata = drive_file
+        mime = str(metadata.get("mimeType") or "").lower()
         thumbnail_url = metadata.get("thumbnailLink")
-        if not thumbnail_url:
-            raise HTTPException(status_code=404, detail="Thumbnail is not available")
-        try:
-            content, media_type = await asyncio.to_thread(_fetch_drive_thumbnail, thumbnail_url)
-        except Exception as exc:
-            raise HTTPException(status_code=404, detail="Google Drive thumbnail is not available") from exc
-        return StreamingResponse(
-            iter([content]), media_type=media_type,
-            headers={"Cache-Control": "private, max-age=3600"},
+        candidates: list[str] = []
+        if thumbnail_url:
+            sized = re.sub(r"=s\d+$", "=s800", thumbnail_url)
+            if sized != thumbnail_url:
+                candidates.append(sized)
+            candidates.append(thumbnail_url)
+        candidates.append(
+            f"https://drive.google.com/thumbnail?id={urllib.parse.quote(file_id, safe='')}&sz=w800"
         )
+        for candidate in candidates:
+            try:
+                content, media_type = await asyncio.to_thread(_fetch_drive_thumbnail, candidate)
+                if content and str(media_type or "").lower().startswith("image/"):
+                    return StreamingResponse(
+                        iter([content]), media_type=media_type,
+                        headers={"Cache-Control": "private, max-age=3600"},
+                    )
+            except Exception:
+                continue
+        if mime.startswith("image/"):
+            return await asyncio.to_thread(_drive_media_response, file_id, request=Request({"type": "http", "method": "GET", "path": "/", "headers": []}), metadata=metadata)
+        raise HTTPException(status_code=404, detail="Google Drive thumbnail is not available")
     path = _resolve_share_path(share)
     if not os.path.isfile(path):
         raise HTTPException(status_code=404, detail="File not found")

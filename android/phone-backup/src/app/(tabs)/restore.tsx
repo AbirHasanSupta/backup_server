@@ -68,6 +68,7 @@ import {
   downloadFile,
   listSharedSources,
   getLocalDriveSharedSources,
+  getGoogleDriveApiKey,
   addGoogleDriveSource,
   removeGoogleDriveSource,
   downloadSharedFile,
@@ -319,7 +320,13 @@ function mergeTreeRoots(oldTree: TreeNode | null, newRoot: TreeNode): TreeNode {
         children: mergedSub.children,
         fileCount: oldChild.fileCount || newChild.fileCount,
         totalSize: oldChild.totalSize || newChild.totalSize,
-        filePaths: oldChild.filePaths || newChild.filePaths,
+        filePaths: oldChild.filePaths?.length ? oldChild.filePaths : newChild.filePaths,
+      };
+    }
+    if (oldChild.filePaths?.length) {
+      return {
+        ...newChild,
+        filePaths: oldChild.filePaths,
       };
     }
     return newChild;
@@ -335,6 +342,18 @@ function replaceNodeChildren(node: TreeNode, targetKey: string, children: TreeNo
   if (node.key === targetKey) return { ...node, children, loaded: true, loading: false };
   if (!node.children.length) return node;
   return { ...node, children: node.children.map(c => replaceNodeChildren(c, targetKey, children)) };
+}
+
+function setNodeFilePaths(node: TreeNode, targetKey: string, filePaths: string[]): TreeNode {
+  if (node.key === targetKey) return { ...node, filePaths };
+  if (!node.children.length) return node;
+  return { ...node, children: node.children.map(c => setNodeFilePaths(c, targetKey, filePaths)) };
+}
+
+function driveDisplayPath(rawPath: string): string {
+  const normalized = rawPath.replace(/\\/g, '/').replace(/^\/+/, '');
+  const slashIdx = normalized.indexOf('/');
+  return slashIdx >= 0 ? normalized.slice(slashIdx + 1) : '';
 }
 
 function markNodeLoading(node: TreeNode, targetKey: string, loading: boolean): TreeNode {
@@ -371,7 +390,7 @@ function isSubtreeFullyLoaded(node: TreeNode): boolean {
   return node.children.every(isSubtreeFullyLoaded);
 }
 
-function folderSelectionState(node: TreeNode, selectedPaths: Set<string>): 'none' | 'partial' | 'all' {
+function folderSelectionState(node: TreeNode, selectedPaths: Set<string>, isDrive = false): 'none' | 'partial' | 'all' {
   if (selectedPaths.size === 0) return 'none';
   if (isSubtreeFullyLoaded(node)) {
     const loadedPaths = collectSubtreePaths(node);
@@ -383,6 +402,48 @@ function folderSelectionState(node: TreeNode, selectedPaths: Set<string>): 'none
     if (selected === 0) return 'none';
     if (selected === loadedPaths.length) return 'all';
     return 'partial';
+  }
+  if (isDrive) {
+    if (node.filePaths && node.filePaths.length > 0) {
+      let selected = 0;
+      for (const p of node.filePaths) {
+        if (selectedPaths.has(p)) selected++;
+      }
+      if (selected === 0) return 'none';
+      if (selected === node.filePaths.length) return 'all';
+      return 'partial';
+    }
+    if (node.loaded && node.children.length > 0) {
+      let anySelected = false;
+      let anyUnselected = false;
+      for (const child of node.children) {
+        const st = child.isFolder
+          ? folderSelectionState(child, selectedPaths, true)
+          : (selectedPaths.has(child.key) ? 'all' : 'none');
+        if (st === 'all') {
+          anySelected = true;
+        } else if (st === 'partial') {
+          anySelected = true;
+          anyUnselected = true;
+        } else {
+          anyUnselected = true;
+        }
+        if (anySelected && anyUnselected) return 'partial';
+      }
+      return anySelected ? 'all' : 'none';
+    }
+    const relPrefix = driveDisplayPath(node.key);
+    if (relPrefix) {
+      const normalizedPrefix = relPrefix.endsWith('/') ? relPrefix : `${relPrefix}/`;
+      let matching = 0;
+      for (const p of selectedPaths) {
+        const fileRel = driveDisplayPath(p);
+        if (fileRel.startsWith(normalizedPrefix)) matching++;
+      }
+      if (matching === 0) return 'none';
+      if ((node.fileCount > 0 && matching >= node.fileCount) || (node.fileCount <= 0 && matching > 0)) return 'all';
+      return 'partial';
+    }
   }
   const prefix = node.key.endsWith('/') ? node.key : `${node.key}/`;
   let matching = 0;
@@ -975,6 +1036,24 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
   // True offline only — "checking" stays fully interactive like before.
   const isOffline = serverStatus === 'disconnected' || serverStatus === 'unknown';
   const isLocalDriveSelection = sourceMode === 'shared' && String(selectedSourceId || '').startsWith('local_drive_');
+  const isSelectedSourceDrive = useMemo(() => {
+    if (sourceMode !== 'shared' || !selectedSourceId) return false;
+    if (selectedSourceId.startsWith('local_drive_') || selectedSourceId.startsWith('drive_')) return true;
+    const src = sharedSources.find(s => s.id === selectedSourceId);
+    return Boolean(src && (src.local || src.drive_folder_id || src.type === 'google_drive' || src.type === 'drive'));
+  }, [sourceMode, selectedSourceId, sharedSources]);
+  const localDriveSourceId = useMemo(() => {
+    if (!isSelectedSourceDrive || !selectedSourceId) return null;
+    if (selectedSourceId.startsWith('local_drive_')) return selectedSourceId;
+    const src = sharedSources.find(s => s.id === selectedSourceId);
+    if (src?.drive_folder_id) return `local_drive_${src.drive_folder_id}`;
+    if (selectedSourceId.startsWith('drive_')) return `local_drive_${selectedSourceId.slice('drive_'.length)}`;
+    return null;
+  }, [isSelectedSourceDrive, selectedSourceId, sharedSources]);
+  const getFolderSelectionState = useCallback(
+    (node: TreeNode, sel: Set<string>) => folderSelectionState(node, sel, isSelectedSourceDrive),
+    [isSelectedSourceDrive],
+  );
 
   const isPhoneBackupMode = !isFeedMode && sourceMode === 'phone';
 
@@ -2144,12 +2223,14 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
         });
       }
       if (fetched.length > 0) {
+        const fetchedPaths = fetched.map(f => f.path);
         setFiles(prev => {
           const existing = new Set(prev.map(f => f.path));
           const toAdd = fetched.filter(f => !existing.has(f.path));
           return toAdd.length ? [...prev, ...toAdd] : prev;
         });
-        return { files: fetched, paths: fetched.map(f => f.path) };
+        setTree(prev => prev ? setNodeFilePaths(prev, node.key, fetchedPaths) : prev);
+        return { files: fetched, paths: fetchedPaths };
       }
     } catch (e) {
       console.warn('Failed to fetch folder files for selection:', e);
@@ -2300,8 +2381,9 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
       return;
     }
     const hasOnlyLocalFiles = entries.every(entry => Boolean(entry.file?.uri));
-    const isDriveSource = !isPost && sourceMode === 'shared' && String(selectedSourceId || '').startsWith('local_drive_');
-    if (!hasOnlyLocalFiles && !isDriveSource && (serverStatusRef.current === 'disconnected' || serverStatusRef.current === 'unknown')) {
+    const isDriveSource = !isPost && sourceMode === 'shared' && Boolean(localDriveSourceId);
+    const serverCurrentlyOffline = serverStatusRef.current === 'disconnected' || serverStatusRef.current === 'unknown';
+    if (!hasOnlyLocalFiles && !isDriveSource && serverCurrentlyOffline) {
       const reachableNow = await checkServerReachable({ timeoutMs: 2000 }).catch(() => false);
       if (!restoreMountedRef.current || downloadActiveRef.current) return;
       if (reachableNow) {
@@ -2359,8 +2441,12 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
         const displayName = path.split(/[/\\]/).pop() ?? path;
         const knownSize = fileInfo?.size || 0;
         const safePath = sanitizeRelativePath(path);
-        const isDriveFile = !isPost && (String(selectedSourceId || '').startsWith('local_drive_') || sharedSources.some(s => s.id === selectedSourceId && s.type === 'google_drive'));
-        const downloadSourceId = isPost ? fileInfo?.source_id : (sourceMode === 'shared' ? selectedSourceId : null);
+        const isDriveFile = !isPost && (isSelectedSourceDrive || String(selectedSourceId || '').startsWith('local_drive_') || sharedSources.some(s => s.id === selectedSourceId && s.type === 'google_drive'));
+        const downloadSourceId = isPost
+          ? fileInfo?.source_id
+          : (sourceMode === 'shared'
+            ? (serverCurrentlyOffline && localDriveSourceId ? localDriveSourceId : selectedSourceId)
+            : null);
         const relativePath = isDriveFile ? safePath.split('/').slice(1).join('/') : safePath;
         const postFolder = isPost ? `PostDownloads/${String(fileInfo?.share_id ?? completed).replace(/[^a-zA-Z0-9_-]/g, '_')}/` : '';
         const localPath = `${postFolder}${relativePath}`;
@@ -2526,7 +2612,7 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
         setIsDownloading(false);
       }
     }
-  }, [filesByPath, isFeedMode, sourceMode, selectedSourceId, sharedSources, showToast]);
+  }, [filesByPath, isFeedMode, sourceMode, selectedSourceId, sharedSources, isSelectedSourceDrive, localDriveSourceId, showToast]);
 
   const handleDownloadSingle = useCallback((file: RemoteFile) => {
     hapticLight();
@@ -2661,25 +2747,60 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
 
     const cfg = serverConfig || await getConfig().catch(() => null);
     const isShared = sourceMode === 'shared';
+    const isAnyLocalDrive = isShared && selectedVideoFiles.some(file => {
+      const sk = file.source_id ?? selectedSourceId ?? '';
+      return sk.startsWith('local_drive_') || (isOffline && (sk.startsWith('drive_') || Boolean(localDriveSourceId)));
+    });
+    if (isAnyLocalDrive) {
+      await getGoogleDriveApiKey().catch(() => '');
+    }
     const reelsToPlay: ReelItem[] = selectedVideoFiles.map((file, idx) => {
-      const sourceKey = isShared ? (file.source_id ?? selectedSourceId ?? '') : (cfg?.deviceId || '');
+      const rawSourceKey = isShared ? (file.source_id ?? selectedSourceId ?? '') : (cfg?.deviceId || '');
+      const sourceEntry = isShared ? sharedSources.find(s => s.id === rawSourceKey) : null;
+      const isDriveEntry = Boolean(
+        isShared && (
+          rawSourceKey.startsWith('local_drive_') ||
+          rawSourceKey.startsWith('drive_') ||
+          sourceEntry?.local ||
+          sourceEntry?.drive_folder_id ||
+          sourceEntry?.type === 'google_drive' ||
+          sourceEntry?.type === 'drive'
+        ),
+      );
+      const localKeyForFile = isDriveEntry
+        ? (rawSourceKey.startsWith('local_drive_')
+          ? rawSourceKey
+          : sourceEntry?.drive_folder_id
+            ? `local_drive_${sourceEntry.drive_folder_id}`
+            : rawSourceKey.startsWith('drive_')
+              ? `local_drive_${rawSourceKey.slice('drive_'.length)}`
+              : (localDriveSourceId || rawSourceKey))
+        : rawSourceKey;
+      const useLocalDrive = isDriveEntry && (isOffline || rawSourceKey.startsWith('local_drive_'));
+      const sourceKey = useLocalDrive ? localKeyForFile : rawSourceKey;
       let previewUri = file.uri
         ? file.uri
-        : cfg
-          ? buildVideoPreviewUrl(cfg, file.path, sourceMode, file.source_id ?? selectedSourceId)
-          : '';
+        : useLocalDrive
+          ? buildVideoPreviewUrl(cfg, file.path, 'shared', localKeyForFile)
+          : cfg
+            ? buildVideoPreviewUrl(cfg, file.path, sourceMode, sourceKey)
+            : '';
       let thumbUri = file.thumb_uri
         ? file.thumb_uri
         : file.uri
           ? file.uri
-          : cfg
-            ? buildThumbnailUrl(cfg, file.path, sourceMode, file.source_id ?? selectedSourceId)
-            : '';
+          : useLocalDrive
+            ? buildThumbnailUrl(cfg, file.path, 'shared', localKeyForFile)
+            : cfg
+              ? buildThumbnailUrl(cfg, file.path, sourceMode, sourceKey)
+              : '';
       let downloadUrl = file.uri
         ? file.uri
-        : cfg
-          ? buildPreviewUrl(cfg, file.path, sourceMode, file.source_id ?? selectedSourceId)
-          : '';
+        : useLocalDrive
+          ? buildPreviewUrl(cfg, file.path, 'shared', localKeyForFile)
+          : cfg
+            ? buildPreviewUrl(cfg, file.path, sourceMode, sourceKey)
+            : '';
 
       if (file.kind === 'share' && file.share_id != null && cfg) {
         previewUri = file.uri || buildSharePreviewUrl(cfg, file.share_id);
@@ -2689,7 +2810,7 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
 
       const filename = file.path.split(/[/\\]/).pop() ?? file.path;
       const authorName = isShared
-        ? (sharedSources.find(s => s.id === sourceKey)?.label || 'Shared Folder')
+        ? (sourceEntry?.label || sharedSources.find(s => s.id === rawSourceKey)?.label || 'Shared Folder')
         : (cfg?.deviceId ? 'My Backup' : 'Phone Backup');
 
       return {
@@ -2710,6 +2831,7 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
         size: file.size,
         is_own_post: true,
         is_saved: false,
+        is_local_drive: useLocalDrive,
         uri: previewUri,
         thumb_uri: thumbUri,
         library_source: isShared ? 'reel_shared' : 'reel_backup',
@@ -2731,7 +2853,7 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
       pathname: '/reels',
       params: { custom: String(Date.now()) },
     });
-  }, [selectedVideoFiles, sourceMode, selectedSourceId, serverConfig, sharedSources, router]);
+  }, [selectedVideoFiles, sourceMode, selectedSourceId, serverConfig, sharedSources, isOffline, localDriveSourceId, router]);
 
   const handleOpenFeedItemsInReels = useCallback(async (postItems: RemoteFile[]) => {
     const videos = postItems.filter(file => Boolean(file.is_video || getFileCategory(file.path) === 'video'));
@@ -3220,7 +3342,7 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
           ) : libraryViewMode === 'grid' ? (() => {
             const node = item as unknown as TreeNode;
             const selState: 'none' | 'partial' | 'all' = node.isFolder
-              ? folderSelectionState(node, selectedPaths)
+              ? getFolderSelectionState(node, selectedPaths)
               : (selectedPaths.has(node.key) ? 'all' : 'none');
             const isSelected = selState === 'all';
             const isPartial = selState === 'partial';
@@ -3272,7 +3394,7 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
               selectedPaths={selectedPaths}
               selectionMode={selectionMode}
               isLoadingSelection={loadingNodeKeys.has((item as FlatRow).node.key)}
-              folderSelectionState={folderSelectionState}
+              folderSelectionState={getFolderSelectionState}
               getCategoryMeta={(name) => categoryMeta(getFileCategory(name))}
               formatSize={formatSize}
               formatDate={formatDate}
@@ -3515,7 +3637,7 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
           missingOnly ||
           Array.from(selectedPaths).every(p => Boolean(filesByPath.get(p)?.missing_on_disk))
         );
-        const isDownloadDisabled = isOffline && !hasOnlyLocalFiles && !isLocalDriveSelection;
+        const isDownloadDisabled = isOffline && !hasOnlyLocalFiles && !localDriveSourceId;
         const isShareDisabled = isOffline;
 
         const onSharePress = () => {

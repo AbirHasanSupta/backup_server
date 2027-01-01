@@ -257,6 +257,144 @@ class GoogleDriveReelPlaybackTests(unittest.IsolatedAsyncioTestCase):
                 await feed._library_drive_metadata(share)
         self.assertEqual(error.exception.status_code, 404)
 
+    async def test_shared_drive_feed_allows_photos_videos_and_local_drive_id(self) -> None:
+        entry = {
+            "id": "drive_root123",
+            "type": "google_drive",
+            "drive_folder_id": "root123",
+        }
+        photo_share = {
+            "source_type": "shared",
+            "source_key": "drive_root123",
+            "relative_path": "img_id/Trips/photo.jpg",
+            "is_library_reel": False,
+        }
+        local_drive_video_share = {
+            "source_type": "shared",
+            "source_key": "local_drive_root123",
+            "relative_path": "vid_id/Trips/clip.mp4",
+            "is_library_reel": False,
+        }
+        with (
+            patch.object(feed, "get_shared_dirs", return_value=[entry]),
+            patch("core.google_drive.ensure_descendant", side_effect=[
+                {"mimeType": "image/jpeg"},
+                {"mimeType": "video/mp4"},
+            ]) as check_descendant,
+        ):
+            photo_res = await feed._library_drive_metadata(photo_share)
+            video_res = await feed._library_drive_metadata(local_drive_video_share)
+
+        self.assertEqual(photo_res, ("img_id", {"mimeType": "image/jpeg"}))
+        self.assertEqual(video_res, ("vid_id", {"mimeType": "video/mp4"}))
+        self.assertEqual(check_descendant.call_args_list[0].args, ("root123", "img_id"))
+        self.assertEqual(check_descendant.call_args_list[1].args, ("root123", "vid_id"))
+
+    async def test_shared_drive_feed_thumbnail_resizes_and_falls_back(self) -> None:
+        share = {
+            "source_type": "shared",
+            "source_key": "drive_root123",
+            "relative_path": "img_id/photo.jpg",
+            "is_library_reel": False,
+        }
+        metadata = {
+            "mimeType": "image/jpeg",
+            "thumbnailLink": "https://lh3.googleusercontent.com/drive/abc=s220",
+        }
+        with (
+            patch.object(feed, "verify_api_key_or_device_token"),
+            patch.object(feed, "_authorize_share_access", return_value=share),
+            patch.object(feed, "_library_drive_metadata", new=AsyncMock(return_value=("img_id", metadata))),
+            patch("api.v1.files._fetch_drive_thumbnail", return_value=(b"jpeg-bytes", "image/jpeg")) as fetch_thumb,
+        ):
+            res = await feed.thumbnail_share_item(11, "phone")
+
+        self.assertEqual(res.media_type, "image/jpeg")
+        fetch_thumb.assert_called_once_with("https://lh3.googleusercontent.com/drive/abc=s800")
+
+        # When all thumbnail URLs fail for an image, fall back to full Drive media response.
+        with (
+            patch.object(feed, "verify_api_key_or_device_token"),
+            patch.object(feed, "_authorize_share_access", return_value=share),
+            patch.object(feed, "_library_drive_metadata", new=AsyncMock(return_value=("img_id", {"mimeType": "image/jpeg"}))),
+            patch("api.v1.files._fetch_drive_thumbnail", side_effect=RuntimeError("403")),
+            patch("api.v1.files._drive_media_response", return_value="drive-img-fallback") as media_fallback,
+        ):
+            fallback_res = await feed.thumbnail_share_item(11, "phone")
+
+        self.assertEqual(fallback_res, "drive-img-fallback")
+        media_fallback.assert_called_once()
+
+    async def test_shared_drive_feed_download_returns_raw_stream_for_heic(self) -> None:
+        share = {
+            "source_type": "shared",
+            "source_key": "drive_root123",
+            "relative_path": "heic_id/photo.heic",
+            "is_library_reel": False,
+        }
+        metadata = {
+            "mimeType": "image/heic",
+            "thumbnailLink": "https://lh3.googleusercontent.com/drive/heic=s220",
+        }
+        request = Request({"type": "http", "method": "GET", "path": "/", "headers": []})
+        with (
+            patch.object(feed, "verify_api_key_or_device_token"),
+            patch.object(feed, "_authorize_share_access", return_value=share),
+            patch.object(feed, "_library_drive_metadata", new=AsyncMock(return_value=("heic_id", metadata))),
+            patch("api.v1.files._drive_media_response", return_value="raw-heic-stream") as media_response,
+            patch("api.v1.files._fetch_drive_thumbnail") as fetch_thumb,
+        ):
+            result = await feed.download_share_item(12, request, "phone")
+
+        self.assertEqual(result, "raw-heic-stream")
+        media_response.assert_called_once_with("heic_id", request, metadata)
+        fetch_thumb.assert_not_called()
+
+    def test_drive_all_files_preserves_base_path_and_root_cache(self) -> None:
+        from core import google_drive
+
+        def fake_children(folder_id: str) -> list[dict]:
+            if folder_id == "sub_id":
+                return [
+                    {"id": "sub2_id", "name": "Day1", "mimeType": google_drive.FOLDER_MIME},
+                    {"id": "f1", "name": "a.jpg", "mimeType": "image/jpeg", "size": "10"},
+                ]
+            if folder_id == "sub2_id":
+                return [{"id": "f2", "name": "b.jpg", "mimeType": "image/jpeg", "size": "20"}]
+            return []
+
+        with (
+            patch.object(google_drive, "list_children", side_effect=fake_children),
+            patch.object(google_drive, "_remember_descendants") as remember,
+        ):
+            items = google_drive.all_files("sub_id", root_id="root_id", base_path="Trips")
+
+        self.assertEqual(
+            [item["path"] for item in items],
+            ["f1/Trips/a.jpg", "f2/Trips/Day1/b.jpg"],
+        )
+        for call in remember.call_args_list:
+            self.assertEqual(call.args[0], "root_id")
+
+    async def test_list_shared_files_passes_drive_base_path(self) -> None:
+        entry = {
+            "id": "drive_root123",
+            "type": "google_drive",
+            "drive_folder_id": "root123",
+            "label": "Drive Trips",
+            "device_ids": ["all"],
+        }
+        with (
+            patch.object(files, "verify_api_key_or_device_token"),
+            patch.object(files, "_find_shared_dir", return_value=entry),
+            patch.object(files, "drive_ensure_descendant", return_value={"mimeType": "application/vnd.google-apps.folder"}),
+            patch.object(files, "drive_all_files", return_value=[{"path": "f1/Trips/a.jpg"}]) as all_files_mock,
+        ):
+            result = await files.list_shared_files("drive_root123", prefix="sub_id/Trips", device_id="phone")
+
+        self.assertEqual(result["files"], [{"path": "f1/Trips/a.jpg"}])
+        all_files_mock.assert_called_once_with("sub_id", root_id="root123", base_path="Trips")
+
 
 if __name__ == "__main__":
     unittest.main()
