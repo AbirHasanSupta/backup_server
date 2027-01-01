@@ -2400,6 +2400,13 @@ export const DIRECT_POST_MAX_FILE_BYTES = 100 * 1024 * 1024;
  * @param {{uri: string, name: string, size?: number, modifiedTime?: number}[]} files
  * @param {(statusText: string) => void} [onProgress]
  */
+function normalizeUploadName(file) {
+  const baseName = file.name || 'file';
+  if (!file.edit?.editedUri) return baseName;
+  const dot = baseName.lastIndexOf('.');
+  return dot > 0 ? `${baseName.slice(0, dot)}.jpg` : `${baseName}.jpg`;
+}
+
 export async function createDirectPostShare(targetDeviceIds, caption, files, onProgress) {
   if (!Array.isArray(files) || files.length === 0) {
     throw new Error('No files selected');
@@ -2411,7 +2418,8 @@ export async function createDirectPostShare(targetDeviceIds, caption, files, onP
     throw new Error(`Too many files (max ${DIRECT_POST_MAX_FILES})`);
   }
   for (const file of files) {
-    if ((file.size || 0) > DIRECT_POST_MAX_FILE_BYTES) {
+    const effSize = file.edit?.editedSize ?? file.size ?? 0;
+    if (effSize > DIRECT_POST_MAX_FILE_BYTES) {
       throw new Error(`${file.name || 'File'} exceeds the 100 MB limit`);
     }
   }
@@ -2437,9 +2445,10 @@ export async function createDirectPostShare(targetDeviceIds, caption, files, onP
     const filesPayload = [];
     for (let i = 0; i < files.length; i++) {
       const file = files[i];
-      const cleanUri = file.uri?.startsWith('file://') || file.uri?.startsWith('content://')
-        ? file.uri
-        : `file://${file.uri}`;
+      const p2pRawUri = file.edit?.editedUri || file.uri;
+      const cleanUri = p2pRawUri?.startsWith('file://') || p2pRawUri?.startsWith('content://')
+        ? p2pRawUri
+        : `file://${p2pRawUri}`;
 
       const isVideo = /\.(mp4|mov|avi|mkv|webm|3gp|m4v)$/i.test(file.name || '') || /\.(mp4|mov|avi|mkv|webm|3gp|m4v)$/i.test(cleanUri);
       let thumbUri = null;
@@ -2450,11 +2459,11 @@ export async function createDirectPostShare(targetDeviceIds, caption, files, onP
       }
 
       filesPayload.push({
-        name: file.name || `file_${i + 1}`,
+        name: normalizeUploadName(file) || `file_${i + 1}`,
         uri: cleanUri,
         thumbUri: thumbUri || cleanUri,
         thumb_uri: thumbUri || cleanUri,
-        size: file.size || 0,
+        size: file.edit?.editedSize ?? file.size ?? 0,
         modifiedTime: file.modifiedTime || Date.now(),
       });
     }
@@ -2535,9 +2544,10 @@ export async function createDirectPostShare(targetDeviceIds, caption, files, onP
     if (onProgress) {
       onProgress(`Reading file ${i + 1} of ${files.length}…`);
     }
-    const cleanUri = file.uri?.startsWith('file://') || file.uri?.startsWith('content://')
-      ? file.uri
-      : `file://${file.uri}`;
+    const rawUri = file.edit?.editedUri || file.uri;
+    const cleanUri = rawUri?.startsWith('file://') || rawUri?.startsWith('content://')
+      ? rawUri
+      : `file://${rawUri}`;
     let base64Data;
     try {
       base64Data = await FileSystem.readAsStringAsync(cleanUri, {
@@ -2560,12 +2570,19 @@ export async function createDirectPostShare(targetDeviceIds, caption, files, onP
         await FileSystem.deleteAsync(tempCacheUri, { idempotent: true }).catch(() => {});
       }
     }
-    filesPayload.push({
-      name: file.name || `file_${i + 1}`,
-      size: file.size || 0,
+    const uploadName = normalizeUploadName(file) || `file_${i + 1}`;
+    const entry = {
+      name: uploadName,
+      size: file.edit?.editedSize ?? file.size ?? 0,
       modifiedTime: file.modifiedTime || Date.now(),
       base64: base64Data,
-    });
+    };
+    const isVid = /\.(mp4|mov|avi|mkv|webm|3gp|m4v)$/i.test(uploadName);
+    if (isVid && file.edit?.trimStart != null && file.edit?.trimEnd != null && file.edit.trimEnd > file.edit.trimStart) {
+      entry.trim_start = file.edit.trimStart;
+      entry.trim_end = file.edit.trimEnd;
+    }
+    filesPayload.push(entry);
   }
 
   if (onProgress) onProgress('Creating feed post on server…');

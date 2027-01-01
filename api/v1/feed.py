@@ -20,6 +20,7 @@ from core.security import verify_api_key_or_device_token
 from repositories import device_repo, social_repo
 from repositories.base import is_postgres
 from services.feed_service import feed_service
+from services.media_trim_service import VIDEO_EXTENSIONS, trim_video_file, validate_trim_range
 from services.preview_service import preview_service
 from services.thumbnail_service import thumbnail_service
 from storage.manager import get_storage
@@ -607,7 +608,7 @@ async def create_direct_post(
     token: str = Query(None),
 ):
     content_type = (request.headers.get("content-type") or "").lower()
-    raw_files_data: list[tuple[str, bytes]] = []
+    raw_files_data: list[tuple[str, bytes, tuple[float, float] | None]] = []
     file_paths: list[str] = []
 
     if "application/json" in content_type:
@@ -631,14 +632,37 @@ async def create_direct_post(
                 b64_str = file_obj.get("base64") or file_obj.get("data") or ""
                 if "," in b64_str:
                     b64_str = b64_str.split(",", 1)[1]
+                trim_range: tuple[float, float] | None = None
+                if file_obj.get("trim_start") is not None or file_obj.get("trim_end") is not None:
+                    try:
+                        trim_range = validate_trim_range(
+                            file_obj.get("trim_start"),
+                            file_obj.get("trim_end"),
+                        )
+                    except ValueError as exc:
+                        raise HTTPException(status_code=400, detail=f"Invalid trim range for {fname}: {exc}")
                 if b64_str:
-                    raw_files_data.append((fname, base64.b64decode(b64_str)))
+                    try:
+                        decoded_bytes = base64.b64decode(b64_str)
+                    except Exception:
+                        raise HTTPException(status_code=400, detail=f"Invalid base64 payload for {fname}")
+                    raw_files_data.append((fname, decoded_bytes, trim_range))
     else:
         form = await request.form()
         shared_by_device_id = str(form.get("shared_by_device_id") or "")
         target_raw = form.get("target_device_ids")
         targets = json.loads(target_raw) if isinstance(target_raw, str) else (target_raw or [])
         caption = str(form.get("caption") or "").strip()[:2000]
+
+        trim_meta_map: dict[str, dict] = {}
+        trim_meta_raw = form.get("trim_meta")
+        if isinstance(trim_meta_raw, str) and trim_meta_raw.strip():
+            try:
+                parsed_tm = json.loads(trim_meta_raw)
+                if isinstance(parsed_tm, dict):
+                    trim_meta_map = parsed_tm
+            except Exception:
+                raise HTTPException(status_code=400, detail="Invalid trim_meta JSON")
 
         file_paths_raw = form.get("file_paths")
         if file_paths_raw:
@@ -664,8 +688,15 @@ async def create_direct_post(
                 original_name = f"file_{idx + 1}"
             else:
                 continue
+            trim_range = None
+            tm_entry = trim_meta_map.get(str(idx)) or trim_meta_map.get(original_name)
+            if isinstance(tm_entry, dict) and (tm_entry.get("start") is not None or tm_entry.get("end") is not None):
+                try:
+                    trim_range = validate_trim_range(tm_entry.get("start"), tm_entry.get("end"))
+                except ValueError as exc:
+                    raise HTTPException(status_code=400, detail=f"Invalid trim range for {original_name}: {exc}")
             if content:
-                raw_files_data.append((original_name, content))
+                raw_files_data.append((original_name, content, trim_range))
 
     verify_api_key_or_device_token(authorization, token, shared_by_device_id, device_repo.verify_device_token)
     if not raw_files_data and not file_paths:
@@ -711,20 +742,46 @@ async def create_direct_post(
                 "modified_time": int(st.st_mtime),
             })
 
-        # 2. Uploaded file contents — write to SHARED_DIRECT_POST_DIR
-        for idx, (orig_name, content) in enumerate(raw_files_data):
+        # 2. Uploaded file contents — write to SHARED_DIRECT_POST_DIR (trimming videos if requested)
+        for idx, (orig_name, content, trim_range) in enumerate(raw_files_data):
             safe_name = os.path.basename(str(orig_name).replace("\\", "/")) or f"file_{idx + 1}"
             _, ext = os.path.splitext(safe_name)
             ext = ext.lower() if ext else ".bin"
             dest = os.path.join(SHARED_DIRECT_POST_DIR, f"{uuid.uuid4().hex}{ext}")
             with open(dest, "wb") as f:
                 f.write(content)
-            persisted_paths.append(dest)
+            final_path = dest
+            final_size = len(content)
+
+            if trim_range is not None and ext in VIDEO_EXTENSIONS:
+                trimmed_dest = os.path.join(SHARED_DIRECT_POST_DIR, f"{uuid.uuid4().hex}.mp4")
+                try:
+                    await asyncio.to_thread(
+                        trim_video_file,
+                        dest,
+                        trimmed_dest,
+                        trim_range[0],
+                        trim_range[1],
+                    )
+                except RuntimeError as exc:
+                    try:
+                        os.remove(dest)
+                    except OSError:
+                        pass
+                    raise HTTPException(status_code=422, detail=str(exc))
+                try:
+                    os.remove(dest)
+                except OSError:
+                    pass
+                final_path = trimmed_dest
+                final_size = os.path.getsize(trimmed_dest)
+
+            persisted_paths.append(final_path)
             share_items.append({
                 "source_type": "direct_post_shared",
                 "source_key": shared_by_device_id,
-                "relative_path": dest,
-                "size": len(content),
+                "relative_path": final_path,
+                "size": final_size,
                 "modified_time": int(time.time()),
             })
 

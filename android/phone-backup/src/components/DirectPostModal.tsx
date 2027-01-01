@@ -11,10 +11,12 @@ import {
   ScrollView,
 } from 'react-native';
 import { Image } from 'expo-image';
+import * as FileSystem from 'expo-file-system/legacy';
 import { Colors, AppColors, Spacing, Radius, TextScale, Shadows } from '@/constants/theme';
 import { AppIcon } from '@/components/AppIcon';
 import { AppBottomSheet } from '@/components/ui/AppBottomSheet';
 import { DeviceRecipientPicker } from '@/components/DeviceRecipientPicker';
+import { MediaEditModal, EditedMediaMeta } from '@/components/MediaEditModal';
 import { useToast } from '@/components/ui/Toast';
 import {
   listShareTargetDevices,
@@ -36,6 +38,7 @@ export type DeviceFileItem = {
   size: number;
   modifiedTime: number;
   selected: boolean;
+  edit?: EditedMediaMeta;
 };
 
 function formatFileSize(bytes: number): string {
@@ -51,6 +54,17 @@ const AUDIO_EXTS = new Set(['mp3', 'aac', 'wav', 'flac', 'ogg', 'm4a', 'opus']);
 function isImageFile(name: string): boolean {
   const ext = (name.split('.').pop() || '').toLowerCase();
   return IMAGE_EXTS.has(ext);
+}
+
+function isVideoFile(name: string): boolean {
+  const ext = (name.split('.').pop() || '').toLowerCase();
+  return VIDEO_EXTS.has(ext);
+}
+
+function cleanupEditedUri(edit?: EditedMediaMeta) {
+  if (edit?.editedUri && edit.editedUri !== edit.originalUri) {
+    FileSystem.deleteAsync(edit.editedUri, { idempotent: true }).catch(() => {});
+  }
 }
 
 function getFileIcon(name: string): { android: string; ios: string } {
@@ -86,8 +100,19 @@ export function DirectPostModal({
   const [caption, setCaption] = useState('');
   const [posting, setPosting] = useState(false);
   const [postProgressText, setPostProgressText] = useState('');
+  const [editingFile, setEditingFile] = useState<DeviceFileItem | null>(null);
   const wasVisibleRef = useRef(false);
   const filesRef = useRef(files);
+  const fileListRef = useRef<DeviceFileItem[]>(fileList);
+  useEffect(() => {
+    fileListRef.current = fileList;
+  }, [fileList]);
+
+  useEffect(() => {
+    return () => {
+      fileListRef.current.forEach((f) => cleanupEditedUri(f.edit));
+    };
+  }, []);
   useEffect(() => {
     filesRef.current = files;
   }, [files]);
@@ -95,7 +120,11 @@ export function DirectPostModal({
   // Initialize modal state only when opening (not when appending files).
   useEffect(() => {
     if (!visible) {
+      if (wasVisibleRef.current) {
+        fileListRef.current.forEach((f) => cleanupEditedUri(f.edit));
+      }
       wasVisibleRef.current = false;
+      setEditingFile(null);
       return;
     }
     if (wasVisibleRef.current) return;
@@ -156,7 +185,24 @@ export function DirectPostModal({
   }, [files, visible, showToast]);
 
   const removeFile = useCallback((uri: string) => {
-    setFileList((prev) => prev.filter((f) => f.uri !== uri));
+    setFileList((prev) => {
+      const target = prev.find((f) => f.uri === uri);
+      if (target) cleanupEditedUri(target.edit);
+      return prev.filter((f) => f.uri !== uri);
+    });
+  }, []);
+
+  const handleApplyEdit = useCallback((targetUri: string, edit: EditedMediaMeta | undefined) => {
+    setFileList((prev) =>
+      prev.map((f) => {
+        if (f.uri !== targetUri) return f;
+        if (f.edit?.editedUri && f.edit.editedUri !== edit?.editedUri) {
+          cleanupEditedUri(f.edit);
+        }
+        return { ...f, edit };
+      }),
+    );
+    setEditingFile(null);
   }, []);
 
   const toggleFile = useCallback((uri: string) => {
@@ -229,7 +275,7 @@ export function DirectPostModal({
       showToast({ type: 'warning', message: `You can post up to ${DIRECT_POST_MAX_FILES} files at once.` });
       return;
     }
-    const oversized = selectedFiles.find((f) => (f.size || 0) > DIRECT_POST_MAX_FILE_BYTES);
+    const oversized = selectedFiles.find((f) => ((f.edit?.editedSize ?? f.size) || 0) > DIRECT_POST_MAX_FILE_BYTES);
     if (oversized) {
       showToast({ type: 'error', message: `${oversized.name} exceeds the 100 MB limit.` });
       return;
@@ -341,8 +387,17 @@ export function DirectPostModal({
               scrollEnabled={!posting}
               renderItem={({ item: file }) => {
                 const isImg = isImageFile(file.name);
+                const isVid = isVideoFile(file.name);
+                const canEdit = isImg || isVid;
+                const displayUri = file.edit?.editedUri || file.uri;
+                const displaySize = file.edit?.editedSize ?? file.size;
+                const hasEdit = Boolean(file.edit);
+                const trimLen =
+                  file.edit?.trimEnd != null && file.edit?.trimStart != null
+                    ? Math.max(0, file.edit.trimEnd - file.edit.trimStart)
+                    : null;
                 const icon = getFileIcon(file.name);
-                const tooLarge = (file.size || 0) > DIRECT_POST_MAX_FILE_BYTES;
+                const tooLarge = (displaySize || 0) > DIRECT_POST_MAX_FILE_BYTES;
                 return (
                   <TouchableOpacity
                     onPress={() => toggleFile(file.uri)}
@@ -358,7 +413,7 @@ export function DirectPostModal({
                   >
                     <View style={styles.filePreviewWrap}>
                       {isImg ? (
-                        <Image source={{ uri: file.uri }} style={styles.fileThumbnail} contentFit="cover" />
+                        <Image source={{ uri: displayUri }} style={styles.fileThumbnail} contentFit="cover" />
                       ) : (
                         <View style={[styles.fileIconPlaceholder, { backgroundColor: colors.surface }]}>
                           <AppIcon androidName={icon.android} iosName={icon.ios} color={colors.primary} size={28} />
@@ -383,12 +438,28 @@ export function DirectPostModal({
                           <AppIcon androidName="close" iosName="xmark" color={Colors.white} size={12} />
                         </TouchableOpacity>
                       )}
+                      {canEdit && !posting && (
+                        <TouchableOpacity
+                          onPress={() => setEditingFile(file)}
+                          style={[
+                            styles.fileEditBadge,
+                            hasEdit && { backgroundColor: colors.primary },
+                          ]}
+                          hitSlop={4}
+                          accessibilityRole="button"
+                          accessibilityLabel={`Edit ${file.name}`}
+                        >
+                          <Text style={styles.fileEditBadgeText}>
+                            {trimLen != null ? `${Math.round(trimLen)}s` : hasEdit ? 'Edited' : 'Edit'}
+                          </Text>
+                        </TouchableOpacity>
+                      )}
                     </View>
                     <Text style={[styles.fileName, { color: colors.text }]} numberOfLines={1}>
                       {file.name}
                     </Text>
                     <Text style={[styles.fileSize, { color: tooLarge ? colors.error : colors.textMuted }]}>
-                      {formatFileSize(file.size)}{tooLarge ? ' · too large' : ''}
+                      {formatFileSize(displaySize)}{tooLarge ? ' · too large' : ''}
                     </Text>
                   </TouchableOpacity>
                 );
@@ -456,6 +527,17 @@ export function DirectPostModal({
             </TouchableOpacity>
           </View>
       </View>
+      <MediaEditModal
+        visible={editingFile !== null}
+        uri={editingFile?.uri || ''}
+        fileName={editingFile?.name || ''}
+        isVideo={Boolean(editingFile && isVideoFile(editingFile.name))}
+        initialEdit={editingFile?.edit}
+        onCancel={() => setEditingFile(null)}
+        onApply={(edit) => {
+          if (editingFile) handleApplyEdit(editingFile.uri, edit);
+        }}
+      />
     </AppBottomSheet>
   );
 }
@@ -628,6 +710,20 @@ const styles = StyleSheet.create({
     right: 3,
     backgroundColor: 'rgba(255,255,255,0.85)',
     borderRadius: 10,
+  },
+  fileEditBadge: {
+    position: 'absolute',
+    bottom: 3,
+    left: 3,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: Radius.full,
+    backgroundColor: 'rgba(0,0,0,0.68)',
+  },
+  fileEditBadgeText: {
+    color: Colors.white,
+    fontSize: 9,
+    fontWeight: '800',
   },
   fileName: {
     fontSize: TextScale.xs,
