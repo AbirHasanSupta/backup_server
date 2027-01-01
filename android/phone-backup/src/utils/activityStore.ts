@@ -416,7 +416,8 @@ export function initActivityCollector(): () => void {
         const eventName = String(payload?.event || '');
         const data = payload?.data || {};
         if (!eventName.startsWith('rewind_ready')) return;
-        const targetSourceId = eventName.includes(':') ? eventName.split(':')[1] : '';
+        const colonIdx = eventName.indexOf(':');
+        const targetSourceId = colonIdx >= 0 ? eventName.slice(colonIdx + 1) : '';
         const myId = await resolveMyDeviceId();
         if (targetSourceId && targetSourceId !== 'all' && myId && targetSourceId !== myId) {
           return;

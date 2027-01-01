@@ -577,8 +577,12 @@ async def get_file_metadata(
         src_dir = shared_dirs.get(source_id)
         if not src_dir:
             raise HTTPException(status_code=404, detail="Shared source not found")
-        full_path = os.path.normpath(os.path.join(src_dir, target_path.lstrip("/\\")))
-        if os.path.commonpath([src_dir, full_path]) != src_dir:
+        src_norm = os.path.normpath(os.path.abspath(src_dir))
+        full_path = os.path.normpath(os.path.abspath(os.path.join(src_norm, target_path.lstrip("/\\"))))
+        try:
+            if os.path.commonpath([src_norm, full_path]) != src_norm:
+                raise HTTPException(status_code=400, detail="Invalid path")
+        except ValueError:
             raise HTTPException(status_code=400, detail="Invalid path")
     else:
         storage = get_storage()

@@ -172,10 +172,10 @@ def add_comment(
                    d.device_name AS device_name, d.username AS username
             FROM comments c
             LEFT JOIN devices d ON d.device_id = c.source_id
-            WHERE c.media_id = ? AND c.source_id = ? AND c.created_at = ?
+            WHERE c.media_id = ? AND c.source_id = ? AND c.created_at = ? AND c.scope = ?
             ORDER BY c.id DESC LIMIT 1
             """,
-            (media_id, source_id, now),
+            (media_id, source_id, now, scope),
         )
         if row:
             d = dict(row)
