@@ -276,7 +276,8 @@ async def stream_rewind(
     reel_path = await asyncio.to_thread(rewind.get_rewind_path, device_id, year, month)
     if not reel_path or not os.path.isfile(reel_path):
         raise HTTPException(status_code=404, detail="Rewind reel not found or not ready yet")
-    return preview_service.stream_file_range(reel_path, request, cache_control="public, max-age=604800, immutable")
+    # Use private, no-cache so regenerated rewind reels are never masked by stale 7-day immutable caches.
+    return preview_service.stream_file_range(reel_path, request, cache_control="private, no-cache")
 
 
 @router.get("/memories/rewind/download")

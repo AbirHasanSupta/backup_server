@@ -619,6 +619,7 @@ public class BackupWidgetProvider extends AppWidgetProvider {
   private static final int READ_TIMEOUT_MS = 8000;
   private static final int MAX_THUMBNAIL_PX = 480;
   private static final int MAX_IMAGE_BYTES = 8 * 1024 * 1024;
+  private static final int MAX_JSON_BYTES = 4 * 1024 * 1024;
   private static final int REQ_OPEN = 1001;
   private static final int REQ_REFRESH = 1002;
   private static final int REQ_TOGGLE_MODE = 1003;
@@ -1286,8 +1287,13 @@ public class BackupWidgetProvider extends AppWidgetProvider {
       inputStream = connection.getInputStream();
       ByteArrayOutputStream buffer = new ByteArrayOutputStream();
       byte[] chunk = new byte[4096];
+      int totalRead = 0;
       int bytesRead;
       while ((bytesRead = inputStream.read(chunk)) != -1) {
+        totalRead += bytesRead;
+        if (totalRead > MAX_JSON_BYTES) {
+          return null;
+        }
         buffer.write(chunk, 0, bytesRead);
       }
       return buffer.toString("UTF-8");

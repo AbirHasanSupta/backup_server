@@ -12,6 +12,7 @@ Features:
 from __future__ import annotations
 
 import concurrent.futures
+from datetime import datetime
 import hashlib
 import os
 import random
@@ -39,8 +40,9 @@ REEL_HEIGHT = 1920
 PHOTO_DURATION_SEC = 2.0
 VIDEO_CLIP_SEC = 3.0
 MAX_ITEMS = 15
-# Random pool size before temporal bucketing — large enough to cover a full year.
-REEL_CANDIDATE_POOL = 400
+# Safety cap on candidate rows loaded into memory per reel build (None = full year/month).
+# Never truncate chronologically before bucketing, otherwise large years only show Jan/Feb.
+REEL_CANDIDATE_POOL = None
 FFMPEG_STEP_TIMEOUT_SEC = 30
 FFMPEG_CONCAT_TIMEOUT_SEC = 90
 
@@ -322,30 +324,123 @@ def _source_full_path(item: dict) -> str | None:
     return _shared_full_path(item)
 
 
-def _sample_with_temporal_diversity(items: list[dict], limit: int = MAX_ITEMS) -> list[dict]:
-    """Sample media items across the timeframe with random variation while
+def _item_sort_key(item: dict) -> tuple:
+    ts = item.get("capture_time")
+    return (ts is None, ts or 0, str(item.get("relative_path") or ""))
 
-    maintaining full chronological spread and timeline coverage.
+
+def _item_bucket_key(item: dict, *, by_month: bool) -> int:
+    """Resolve calendar bucket (1..12 for yearly reels, 1..31 for monthly reels)."""
+    field = "cap_month" if by_month else "cap_day"
+    max_val = 12 if by_month else 31
+    raw = item.get(field)
+    if raw is not None:
+        try:
+            val = int(raw)
+            if 1 <= val <= max_val:
+                return val
+        except (TypeError, ValueError):
+            pass
+    ts = item.get("capture_time")
+    if ts:
+        try:
+            num = float(ts)
+            if num > 0:
+                dt = datetime.fromtimestamp(num / 1000.0 if num > 1e11 else num)
+                return dt.month if by_month else dt.day
+        except (OSError, OverflowError, TypeError, ValueError):
+            pass
+    return 0
+
+
+def _sample_from_buckets(
+    buckets: dict[int, list[dict]],
+    limit: int,
+    *,
+    rng: random.Random,
+    spread_when_many_buckets: bool,
+) -> list[dict]:
+    """Randomly sample up to `limit` unique items evenly across calendar buckets."""
+    # Shuffle each bucket so every build selects fresh random photos/videos without replacement.
+    active: dict[int, list[dict]] = {}
+    for key in sorted(buckets.keys()):
+        items_copy = list(buckets[key])
+        rng.shuffle(items_copy)
+        if items_copy:
+            active[key] = items_copy
+
+    sorted_keys = sorted(active.keys())
+    if not sorted_keys:
+        return []
+
+    selected: list[dict] = []
+
+    if spread_when_many_buckets and len(sorted_keys) >= limit:
+        # Spread evenly across active days/months (e.g. Week 1 -> Week 4).
+        # Pick one random bucket from each slice, then one random item from that bucket.
+        slice_size = len(sorted_keys) / float(limit)
+        for i in range(limit):
+            start_idx = int(i * slice_size)
+            end_idx = int((i + 1) * slice_size)
+            candidate_keys = sorted_keys[start_idx:max(start_idx + 1, end_idx)]
+            chosen_key = rng.choice(candidate_keys)
+            selected.append(active[chosen_key].pop())
+        return selected
+
+    # Round-robin across all active buckets so quiet months/days are always represented
+    # alongside busy ones. Randomize bucket order per pass so extra slots don't favor Jan/Day 1.
+    while len(selected) < limit:
+        remaining_keys = [k for k in sorted_keys if active[k]]
+        if not remaining_keys:
+            break
+        if len(selected) + len(remaining_keys) > limit:
+            rng.shuffle(remaining_keys)
+        for k in remaining_keys:
+            if len(selected) >= limit:
+                break
+            selected.append(active[k].pop())
+
+    return selected
+
+
+def _sample_with_temporal_diversity(
+    items: list[dict],
+    limit: int = MAX_ITEMS,
+    *,
+    is_yearly: bool = True,
+    rng: random.Random | None = None,
+) -> list[dict]:
+    """Sample media items across the full timeframe with true random variation.
+
+    - Yearly reels (`is_yearly=True`): bucket by month (1..12) so every active month
+      is represented even when one or two months contain thousands of files.
+    - Monthly reels (`is_yearly=False`): bucket by day-of-month (1..31) and spread
+      uniformly across active days so the whole month is represented.
+    - Single-bucket or undated pools fall back to uniform random sampling.
     """
-    if not items:
+    if not items or limit <= 0:
         return []
     if len(items) <= limit:
-        return sorted(items, key=lambda it: (it.get("capture_time") is None, it.get("capture_time") or 0))
+        return sorted(items, key=_item_sort_key)
 
-    # Divide candidate items into `limit` temporal buckets
-    bucket_size = len(items) / float(limit)
-    selected = []
-    for i in range(limit):
-        start_idx = int(i * bucket_size)
-        end_idx = int((i + 1) * bucket_size)
-        bucket = items[start_idx:max(start_idx + 1, end_idx)]
-        if bucket:
-            # Pick a random candidate from this temporal slice
-            chosen = random.choice(bucket)
-            selected.append(chosen)
+    chooser = rng if rng is not None else random
+    buckets: dict[int, list[dict]] = {}
+    for it in items:
+        bkey = _item_bucket_key(it, by_month=is_yearly)
+        buckets.setdefault(bkey, []).append(it)
 
-    # Sort chosen items chronologically for smooth story progression
-    selected.sort(key=lambda it: (it.get("capture_time") is None, it.get("capture_time") or 0))
+    if len(buckets) <= 1:
+        selected = chooser.sample(items, limit)
+    else:
+        selected = _sample_from_buckets(
+            buckets,
+            limit,
+            rng=chooser,
+            spread_when_many_buckets=not is_yearly,
+        )
+
+    # Sort chosen items chronologically for smooth story progression.
+    selected.sort(key=_item_sort_key)
     return selected
 
 
@@ -357,14 +452,20 @@ def _is_rewind_usable(item: dict) -> bool:
 def get_reel_items(device_id: str, year: int, month: int | None, randomize: bool = False) -> list[dict]:
     shared_dirs = load_config().get("SHARED_DIRS", [])
     sources, _ = _shared_sources_for_device(device_id, shared_dirs)
+    # Fetch the full period pool (no early-year LIMIT truncation) before calendar bucketing.
     pool = get_media_for_year_month(
         sources, year, month, limit=REEL_CANDIDATE_POOL, order="time",
     )
     usable = [it for it in pool if _is_rewind_usable(it)]
-    usable.sort(key=lambda it: (it.get("capture_time") is None, it.get("capture_time") or 0))
     if not usable:
         return []
-    return _sample_with_temporal_diversity(usable, MAX_ITEMS)
+    rng = random.SystemRandom() if randomize else random.Random()
+    return _sample_with_temporal_diversity(
+        usable,
+        MAX_ITEMS,
+        is_yearly=(month is None),
+        rng=rng,
+    )
 
 
 def get_rewind_status(device_id: str, year: int, month: int | None) -> dict:
