@@ -1,5 +1,13 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { Modal, Pressable, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  Modal,
+  Pressable,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+  useWindowDimensions,
+} from 'react-native';
 import Animated, {
   Easing,
   cancelAnimation,
@@ -7,10 +15,17 @@ import Animated, {
   useSharedValue,
   withTiming,
 } from 'react-native-reanimated';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppColors, Colors, Radius, Shadows, Spacing, TextScale } from '@/constants/theme';
 import { FEED_REACTIONS, getOrderedReactionCounts } from '@/constants/reactions';
 import { AppIcon } from '@/components/AppIcon';
 import { hapticLight, hapticSelection } from '@/utils/haptics';
+
+type AnchorRect = { x: number; y: number; width: number; height: number };
+
+const ESTIMATED_TRAY_H = 66;
+const TRAY_GAP = 8;
+const TRAY_EDGE_PAD = Spacing.three;
 
 export type ReactionEmojiBarProps = {
   reactionCounts?: Record<string, number>;
@@ -29,8 +44,9 @@ export type ReactionEmojiBarProps = {
  *   action with inline count, and quick reaction tray trigger.
  * - Right: overlapping mini-emoji reactors summary (+ optional trailing slot
  *   such as multi-item "N items" button).
- * - Long-pressing the reaction button or tapping the tray trigger opens the
- *   spring-animated floating 6-emoji picker (Like, Heart, Cry, Angry, Wow, Celebrate).
+ * - Long-pressing the reaction button or tapping the tray trigger opens a
+ *   floating 6-emoji picker anchored directly above (or below, if near the
+ *   top edge) the reaction icon — Facebook style.
  */
 export function ReactionEmojiBar({
   reactionCounts,
@@ -42,7 +58,15 @@ export function ReactionEmojiBar({
   rightSlot,
   colors,
 }: ReactionEmojiBarProps) {
+  const insets = useSafeAreaInsets();
+  const { width: winW, height: winH } = useWindowDimensions();
+  const leftClusterRef = useRef<View>(null);
   const [trayVisible, setTrayVisible] = useState(false);
+  const [anchorRect, setAnchorRect] = useState<AnchorRect | null>(null);
+  const [traySize, setTraySize] = useState<{ width: number; height: number }>({
+    width: Math.min(winW - TRAY_EDGE_PAD * 2, 320),
+    height: ESTIMATED_TRAY_H,
+  });
   const [hoveredEmoji, setHoveredEmoji] = useState<string | null>(null);
   const trayProgress = useSharedValue(0);
   const orderedTotals = getOrderedReactionCounts(reactionCounts);
@@ -52,23 +76,31 @@ export function ReactionEmojiBar({
   useEffect(() => {
     if (trayVisible) {
       cancelAnimation(trayProgress);
-      trayProgress.value = 0.86;
-      trayProgress.value = withTiming(1, { duration: 110, easing: Easing.out(Easing.cubic) });
+      trayProgress.value = 0.01;
+      trayProgress.value = withTiming(1, { duration: 120, easing: Easing.out(Easing.cubic) });
     } else {
       cancelAnimation(trayProgress);
       trayProgress.value = 0;
     }
   }, [trayVisible, trayProgress]);
 
-  const trayAnimStyle = useAnimatedStyle(() => ({
-    opacity: trayProgress.value,
-    transform: [{ scale: 0.9 + trayProgress.value * 0.1 }],
-  }));
-
   const openTray = useCallback(() => {
     hapticSelection();
     setHoveredEmoji(null);
-    setTrayVisible(true);
+    const node = leftClusterRef.current;
+    if (node && typeof node.measureInWindow === 'function') {
+      node.measureInWindow((x, y, width, height) => {
+        if (Number.isFinite(x) && Number.isFinite(y) && height > 0) {
+          setAnchorRect({ x, y, width, height });
+        } else {
+          setAnchorRect(null);
+        }
+        setTrayVisible(true);
+      });
+    } else {
+      setAnchorRect(null);
+      setTrayVisible(true);
+    }
   }, []);
 
   const closeTray = useCallback(() => {
@@ -76,6 +108,36 @@ export function ReactionEmojiBar({
     setHoveredEmoji(null);
     setTrayVisible(false);
   }, [trayProgress]);
+
+  // Compute anchored position: prefer directly above the react icon cluster;
+  // flip directly below only when there isn't enough room above (top edge).
+  const minTop = insets.top + Spacing.two;
+  const maxBottom = winH - insets.bottom - Spacing.three;
+  const trayW = Math.min(traySize.width || 320, winW - TRAY_EDGE_PAD * 2);
+  const trayH = traySize.height || ESTIMATED_TRAY_H;
+  const spaceAbove = anchorRect ? anchorRect.y - TRAY_GAP - minTop : -1;
+  const placeBelow = anchorRect ? spaceAbove < trayH : false;
+
+  const computedTop = anchorRect
+    ? placeBelow
+      ? Math.min(maxBottom - trayH, Math.max(minTop, anchorRect.y + anchorRect.height + TRAY_GAP))
+      : Math.max(minTop, anchorRect.y - trayH - TRAY_GAP)
+    : Math.max(minTop, (winH - trayH) / 2);
+
+  const computedLeft = anchorRect
+    ? Math.max(TRAY_EDGE_PAD, Math.min(anchorRect.x, winW - trayW - TRAY_EDGE_PAD))
+    : Math.max(TRAY_EDGE_PAD, (winW - trayW) / 2);
+
+  const trayAnimStyle = useAnimatedStyle(() => {
+    const slideOffset = placeBelow ? -6 : 6;
+    return {
+      opacity: trayProgress.value,
+      transform: [
+        { translateY: (1 - trayProgress.value) * slideOffset },
+        { scale: 0.9 + trayProgress.value * 0.1 },
+      ],
+    };
+  });
 
   const handlePrimaryReact = () => {
     hapticLight();
@@ -90,7 +152,7 @@ export function ReactionEmojiBar({
 
   return (
     <View style={styles.row}>
-      <View style={styles.leftCluster}>
+      <View ref={leftClusterRef} collapsable={false} style={styles.leftCluster}>
         <TouchableOpacity
           onPress={handlePrimaryReact}
           onLongPress={openTray}
@@ -202,7 +264,27 @@ export function ReactionEmojiBar({
           onRequestClose={closeTray}
         >
           <Pressable style={styles.trayBackdrop} onPress={closeTray}>
-            <Pressable onPress={() => {}}>
+            <Pressable
+              onPress={() => {}}
+              onLayout={(e) => {
+                const { width, height } = e.nativeEvent.layout;
+                if (
+                  width > 0 &&
+                  height > 0 &&
+                  (Math.abs(width - traySize.width) > 2 || Math.abs(height - traySize.height) > 2)
+                ) {
+                  setTraySize({ width, height });
+                }
+              }}
+              style={[
+                styles.trayAnchorWrap,
+                {
+                  top: computedTop,
+                  left: computedLeft,
+                  maxWidth: winW - TRAY_EDGE_PAD * 2,
+                },
+              ]}
+            >
               <Animated.View
                 style={[
                   styles.floatingTray,
@@ -320,10 +402,10 @@ const styles = StyleSheet.create({
   },
   trayBackdrop: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.32)',
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: Spacing.three,
+    backgroundColor: 'rgba(0,0,0,0.14)',
+  },
+  trayAnchorWrap: {
+    position: 'absolute',
   },
   floatingTray: {
     flexDirection: 'row',
