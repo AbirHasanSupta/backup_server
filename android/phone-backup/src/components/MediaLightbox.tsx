@@ -27,6 +27,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppIcon } from '@/components/AppIcon';
 import { GradientScrim } from '@/components/ui/GradientScrim';
 import { DownloadProgressPill } from '@/components/ui/DownloadProgressPill';
+import { MediaDetailsDrawer, LightboxMediaDetails } from '@/components/MediaDetailsDrawer';
 import { useDownloadProgress } from '@/utils/downloadProgressStore';
 import { Colors, Radius, Spacing, TextScale } from '@/constants/theme';
 import { hapticLight } from '@/utils/haptics';
@@ -57,6 +58,10 @@ export type MediaLightboxProps = {
   renderHeaderExtra?: (item: LightboxMediaItem, index: number) => React.ReactNode;
   renderFooterExtra?: (item: LightboxMediaItem, index: number) => React.ReactNode;
   loadingCurrent?: boolean;
+  /** Optional async metadata loader (defaults to showing fields from `item.raw`). */
+  loadDetails?: (item: LightboxMediaItem, index: number) => Promise<LightboxMediaDetails | null>;
+  /** Label shown when backup SHA-256 verification hash is unavailable. */
+  detailsSourceLabel?: string;
 };
 
 const SPRING_CONFIG = { damping: 24, stiffness: 300, mass: 0.75 };
@@ -69,6 +74,7 @@ const MODE_NONE = 0;
 const MODE_ZOOM_PAN = 1;
 const MODE_HORIZONTAL = 2;
 const MODE_DISMISS = 3;
+const MODE_DETAILS = 4;
 
 function clampWorklet(val: number, min: number, max: number) {
   'worklet';
@@ -92,6 +98,8 @@ type ImageSlideProps = {
   onCommitIndex: (idx: number) => void;
   onToggleChrome: () => void;
   onDismiss: () => void;
+  onOpenDetails?: () => void;
+  detailsOpenSV: SharedValue<boolean>;
   loadingCurrent?: boolean;
 };
 
@@ -135,6 +143,8 @@ const ZoomableImageSlide = React.memo(function ZoomableImageSlide({
   onCommitIndex,
   onToggleChrome,
   onDismiss,
+  onOpenDetails,
+  detailsOpenSV,
   loadingCurrent,
 }: ImageSlideProps) {
   const [imgLoading, setImgLoading] = useState(false);
@@ -249,7 +259,7 @@ const ZoomableImageSlide = React.memo(function ZoomableImageSlide({
         .minDistance(6)
         .onStart(() => {
           'worklet';
-          if (isPinching.value) return;
+          if (isPinching.value || detailsOpenSV.value) return;
           cancelAnimation(translateX);
           cancelAnimation(translateY);
           cancelAnimation(dragX);
@@ -291,6 +301,8 @@ const ZoomableImageSlide = React.memo(function ZoomableImageSlide({
               panMode.value = MODE_HORIZONTAL;
             } else if (e.translationY > 10 && absY > absX * 1.05) {
               panMode.value = MODE_DISMISS;
+            } else if (onOpenDetails && e.translationY < -12 && absY > absX * 1.25) {
+              panMode.value = MODE_DETAILS;
             } else {
               return;
             }
@@ -317,7 +329,7 @@ const ZoomableImageSlide = React.memo(function ZoomableImageSlide({
           'worklet';
           const mode = panMode.value;
           panMode.value = MODE_NONE;
-          if (isPinching.value) return;
+          if (isPinching.value || detailsOpenSV.value) return;
 
           if (mode === MODE_ZOOM_PAN) {
             const maxX = Math.max(0, (slideWidth * (scale.value - 1)) / 2);
@@ -376,6 +388,14 @@ const ZoomableImageSlide = React.memo(function ZoomableImageSlide({
             return;
           }
 
+          if (mode === MODE_DETAILS) {
+            if (onOpenDetails && (e.translationY < -70 || e.velocityY < -450)) {
+              runOnJS(hapticLight)();
+              runOnJS(onOpenDetails)();
+            }
+            return;
+          }
+
           if (mode === MODE_DISMISS) {
             if (dismissTy.value > 100 || (dismissTy.value > 40 && e.velocityY > 550)) {
               isDismissing.value = true;
@@ -430,6 +450,8 @@ const ZoomableImageSlide = React.memo(function ZoomableImageSlide({
       chromeVisibleSV,
       onCommitIndex,
       onDismiss,
+      onOpenDetails,
+      detailsOpenSV,
       isPinching,
     ],
   );
@@ -596,6 +618,8 @@ type CustomSlideProps = {
   onCommitIndex: (idx: number) => void;
   onToggleChrome: () => void;
   onDismiss: () => void;
+  onOpenDetails?: () => void;
+  detailsOpenSV: SharedValue<boolean>;
   renderCustomMedia: (item: LightboxMediaItem, isActive: boolean, index: number) => React.ReactNode;
 };
 
@@ -627,6 +651,8 @@ const CustomMediaSlide = React.memo(function CustomMediaSlide({
   onCommitIndex,
   onToggleChrome,
   onDismiss,
+  onOpenDetails,
+  detailsOpenSV,
   renderCustomMedia,
 }: CustomSlideProps) {
   const panMode = useSharedValue(MODE_NONE);
@@ -645,6 +671,7 @@ const CustomMediaSlide = React.memo(function CustomMediaSlide({
         })
         .onUpdate((e) => {
           'worklet';
+          if (detailsOpenSV.value) return;
           if (panMode.value === MODE_NONE) {
             const absX = Math.abs(e.translationX);
             const absY = Math.abs(e.translationY);
@@ -652,6 +679,8 @@ const CustomMediaSlide = React.memo(function CustomMediaSlide({
               panMode.value = MODE_HORIZONTAL;
             } else if (e.translationY > 12 && absY > absX * 1.05) {
               panMode.value = MODE_DISMISS;
+            } else if (onOpenDetails && e.translationY < -14 && absY > absX * 1.25) {
+              panMode.value = MODE_DETAILS;
             } else {
               return;
             }
@@ -707,6 +736,11 @@ const CustomMediaSlide = React.memo(function CustomMediaSlide({
               });
             } else {
               dragX.value = withSpring(0, SPRING_CONFIG);
+            }
+          } else if (mode === MODE_DETAILS) {
+            if (onOpenDetails && (e.translationY < -70 || e.velocityY < -450)) {
+              runOnJS(hapticLight)();
+              runOnJS(onOpenDetails)();
             }
           } else if (mode === MODE_DISMISS) {
             if (dismissTy.value > 100 || (dismissTy.value > 40 && e.velocityY > 550)) {
@@ -766,6 +800,8 @@ const CustomMediaSlide = React.memo(function CustomMediaSlide({
       onCommitIndex,
       onToggleChrome,
       onDismiss,
+      onOpenDetails,
+      detailsOpenSV,
     ],
   );
 
@@ -848,6 +884,8 @@ export function MediaLightbox({
   renderHeaderExtra,
   renderFooterExtra,
   loadingCurrent,
+  loadDetails,
+  detailsSourceLabel,
 }: MediaLightboxProps) {
   const insets = useSafeAreaInsets();
   const { width: winW, height: winH } = useWindowDimensions();
@@ -858,6 +896,15 @@ export function MediaLightbox({
   const safeInitial = Math.max(0, Math.min(initialIndex, Math.max(0, items.length - 1)));
   const [activeIndex, setActiveIndex] = useState(safeInitial);
   const [chromeVisible, setChromeVisible] = useState(true);
+  const [detailsVisible, setDetailsVisible] = useState(false);
+  const [detailsLoading, setDetailsLoading] = useState(false);
+  const [detailsData, setDetailsData] = useState<LightboxMediaDetails | null>(null);
+  const detailsGenRef = useRef(0);
+  const detailsOpenSV = useSharedValue(false);
+
+  useEffect(() => {
+    detailsOpenSV.value = detailsVisible;
+  }, [detailsVisible, detailsOpenSV]);
 
   const itemCountSV = useSharedValue(items.length);
   const baseIndexSV = useSharedValue(safeInitial);
@@ -887,6 +934,9 @@ export function MediaLightbox({
       isDismissing.value = false;
       setChromeVisible(true);
       chromeVisibleSV.value = true;
+      setDetailsVisible(false);
+      setDetailsData(null);
+      detailsOpenSV.value = false;
       backdropOpacity.value = 1;
       chromeOpacity.value = 1;
     }
@@ -902,6 +952,7 @@ export function MediaLightbox({
     backdropOpacity,
     chromeOpacity,
     chromeVisibleSV,
+    detailsOpenSV,
   ]);
 
   // Keep activeIndex in bounds if items are deleted while the lightbox is open
@@ -978,6 +1029,59 @@ export function MediaLightbox({
   const dlProgress = useDownloadProgress();
   const isDownloadingActive = dlProgress?.status === 'preparing' || dlProgress?.status === 'downloading';
 
+  const buildFallbackDetails = useCallback((item: LightboxMediaItem | null): LightboxMediaDetails | null => {
+    if (!item) return null;
+    const raw = (item.raw && typeof item.raw === 'object') ? item.raw : {};
+    return {
+      filename: raw.name || item.title || (typeof raw.path === 'string' ? raw.path.split('/').pop() : undefined),
+      relativePath: raw.relativePath || raw.path,
+      size: typeof raw.size === 'number' ? raw.size : undefined,
+      modified_time: raw.modified_time ?? raw.modifiedTime ?? null,
+      uploaded_time: raw.uploaded_time ?? null,
+      duration: raw.duration_sec ?? raw.duration ?? undefined,
+      sha256: typeof raw.sha256 === 'string' ? raw.sha256 : null,
+      backup_verified: typeof raw.sha256 === 'string' && raw.sha256.length > 0,
+    };
+  }, []);
+
+  const openDetails = useCallback(() => {
+    if (!activeItem) return;
+    setDetailsVisible(true);
+    const fallback = buildFallbackDetails(activeItem);
+    setDetailsData(fallback);
+    if (!loadDetails) {
+      setDetailsLoading(false);
+      return;
+    }
+    const gen = ++detailsGenRef.current;
+    setDetailsLoading(true);
+    loadDetails(activeItem, activeIndex)
+      .then((res) => {
+        if (gen !== detailsGenRef.current) return;
+        if (res) {
+          setDetailsData({ ...fallback, ...res });
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (gen === detailsGenRef.current) setDetailsLoading(false);
+      });
+  }, [activeItem, activeIndex, buildFallbackDetails, loadDetails]);
+
+  const closeDetails = useCallback(() => {
+    detailsGenRef.current += 1;
+    setDetailsVisible(false);
+    setDetailsLoading(false);
+  }, []);
+
+  // Close drawer safely when active slide changes
+  useEffect(() => {
+    if (detailsVisible) {
+      closeDetails();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeIndex]);
+
   if (!visible || items.length === 0) return null;
 
   // Render strictly activeIndex - 1 .. activeIndex + 1 for instant swiping + low memory
@@ -991,7 +1095,10 @@ export function MediaLightbox({
       visible={visible}
       transparent
       animationType="fade"
-      onRequestClose={onClose}
+      onRequestClose={() => {
+        if (detailsVisible) closeDetails();
+        else onClose();
+      }}
       statusBarTranslucent
     >
       <GestureHandlerRootView
@@ -1051,6 +1158,8 @@ export function MediaLightbox({
                     onCommitIndex={commitIndex}
                     onToggleChrome={toggleChrome}
                     onDismiss={onClose}
+                    onOpenDetails={openDetails}
+                    detailsOpenSV={detailsOpenSV}
                     renderCustomMedia={renderCustomMedia!}
                   />
                 ) : (
@@ -1071,6 +1180,8 @@ export function MediaLightbox({
                     onCommitIndex={commitIndex}
                     onToggleChrome={toggleChrome}
                     onDismiss={onClose}
+                    onOpenDetails={openDetails}
+                    detailsOpenSV={detailsOpenSV}
                     loadingCurrent={loadingCurrent}
                   />
                 )}
@@ -1112,6 +1223,18 @@ export function MediaLightbox({
 
             <View style={styles.topRight} pointerEvents="box-none">
               {activeItem && renderHeaderExtra ? renderHeaderExtra(activeItem, activeIndex) : null}
+              {activeItem ? (
+                <TouchableOpacity
+                  onPress={openDetails}
+                  style={styles.iconBtn}
+                  hitSlop={8}
+                  activeOpacity={0.7}
+                  accessibilityRole="button"
+                  accessibilityLabel="Media details"
+                >
+                  <AppIcon androidName="info_outline" iosName="info.circle" color={Colors.onMedia} size={20} />
+                </TouchableOpacity>
+              ) : null}
               {activeItem && onShare ? (
                 <TouchableOpacity
                   onPress={() => onShare(activeItem, activeIndex)}
@@ -1165,6 +1288,19 @@ export function MediaLightbox({
         ) : null}
         {/* Floating download progress pill visible directly inside the preview modal */}
         <DownloadProgressPill topOffset={insets.top + 66} onMedia />
+
+        <MediaDetailsDrawer
+          visible={detailsVisible}
+          loading={detailsLoading}
+          title={activeItem?.title}
+          sourceLabel={detailsSourceLabel}
+          details={detailsData}
+          onClose={closeDetails}
+          onNavigatePlaces={() => {
+            closeDetails();
+            onClose();
+          }}
+        />
       </GestureHandlerRootView>
     </Modal>
   );

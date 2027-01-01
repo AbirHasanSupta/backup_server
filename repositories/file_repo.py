@@ -167,6 +167,23 @@ def insert_file_and_touch_device(
     return touch_device_and_get_stats(device_ip, device_id=device_id, files_delta=1, size_delta=size)
 
 
+def get_file_record(device_id: str, relative_path: str) -> Dict[str, Any] | None:
+    """Return backup DB record metadata (hash, size, timestamps) for one file."""
+    if not device_id or not relative_path:
+        return None
+    norm = relative_path.replace("\\", "/").lstrip("/")
+    row = execute_read_one(
+        "SELECT path, size, modified_time, sha256, uploaded_time FROM files WHERE device_id = ? AND path = ? LIMIT 1",
+        (device_id, norm),
+    )
+    if not row and norm != relative_path:
+        row = execute_read_one(
+            "SELECT path, size, modified_time, sha256, uploaded_time FROM files WHERE device_id = ? AND path = ? LIMIT 1",
+            (device_id, relative_path),
+        )
+    return dict(row) if row else None
+
+
 def get_files_for_device(device_id: str, prefix: str = "") -> List[Dict[str, Any]]:
     if is_postgres():
         if prefix:

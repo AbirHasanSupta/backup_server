@@ -445,6 +445,8 @@ def _extract_media_metadata(full_path: str) -> dict:
             with Image.open(full_path) as img:
                 res["width"] = img.width
                 res["height"] = img.height
+                if img.format:
+                    res["format"] = _clean_str(img.format)
                 if img.width and img.height:
                     res["megapixels"] = round((img.width * img.height) / 1_000_000, 1)
                 exif = img.getexif()
@@ -588,6 +590,26 @@ async def get_file_metadata(
     meta = await asyncio.to_thread(_extract_media_metadata, full_path)
     if not meta:
         raise HTTPException(status_code=404, detail="Metadata unavailable or file not found")
+
+    if not source_id or source_id == "phone":
+        rec = (
+            await asyncio.to_thread(file_repo.get_file_record, device_id, target_path)
+            if device_id
+            else None
+        )
+        if rec:
+            meta["sha256"] = rec.get("sha256") or None
+            meta["uploaded_time"] = rec.get("uploaded_time")
+            if rec.get("modified_time") and not meta.get("modified_time"):
+                meta["modified_time"] = rec.get("modified_time")
+            meta["backup_verified"] = bool(rec.get("sha256"))
+        else:
+            meta["sha256"] = None
+            meta["backup_verified"] = False
+    else:
+        meta["sha256"] = None
+        meta["backup_verified"] = False
+
     return {"ok": True, "metadata": meta}
 
 

@@ -106,6 +106,7 @@ import {
   buildSharePreviewUrl,
   buildShareDownloadUrl,
   downloadShareFile,
+  getFileMetadata,
 } from '../../../downloader';
 import { getServerIp } from '../../../settings';
 import { checkServerReachable, setServerAvailable, getCachedServerAvailable } from '../../../connectionMode';
@@ -4138,6 +4139,30 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
             onIndexChange={handlePreviewNavigate}
             onDownload={(item) => handleDownloadSingle(item.raw as RemoteFile)}
             onShare={!isFeedMode ? (item) => handleShareFromPreview(item.raw as RemoteFile) : undefined}
+            detailsSourceLabel={
+              sourceMode === 'shared'
+                ? 'Shared folder'
+                : isFeedMode
+                  ? 'Shared post'
+                  : 'Hash unavailable'
+            }
+            loadDetails={async (item) => {
+              const targetFile = item.raw as RemoteFile;
+              if (!targetFile?.path || targetFile.kind === 'share' || targetFile.is_p2p || (sourceMode === 'shared' && localDriveSourceId)) {
+                return null;
+              }
+              const targetSourceId =
+                targetFile.kind === 'shared'
+                  ? (targetFile.source_id ?? effectiveSharedSourceId)
+                  : sourceMode === 'shared'
+                    ? effectiveSharedSourceId
+                    : 'phone';
+              return await getFileMetadata({
+                path: targetFile.path,
+                deviceId: serverConfig?.deviceId || null,
+                sourceId: targetSourceId || 'phone',
+              });
+            }}
             renderCustomMedia={(item, isActive) => {
               const targetFile = item.raw as RemoteFile;
               const targetName = item.title || targetFile.path;

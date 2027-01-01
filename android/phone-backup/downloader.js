@@ -3890,6 +3890,58 @@ async function handleLocalP2PDeleteComment(commentId) {
   return { ok: true, comment_id: commentId };
 }
 
+const _metadataCache = new Map();
+const MAX_METADATA_CACHE = 50;
+
+/**
+ * Fetch enriched EXIF / video / backup-verification metadata for a media item.
+ * Cached in an in-memory 50-entry LRU map for instant swipe-up drawer opens.
+ *
+ * @param {{ path: string, deviceId?: string | null, sourceId?: string | null }} params
+ */
+export async function getFileMetadata({ path, deviceId = null, sourceId = null }) {
+  if (!path) return null;
+  const cacheKey = `${sourceId || 'phone'}:${deviceId || ''}:${path}`;
+  if (_metadataCache.has(cacheKey)) {
+    const cached = _metadataCache.get(cacheKey);
+    _metadataCache.delete(cacheKey);
+    _metadataCache.set(cacheKey, cached);
+    return cached;
+  }
+
+  const isServer = await isServerMode();
+  if (!isServer) return null;
+
+  try {
+    const cfg = await getConfig();
+    if (!cfg?.ip || !cfg?.port) return null;
+    const host = formatHostForUrl(cfg.ip);
+    const params = new URLSearchParams({ relative_path: path });
+    const devId = deviceId || cfg.deviceId;
+    if (devId) params.set('device_id', devId);
+    if (sourceId && sourceId !== 'phone') params.set('source_id', sourceId);
+    const res = await fetchJsonWithTimeout(
+      `http://${host}:${cfg.port}/api/files/metadata?${params.toString()}`,
+      { headers: { Authorization: `Bearer ${cfg.key}` } },
+      5000
+    );
+    const meta = res?.metadata || null;
+    if (meta) {
+      if (_metadataCache.size >= MAX_METADATA_CACHE) {
+        const oldestKey = _metadataCache.keys().next().value;
+        if (oldestKey !== undefined) _metadataCache.delete(oldestKey);
+      }
+      _metadataCache.set(cacheKey, meta);
+    }
+    return meta;
+  } catch (err) {
+    if (isNetworkFailure(err)) {
+      await setServerAvailable(false);
+    }
+    return null;
+  }
+}
+
 /**
  * Delete a comment.
  * @param {number|string} commentId
