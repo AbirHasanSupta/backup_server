@@ -67,7 +67,7 @@ import { connectToServer } from '../../../connectToServer';
 import { checkDeviceConnection } from '../../../uploader';
 import { updateUsernameOnServer, getGoogleDriveApiKey, saveGoogleDriveApiKey } from '../../../downloader';
 import { setServerAvailable } from '../../../connectionMode';
-import { syncWidgetServerConfig } from '../../../widget';
+import { syncWidgetServerConfig, triggerAllWidgetsRefresh } from '../../../widget';
 import { AppColors, Spacing, Radius, TextScale, BottomTabInset, Shadows } from '@/constants/theme';
 import { ServerDiscoverySheet } from '@/components/ServerDiscoverySheet';
 import { P2PDiscoverySheet } from '@/components/P2PDiscoverySheet';
@@ -1401,6 +1401,30 @@ export default function SettingsScreen() {
             </AnimatedPressable>
             <Text style={styles.hintText}>
               Removes temporary preview images and disk cache files to free up storage space.
+            </Text>
+
+            <View style={styles.divider} />
+
+            <AnimatedPressable
+              id="refresh-widgets-button"
+              style={styles.outlineBtn}
+              onPress={async () => {
+                hapticLight();
+                const ok = await triggerAllWidgetsRefresh();
+                showToast({
+                  type: ok ? 'success' : 'info',
+                  message: ok ? 'Home screen widgets refreshed.' : 'Widgets are available on Android builds.',
+                });
+              }}
+              scaleDown={0.95}
+              accessibilityRole="button"
+              accessibilityLabel="Refresh home screen widgets"
+            >
+              <AppIcon androidName="widgets" iosName="square.grid.2x2" color={colors.primary} size={18} />
+              <Text style={styles.outlineBtnText}>Refresh home widgets</Text>
+            </AnimatedPressable>
+            <Text style={styles.hintText}>
+              Updates Sync Now, Streak &amp; Status, On This Day, Memories, and Quiz widgets on your home screen.
             </Text>
 
             <View style={styles.divider} />

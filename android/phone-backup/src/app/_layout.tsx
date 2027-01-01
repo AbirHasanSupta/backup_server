@@ -13,7 +13,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import * as MediaLibrary from 'expo-media-library';
-import { registerBackgroundTask } from '../../backgroundTask';
+import { registerBackgroundTask, getCurrentSyncState } from '../../backgroundTask';
 import {
   setupNotifications,
   showMemoriesNotification,
@@ -49,7 +49,7 @@ import {
   setLastStreakRiskNotifiedDate,
   todayStr as streakTodayStr,
 } from '../../streak';
-import { syncWidgetServerConfig } from '../../widget';
+import { syncWidgetServerConfig, syncWidgetBackupSnapshot } from '../../widget';
 import { AppThemeProvider, useAppTheme } from '@/hooks/use-app-theme';
 import { ToastProvider } from '@/components/ui/Toast';
 import { DownloadProgressPill } from '@/components/ui/DownloadProgressPill';
@@ -195,6 +195,9 @@ function RootLayoutContent() {
       await setupNotifications().catch(() => {});
       await registerBackgroundTask();
       syncWidgetServerConfig().catch(() => {});
+      getCurrentSyncState()
+        .then((s) => syncWidgetBackupSnapshot({ syncing: Boolean(s?.active) }))
+        .catch(() => syncWidgetBackupSnapshot({ syncing: false }));
       initializeP2PServer();
       initConnectionMode().catch(() => {});
       connectWebSocket().catch(() => {});
@@ -223,10 +226,25 @@ function RootLayoutContent() {
 
     const settingsSub = DeviceEventEmitter.addListener('settings-updated', () => {
       syncWidgetServerConfig().catch(() => {});
+      getCurrentSyncState()
+        .then((s) => syncWidgetBackupSnapshot({ syncing: Boolean(s?.active) }))
+        .catch(() => syncWidgetBackupSnapshot({ syncing: false }));
+    });
+    const failedSub = DeviceEventEmitter.addListener('failed-uploads-updated', (summary: any) => {
+      syncWidgetBackupSnapshot({
+        failedCount: typeof summary?.count === 'number' ? summary.count : undefined,
+      }).catch(() => {});
+    });
+    const pendingSub = DeviceEventEmitter.addListener('pending-backup-updated', (summary: any) => {
+      syncWidgetBackupSnapshot({
+        pendingCount: typeof summary?.count === 'number' ? summary.count : undefined,
+      }).catch(() => {});
     });
 
     return () => {
       settingsSub.remove();
+      failedSub.remove();
+      pendingSub.remove();
       networkSub?.remove?.();
       disconnectWebSocket();
     };
@@ -298,6 +316,7 @@ function RootLayoutContent() {
       <Stack.Screen name="free-up" />
       <Stack.Screen name="saved-reels" />
       <Stack.Screen name="link-browser" />
+      <Stack.Screen name="sync-now" options={{ animation: 'none' }} />
     </Stack>
   );
 }

@@ -14,6 +14,9 @@ const WAKE_LOCK_MODULE_NAME = 'PhoneBackupWakeLock';
 const WIDGET_MODULE_NAME = 'PhoneBackupWidget';
 const WIDGET_PROVIDER_CLASS = 'BackupWidgetProvider';
 const QUIZ_WIDGET_PROVIDER_CLASS = 'QuizWidgetProvider';
+const SYNC_NOW_WIDGET_PROVIDER_CLASS = 'SyncNowWidgetProvider';
+const STREAK_STATUS_WIDGET_PROVIDER_CLASS = 'StreakStatusWidgetProvider';
+const ON_THIS_DAY_WIDGET_PROVIDER_CLASS = 'OnThisDayWidgetProvider';
 
 function ensureUsesPermission(androidManifest, permissionName) {
   androidManifest.manifest['uses-permission'] =
@@ -114,6 +117,110 @@ function ensureQuizWidgetReceiver(androidManifest, packageName) {
       $: {
         'android:name': 'android.appwidget.provider',
         'android:resource': '@xml/quiz_widget_info',
+      },
+    },
+  ];
+}
+
+function ensureSyncNowWidgetReceiver(androidManifest, packageName) {
+  const mainApplication = AndroidConfig.Manifest.getMainApplicationOrThrow(androidManifest);
+  mainApplication.receiver = mainApplication.receiver || [];
+
+  const receiverName = `${packageName}.${SYNC_NOW_WIDGET_PROVIDER_CLASS}`;
+
+  let receiver = mainApplication.receiver.find((candidate) => {
+    return candidate?.$?.['android:name'] === receiverName;
+  });
+
+  if (!receiver) {
+    receiver = { $: {} };
+    mainApplication.receiver.push(receiver);
+  }
+
+  receiver.$['android:name'] = receiverName;
+  receiver.$['android:exported'] = 'true';
+  receiver.$['android:label'] = 'Sync Now';
+
+  receiver['intent-filter'] = receiver['intent-filter'] || [{}];
+  receiver['intent-filter'][0].action = [
+    { $: { 'android:name': 'android.appwidget.action.APPWIDGET_UPDATE' } },
+  ];
+
+  receiver['meta-data'] = [
+    {
+      $: {
+        'android:name': 'android.appwidget.provider',
+        'android:resource': '@xml/sync_now_widget_info',
+      },
+    },
+  ];
+}
+
+function ensureStreakStatusWidgetReceiver(androidManifest, packageName) {
+  const mainApplication = AndroidConfig.Manifest.getMainApplicationOrThrow(androidManifest);
+  mainApplication.receiver = mainApplication.receiver || [];
+
+  const receiverName = `${packageName}.${STREAK_STATUS_WIDGET_PROVIDER_CLASS}`;
+
+  let receiver = mainApplication.receiver.find((candidate) => {
+    return candidate?.$?.['android:name'] === receiverName;
+  });
+
+  if (!receiver) {
+    receiver = { $: {} };
+    mainApplication.receiver.push(receiver);
+  }
+
+  receiver.$['android:name'] = receiverName;
+  receiver.$['android:exported'] = 'true';
+  receiver.$['android:label'] = 'Backup Streak & Status';
+
+  receiver['intent-filter'] = receiver['intent-filter'] || [{}];
+  receiver['intent-filter'][0].action = [
+    { $: { 'android:name': 'android.appwidget.action.APPWIDGET_UPDATE' } },
+  ];
+
+  receiver['meta-data'] = [
+    {
+      $: {
+        'android:name': 'android.appwidget.provider',
+        'android:resource': '@xml/streak_status_widget_info',
+      },
+    },
+  ];
+}
+
+function ensureOnThisDayWidgetReceiver(androidManifest, packageName) {
+  const mainApplication = AndroidConfig.Manifest.getMainApplicationOrThrow(androidManifest);
+  mainApplication.receiver = mainApplication.receiver || [];
+
+  const receiverName = `${packageName}.${ON_THIS_DAY_WIDGET_PROVIDER_CLASS}`;
+
+  let receiver = mainApplication.receiver.find((candidate) => {
+    return candidate?.$?.['android:name'] === receiverName;
+  });
+
+  if (!receiver) {
+    receiver = { $: {} };
+    mainApplication.receiver.push(receiver);
+  }
+
+  receiver.$['android:name'] = receiverName;
+  receiver.$['android:exported'] = 'true';
+  receiver.$['android:label'] = 'On This Day';
+
+  receiver['intent-filter'] = receiver['intent-filter'] || [{}];
+  receiver['intent-filter'][0].action = [
+    { $: { 'android:name': 'android.appwidget.action.APPWIDGET_UPDATE' } },
+    { $: { 'android:name': `${packageName}.ACTION_OTD_REFRESH` } },
+    { $: { 'android:name': `${packageName}.ACTION_OTD_NEXT` } },
+  ];
+
+  receiver['meta-data'] = [
+    {
+      $: {
+        'android:name': 'android.appwidget.provider',
+        'android:resource': '@xml/on_this_day_widget_info',
       },
     },
   ];
@@ -230,6 +337,7 @@ import com.facebook.react.bridge.Promise;
 import com.facebook.react.bridge.ReactApplicationContext;
 import com.facebook.react.bridge.ReactContextBaseJavaModule;
 import com.facebook.react.bridge.ReactMethod;
+import com.facebook.react.bridge.ReadableMap;
 
 public class BackupWidgetModule extends ReactContextBaseJavaModule {
   private static final String MODULE_NAME = "${WIDGET_MODULE_NAME}";
@@ -238,6 +346,16 @@ public class BackupWidgetModule extends ReactContextBaseJavaModule {
   public static final String KEY_SERVER_PORT = "server_port";
   public static final String KEY_TOKEN = "token";
   public static final String KEY_DEVICE_ID = "device_id";
+  public static final String KEY_LAST_SYNC_MS = "last_sync_ms";
+  public static final String KEY_TOTAL_SYNCED = "total_synced";
+  public static final String KEY_TOTAL_BYTES = "total_bytes";
+  public static final String KEY_PENDING_COUNT = "pending_count";
+  public static final String KEY_FAILED_COUNT = "failed_count";
+  public static final String KEY_STREAK_CURRENT = "streak_current";
+  public static final String KEY_STREAK_LONGEST = "streak_longest";
+  public static final String KEY_STREAK_AT_RISK = "streak_at_risk";
+  public static final String KEY_SYNCING = "syncing";
+  public static final String KEY_SERVER_LABEL = "server_label";
 
   public BackupWidgetModule(ReactApplicationContext reactContext) {
     super(reactContext);
@@ -282,6 +400,7 @@ public class BackupWidgetModule extends ReactContextBaseJavaModule {
       if (endpointChanged) {
         BackupWidgetProvider.resetForServerChange(context);
         QuizWidgetProvider.resetForServerChange(context);
+        OnThisDayWidgetProvider.resetForServerChange(context);
       }
 
       requestWidgetUpdate(context, configChanged);
@@ -332,6 +451,63 @@ public class BackupWidgetModule extends ReactContextBaseJavaModule {
     }
   }
 
+  @ReactMethod
+  public void updateBackupSnapshot(ReadableMap snapshot, Promise promise) {
+    try {
+      Context context = getReactApplicationContext().getApplicationContext();
+      SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+      SharedPreferences.Editor editor = prefs.edit();
+      if (snapshot != null) {
+        if (snapshot.hasKey("lastSyncMs") && !snapshot.isNull("lastSyncMs")) {
+          editor.putLong(KEY_LAST_SYNC_MS, Math.max(0L, (long) snapshot.getDouble("lastSyncMs")));
+        }
+        if (snapshot.hasKey("totalSynced") && !snapshot.isNull("totalSynced")) {
+          editor.putInt(KEY_TOTAL_SYNCED, (int) Math.max(0L, Math.round(snapshot.getDouble("totalSynced"))));
+        }
+        if (snapshot.hasKey("totalBytes") && !snapshot.isNull("totalBytes")) {
+          editor.putLong(KEY_TOTAL_BYTES, Math.max(0L, (long) snapshot.getDouble("totalBytes")));
+        }
+        if (snapshot.hasKey("pendingCount") && !snapshot.isNull("pendingCount")) {
+          editor.putInt(KEY_PENDING_COUNT, (int) Math.max(0L, Math.round(snapshot.getDouble("pendingCount"))));
+        }
+        if (snapshot.hasKey("failedCount") && !snapshot.isNull("failedCount")) {
+          editor.putInt(KEY_FAILED_COUNT, (int) Math.max(0L, Math.round(snapshot.getDouble("failedCount"))));
+        }
+        if (snapshot.hasKey("streakCurrent") && !snapshot.isNull("streakCurrent")) {
+          editor.putInt(KEY_STREAK_CURRENT, (int) Math.max(0L, Math.round(snapshot.getDouble("streakCurrent"))));
+        }
+        if (snapshot.hasKey("streakLongest") && !snapshot.isNull("streakLongest")) {
+          editor.putInt(KEY_STREAK_LONGEST, (int) Math.max(0L, Math.round(snapshot.getDouble("streakLongest"))));
+        }
+        if (snapshot.hasKey("streakAtRisk") && !snapshot.isNull("streakAtRisk")) {
+          editor.putBoolean(KEY_STREAK_AT_RISK, snapshot.getBoolean("streakAtRisk"));
+        }
+        if (snapshot.hasKey("syncing") && !snapshot.isNull("syncing")) {
+          editor.putBoolean(KEY_SYNCING, snapshot.getBoolean("syncing"));
+        }
+        if (snapshot.hasKey("serverLabel") && !snapshot.isNull("serverLabel")) {
+          editor.putString(KEY_SERVER_LABEL, snapshot.getString("serverLabel"));
+        }
+      }
+      editor.apply();
+      SyncNowWidgetProvider.updateAll(context);
+      StreakStatusWidgetProvider.updateAll(context);
+      promise.resolve(true);
+    } catch (Exception exception) {
+      promise.reject("E_WIDGET_SNAPSHOT_FAILED", exception);
+    }
+  }
+
+  @ReactMethod
+  public void refreshAllWidgets(Promise promise) {
+    try {
+      requestWidgetUpdate(getReactApplicationContext().getApplicationContext(), true);
+      promise.resolve(true);
+    } catch (Exception exception) {
+      promise.reject("E_WIDGET_REFRESH_ALL_FAILED", exception);
+    }
+  }
+
   private void requestWidgetUpdate(Context context, boolean forceNew) {
     AppWidgetManager manager = AppWidgetManager.getInstance(context);
     ComponentName provider = new ComponentName(context, BackupWidgetProvider.class);
@@ -344,6 +520,13 @@ public class BackupWidgetModule extends ReactContextBaseJavaModule {
     if (quizIds != null && quizIds.length > 0) {
       QuizWidgetProvider.updateWidgets(context, manager, quizIds, forceNew);
     }
+    ComponentName otdProvider = new ComponentName(context, OnThisDayWidgetProvider.class);
+    int[] otdIds = manager.getAppWidgetIds(otdProvider);
+    if (otdIds != null && otdIds.length > 0) {
+      OnThisDayWidgetProvider.updateWidgets(context, manager, otdIds, forceNew, false);
+    }
+    SyncNowWidgetProvider.updateAll(context);
+    StreakStatusWidgetProvider.updateAll(context);
   }
 }
 `
@@ -938,7 +1121,7 @@ public class BackupWidgetProvider extends AppWidgetProvider {
     }
   }
 
-  private static String buildItemDeepLink(
+  static String buildItemDeepLink(
     String source,
     String baseLink,
     String relativePath,
@@ -1648,6 +1831,660 @@ public class QuizWidgetProvider extends AppWidgetProvider {
     }
 
     return views;
+  }
+}
+`
+  );
+
+  writeJavaFile(
+    javaDir,
+    'SyncNowWidgetProvider.java',
+    `package ${packageName};
+
+import android.app.PendingIntent;
+import android.appwidget.AppWidgetManager;
+import android.appwidget.AppWidgetProvider;
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.net.Uri;
+import android.os.Build;
+import android.text.format.DateUtils;
+import android.widget.RemoteViews;
+
+public class SyncNowWidgetProvider extends AppWidgetProvider {
+  private static final int REQ_OPEN_HOME = 3001;
+  private static final int REQ_SYNC_NOW = 3002;
+
+  @Override
+  public void onUpdate(Context context, AppWidgetManager appWidgetManager, int[] appWidgetIds) {
+    updateWidgets(context.getApplicationContext(), appWidgetManager, appWidgetIds);
+  }
+
+  public static void updateWidgets(Context context, AppWidgetManager manager, int[] appWidgetIds) {
+    if (appWidgetIds == null || appWidgetIds.length == 0) return;
+    RemoteViews views = buildRemoteViews(context);
+    for (int id : appWidgetIds) {
+      manager.updateAppWidget(id, views);
+    }
+  }
+
+  public static void updateAll(Context context) {
+    try {
+      AppWidgetManager manager = AppWidgetManager.getInstance(context);
+      int[] ids = manager.getAppWidgetIds(new ComponentName(context, SyncNowWidgetProvider.class));
+      if (ids != null && ids.length > 0) {
+        updateWidgets(context, manager, ids);
+      }
+    } catch (Exception ignored) {}
+  }
+
+  private static RemoteViews buildRemoteViews(Context context) {
+    SharedPreferences prefs = context.getSharedPreferences(BackupWidgetModule.PREFS_NAME, Context.MODE_PRIVATE);
+    boolean syncing = prefs.getBoolean(BackupWidgetModule.KEY_SYNCING, false);
+    int failedCount = prefs.getInt(BackupWidgetModule.KEY_FAILED_COUNT, 0);
+    int pendingCount = prefs.getInt(BackupWidgetModule.KEY_PENDING_COUNT, 0);
+    long lastSyncMs = prefs.getLong(BackupWidgetModule.KEY_LAST_SYNC_MS, 0L);
+
+    RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.widget_sync_now);
+
+    if (syncing) {
+      views.setImageViewResource(R.id.sync_widget_dot, R.drawable.widget_dot_syncing);
+      views.setTextViewText(R.id.sync_widget_status, "Syncing\\u2026");
+      views.setTextViewText(R.id.sync_widget_btn_label, "Open Sync");
+    } else if (failedCount > 0) {
+      views.setImageViewResource(R.id.sync_widget_dot, R.drawable.widget_dot_error);
+      views.setTextViewText(R.id.sync_widget_status, failedCount + " failed");
+      views.setTextViewText(R.id.sync_widget_btn_label, "Retry / Sync");
+    } else if (pendingCount > 0) {
+      views.setImageViewResource(R.id.sync_widget_dot, R.drawable.widget_dot_pending);
+      views.setTextViewText(R.id.sync_widget_status, pendingCount + " pending");
+      views.setTextViewText(R.id.sync_widget_btn_label, "Sync Now");
+    } else {
+      views.setImageViewResource(R.id.sync_widget_dot, R.drawable.widget_dot_idle);
+      views.setTextViewText(R.id.sync_widget_status, "Up to date");
+      views.setTextViewText(R.id.sync_widget_btn_label, "Sync Now");
+    }
+
+    if (lastSyncMs > 0L) {
+      CharSequence rel = DateUtils.getRelativeTimeSpanString(
+        lastSyncMs,
+        System.currentTimeMillis(),
+        DateUtils.MINUTE_IN_MILLIS,
+        DateUtils.FORMAT_ABBREV_RELATIVE
+      );
+      views.setTextViewText(R.id.sync_widget_last_sync, "Last sync: " + rel);
+    } else {
+      views.setTextViewText(R.id.sync_widget_last_sync, "Last sync: Never");
+    }
+
+    int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+      flags |= PendingIntent.FLAG_IMMUTABLE;
+    }
+
+    // Launch MainActivity cleanly via deep link so Android 12+ foreground-service
+    // restrictions are respected when starting a manual sync.
+    Intent syncIntent = new Intent(Intent.ACTION_VIEW, Uri.parse(syncing ? "phonebackup:///" : "phonebackup://sync-now"));
+    syncIntent.setPackage(context.getPackageName());
+    syncIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+    PendingIntent syncPending = PendingIntent.getActivity(context, REQ_SYNC_NOW, syncIntent, flags);
+    views.setOnClickPendingIntent(R.id.sync_widget_btn, syncPending);
+
+    Intent openIntent = new Intent(
+      Intent.ACTION_VIEW,
+      Uri.parse(failedCount > 0 ? "phonebackup://pending?tab=failed" : "phonebackup:///")
+    );
+    openIntent.setPackage(context.getPackageName());
+    openIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+    PendingIntent openPending = PendingIntent.getActivity(context, REQ_OPEN_HOME, openIntent, flags);
+    views.setOnClickPendingIntent(R.id.sync_widget_root, openPending);
+
+    return views;
+  }
+}
+`
+  );
+
+  writeJavaFile(
+    javaDir,
+    'StreakStatusWidgetProvider.java',
+    `package ${packageName};
+
+import android.app.PendingIntent;
+import android.appwidget.AppWidgetManager;
+import android.appwidget.AppWidgetProvider;
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.graphics.Color;
+import android.net.Uri;
+import android.os.Build;
+import android.widget.RemoteViews;
+
+import java.util.Locale;
+
+public class StreakStatusWidgetProvider extends AppWidgetProvider {
+  private static final int REQ_OPEN_DASHBOARD = 4001;
+  private static final int REQ_OPEN_QUEUE = 4002;
+
+  @Override
+  public void onUpdate(Context context, AppWidgetManager appWidgetManager, int[] appWidgetIds) {
+    updateWidgets(context.getApplicationContext(), appWidgetManager, appWidgetIds);
+  }
+
+  public static void updateWidgets(Context context, AppWidgetManager manager, int[] appWidgetIds) {
+    if (appWidgetIds == null || appWidgetIds.length == 0) return;
+    RemoteViews views = buildRemoteViews(context);
+    for (int id : appWidgetIds) {
+      manager.updateAppWidget(id, views);
+    }
+  }
+
+  public static void updateAll(Context context) {
+    try {
+      AppWidgetManager manager = AppWidgetManager.getInstance(context);
+      int[] ids = manager.getAppWidgetIds(new ComponentName(context, StreakStatusWidgetProvider.class));
+      if (ids != null && ids.length > 0) {
+        updateWidgets(context, manager, ids);
+      }
+    } catch (Exception ignored) {}
+  }
+
+  private static String formatBytesCompact(long bytes) {
+    if (bytes <= 0L) return "Backed up";
+    double kb = bytes / 1024.0;
+    if (kb < 1024.0) return String.format(Locale.US, "%.0f KB", kb);
+    double mb = kb / 1024.0;
+    if (mb < 1024.0) return String.format(Locale.US, "%.1f MB", mb);
+    return String.format(Locale.US, "%.1f GB", mb / 1024.0);
+  }
+
+  private static String formatCountCompact(int count) {
+    if (count < 1000) return String.valueOf(Math.max(0, count));
+    if (count < 10000) return String.format(Locale.US, "%.1fk", count / 1000.0);
+    return (count / 1000) + "k";
+  }
+
+  private static RemoteViews buildRemoteViews(Context context) {
+    SharedPreferences prefs = context.getSharedPreferences(BackupWidgetModule.PREFS_NAME, Context.MODE_PRIVATE);
+    int streakCurrent = prefs.getInt(BackupWidgetModule.KEY_STREAK_CURRENT, 0);
+    boolean streakAtRisk = prefs.getBoolean(BackupWidgetModule.KEY_STREAK_AT_RISK, false);
+    int totalSynced = prefs.getInt(BackupWidgetModule.KEY_TOTAL_SYNCED, 0);
+    long totalBytes = prefs.getLong(BackupWidgetModule.KEY_TOTAL_BYTES, 0L);
+    int pendingCount = prefs.getInt(BackupWidgetModule.KEY_PENDING_COUNT, 0);
+    int failedCount = prefs.getInt(BackupWidgetModule.KEY_FAILED_COUNT, 0);
+    String serverLabel = prefs.getString(BackupWidgetModule.KEY_SERVER_LABEL, "");
+    if (serverLabel == null) serverLabel = "";
+
+    RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.widget_streak_status);
+
+    views.setTextViewText(R.id.streak_widget_badge, streakCurrent + (streakCurrent == 1 ? " day" : " days"));
+    views.setTextColor(R.id.streak_widget_badge, Color.parseColor(streakAtRisk ? "#F97316" : "#FBBF24"));
+    views.setTextViewText(R.id.streak_widget_backed_up, formatCountCompact(totalSynced));
+    views.setTextViewText(R.id.streak_widget_bytes, formatBytesCompact(totalBytes));
+
+    if (failedCount > 0) {
+      views.setTextViewText(R.id.streak_widget_queue_count, formatCountCompact(failedCount));
+      views.setTextColor(R.id.streak_widget_queue_count, Color.parseColor("#EF4444"));
+      views.setTextViewText(R.id.streak_widget_queue_label, "Failed");
+      views.setTextViewText(R.id.streak_widget_footer, "Tap Failed to inspect & retry");
+    } else if (pendingCount > 0) {
+      views.setTextViewText(R.id.streak_widget_queue_count, formatCountCompact(pendingCount));
+      views.setTextColor(R.id.streak_widget_queue_count, Color.parseColor("#F59E0B"));
+      views.setTextViewText(R.id.streak_widget_queue_label, "Pending");
+      views.setTextViewText(
+        R.id.streak_widget_footer,
+        streakAtRisk ? "Sync today to keep your streak!" : (serverLabel.isEmpty() ? "New files waiting to back up" : serverLabel)
+      );
+    } else {
+      views.setTextViewText(R.id.streak_widget_queue_count, "0");
+      views.setTextColor(R.id.streak_widget_queue_count, Color.parseColor("#34D399"));
+      views.setTextViewText(R.id.streak_widget_queue_label, "Pending");
+      views.setTextViewText(
+        R.id.streak_widget_footer,
+        streakAtRisk ? "Sync today to keep your streak!" : (serverLabel.isEmpty() ? "All files protected" : serverLabel)
+      );
+    }
+
+    int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+      flags |= PendingIntent.FLAG_IMMUTABLE;
+    }
+
+    Intent dashIntent = new Intent(Intent.ACTION_VIEW, Uri.parse("phonebackup:///"));
+    dashIntent.setPackage(context.getPackageName());
+    dashIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+    PendingIntent dashPending = PendingIntent.getActivity(context, REQ_OPEN_DASHBOARD, dashIntent, flags);
+    views.setOnClickPendingIntent(R.id.streak_widget_root, dashPending);
+
+    String queueUri = failedCount > 0
+      ? "phonebackup://pending?tab=failed"
+      : (pendingCount > 0 ? "phonebackup://pending" : "phonebackup:///");
+    Intent queueIntent = new Intent(Intent.ACTION_VIEW, Uri.parse(queueUri));
+    queueIntent.setPackage(context.getPackageName());
+    queueIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+    PendingIntent queuePending = PendingIntent.getActivity(context, REQ_OPEN_QUEUE, queueIntent, flags);
+    views.setOnClickPendingIntent(R.id.streak_widget_queue_card, queuePending);
+
+    return views;
+  }
+}
+`
+  );
+
+  writeJavaFile(
+    javaDir,
+    'OnThisDayWidgetProvider.java',
+    `package ${packageName};
+
+import android.app.PendingIntent;
+import android.appwidget.AppWidgetManager;
+import android.appwidget.AppWidgetProvider;
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.net.Uri;
+import android.os.Build;
+import android.view.View;
+import android.widget.RemoteViews;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Calendar;
+import java.util.Date;
+import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+public class OnThisDayWidgetProvider extends AppWidgetProvider {
+  public static final String ACTION_REFRESH = "${packageName}.ACTION_OTD_REFRESH";
+  public static final String ACTION_NEXT = "${packageName}.ACTION_OTD_NEXT";
+
+  private static final String KEY_INDEX = "otd_widget_index";
+  private static final String KEY_TOTAL = "otd_widget_total";
+  private static final String KEY_YEAR_LABEL = "otd_widget_year_label";
+  private static final String KEY_TITLE = "otd_widget_title";
+  private static final String KEY_SUBTITLE = "otd_widget_subtitle";
+  private static final String KEY_DEEPLINK = "otd_widget_deeplink";
+  private static final String KEY_DAY = "otd_widget_day";
+  private static final String CACHE_FILE = "otd_widget_thumb.jpg";
+
+  private static final ExecutorService EXECUTOR = Executors.newSingleThreadExecutor();
+  private static final int REQ_OPEN = 5001;
+  private static final int REQ_NEXT = 5002;
+  private static final int REQ_REFRESH = 5003;
+
+  @Override
+  public void onUpdate(Context context, AppWidgetManager appWidgetManager, int[] appWidgetIds) {
+    final PendingResult pendingResult = goAsync();
+    updateInternal(context.getApplicationContext(), appWidgetManager, appWidgetIds, false, false, pendingResult);
+  }
+
+  @Override
+  public void onReceive(Context context, Intent intent) {
+    super.onReceive(context, intent);
+    if (intent == null || intent.getAction() == null) return;
+    String action = intent.getAction();
+    if (!ACTION_REFRESH.equals(action) && !ACTION_NEXT.equals(action)) return;
+
+    Context appContext = context.getApplicationContext();
+    AppWidgetManager manager = AppWidgetManager.getInstance(appContext);
+    int[] ids = manager.getAppWidgetIds(new ComponentName(appContext, OnThisDayWidgetProvider.class));
+    if (ids == null || ids.length == 0) return;
+
+    boolean cycleNext = ACTION_NEXT.equals(action);
+
+    // Show subtle loading state on the cached card immediately without blanking the image.
+    applyCached(appContext, manager, ids, cycleNext ? "Loading next\\u2026" : "Refreshing\\u2026");
+
+    final PendingResult pendingResult = goAsync();
+    updateInternal(appContext, manager, ids, true, cycleNext, pendingResult);
+  }
+
+  public static void updateWidgets(Context context, AppWidgetManager manager, int[] ids, boolean forceRefresh, boolean cycleNext) {
+    updateInternal(context.getApplicationContext(), manager, ids, forceRefresh, cycleNext, null);
+  }
+
+  static void resetForServerChange(Context context) {
+    try {
+      SharedPreferences prefs = context.getSharedPreferences(BackupWidgetModule.PREFS_NAME, Context.MODE_PRIVATE);
+      prefs.edit()
+        .remove(KEY_INDEX)
+        .remove(KEY_TOTAL)
+        .remove(KEY_YEAR_LABEL)
+        .remove(KEY_TITLE)
+        .remove(KEY_SUBTITLE)
+        .remove(KEY_DEEPLINK)
+        .remove(KEY_DAY)
+        .apply();
+      File cache = new File(context.getCacheDir(), CACHE_FILE);
+      if (cache.exists()) {
+        //noinspection ResultOfMethodCallIgnored
+        cache.delete();
+      }
+    } catch (Exception ignored) {}
+  }
+
+  private static String todayKey() {
+    Calendar cal = Calendar.getInstance();
+    return String.format(
+      Locale.US,
+      "%04d-%02d-%02d",
+      cal.get(Calendar.YEAR),
+      cal.get(Calendar.MONTH) + 1,
+      cal.get(Calendar.DAY_OF_MONTH)
+    );
+  }
+
+  private static void updateInternal(
+    final Context context,
+    final AppWidgetManager manager,
+    final int[] ids,
+    final boolean forceRefresh,
+    final boolean cycleNext,
+    final PendingResult pendingResult
+  ) {
+    if (ids == null || ids.length == 0) {
+      if (pendingResult != null) {
+        try { pendingResult.finish(); } catch (Exception ignored) {}
+      }
+      return;
+    }
+
+    EXECUTOR.execute(() -> {
+      try {
+        SharedPreferences prefs = context.getSharedPreferences(BackupWidgetModule.PREFS_NAME, Context.MODE_PRIVATE);
+        String ip = prefs.getString(BackupWidgetModule.KEY_SERVER_IP, "");
+        int port = prefs.getInt(BackupWidgetModule.KEY_SERVER_PORT, 8000);
+        String token = prefs.getString(BackupWidgetModule.KEY_TOKEN, "");
+        String deviceId = prefs.getString(BackupWidgetModule.KEY_DEVICE_ID, "");
+
+        if (ip == null || ip.isEmpty() || deviceId == null || deviceId.isEmpty()) {
+          applyAll(manager, ids, buildViews(context, null, "On This Day", "No server connected", "Open app to pair", "phonebackup://memories", 0));
+          return;
+        }
+
+        String today = todayKey();
+        String prevDay = prefs.getString(KEY_DAY, "");
+
+        // Preserve the currently displayed memory across passive onUpdate / app-open refreshes.
+        if (!forceRefresh && !cycleNext && today.equals(prevDay)) {
+          Bitmap cachedBmp = loadBitmap(context);
+          int cachedTotal = prefs.getInt(KEY_TOTAL, 0);
+          if (cachedBmp != null && cachedTotal > 0) {
+            String yearLabel = prefs.getString(KEY_YEAR_LABEL, "On This Day");
+            String title = prefs.getString(KEY_TITLE, "Memories");
+            String subtitle = prefs.getString(KEY_SUBTITLE, "Tap to open Memories");
+            String deepLink = prefs.getString(KEY_DEEPLINK, "phonebackup://memories");
+            applyAll(manager, ids, buildViews(context, cachedBmp, yearLabel, title, subtitle, deepLink, cachedTotal));
+            return;
+          }
+        }
+
+        String baseUrl = BackupWidgetProvider.buildBaseUrl(ip, port);
+        String encDevice = BackupWidgetProvider.encodeQueryParam(deviceId);
+        String encToken = BackupWidgetProvider.encodeQueryParam(token);
+
+        Calendar cal = Calendar.getInstance();
+        int tzOffsetMinutes = cal.get(Calendar.ZONE_OFFSET) + cal.get(Calendar.DST_OFFSET);
+        int jsTzOffsetMinutes = -(tzOffsetMinutes / 60000);
+        String url = baseUrl + "/memories/today?device_id=" + encDevice
+          + "&token=" + encToken
+          + "&local_date=" + BackupWidgetProvider.encodeQueryParam(today)
+          + "&tz_offset_minutes=" + jsTzOffsetMinutes;
+
+        String json = BackupWidgetProvider.httpGetString(url);
+        if (json == null) {
+          applyCached(context, manager, ids, "Offline \\u00b7 tap refresh");
+          return;
+        }
+
+        JSONObject root = new JSONObject(json);
+        JSONArray groups = root.optJSONArray("groups");
+        List<JSONObject> items = new ArrayList<>();
+        List<Integer> yearsAgoList = new ArrayList<>();
+        if (groups != null) {
+          for (int i = 0; i < groups.length(); i++) {
+            JSONObject g = groups.getJSONObject(i);
+            int yearsAgo = g.optInt("years_ago", 0);
+            JSONArray arr = g.optJSONArray("items");
+            if (arr == null) continue;
+            for (int j = 0; j < arr.length(); j++) {
+              items.add(arr.getJSONObject(j));
+              yearsAgoList.add(yearsAgo);
+            }
+          }
+        }
+
+        if (items.isEmpty()) {
+          prefs.edit()
+            .putInt(KEY_INDEX, 0)
+            .putInt(KEY_TOTAL, 0)
+            .putString(KEY_YEAR_LABEL, "On This Day")
+            .putString(KEY_TITLE, "No memories today")
+            .putString(KEY_SUBTITLE, "Check back tomorrow")
+            .putString(KEY_DEEPLINK, "phonebackup://memories")
+            .putString(KEY_DAY, today)
+            .apply();
+          applyAll(manager, ids, buildViews(context, null, "On This Day", "No memories today", "Check back tomorrow", "phonebackup://memories", 0));
+          return;
+        }
+
+        int baseIdx = today.equals(prevDay) ? prefs.getInt(KEY_INDEX, 0) : 0;
+        if (cycleNext && today.equals(prevDay)) {
+          baseIdx += 1;
+        }
+        int size = items.size();
+        int maxTries = Math.min(size, 3);
+
+        int chosenIdx = -1;
+        Bitmap chosenBmp = null;
+        JSONObject chosenItem = null;
+        int chosenYearsAgo = 0;
+
+        for (int attempt = 0; attempt < maxTries; attempt++) {
+          int candidateIdx = (((baseIdx + attempt) % size) + size) % size;
+          JSONObject candidate = items.get(candidateIdx);
+          String relPath = candidate.optString("relative_path", "");
+          if (relPath.isEmpty()) continue;
+
+          boolean isVideo = candidate.optBoolean("is_video", false);
+          String sourceType = candidate.optString("source_type", "phone");
+          String sourceId = candidate.optString("source_id", "");
+          String encPath = BackupWidgetProvider.encodeQueryParam(relPath);
+
+          String thumbUrl;
+          String downloadUrl;
+          if ("shared".equals(sourceType)) {
+            String encSource = BackupWidgetProvider.encodeQueryParam(sourceId);
+            thumbUrl = baseUrl + "/shared/" + encSource + "/thumbnail?relative_path=" + encPath
+              + "&device_id=" + encDevice + "&token=" + encToken;
+            downloadUrl = baseUrl + "/shared/" + encSource + "/download?relative_path=" + encPath
+              + "&device_id=" + encDevice + "&token=" + encToken;
+          } else {
+            thumbUrl = baseUrl + "/files/thumbnail?relative_path=" + encPath
+              + "&device_id=" + encDevice + "&token=" + encToken;
+            downloadUrl = baseUrl + "/files/download?relative_path=" + encPath
+              + "&device_id=" + encDevice + "&token=" + encToken;
+          }
+
+          Bitmap bmp = BackupWidgetProvider.httpGetBitmap(thumbUrl);
+          if (bmp == null && !isVideo) {
+            bmp = BackupWidgetProvider.httpGetBitmap(downloadUrl);
+          }
+          if (bmp != null) {
+            chosenIdx = candidateIdx;
+            chosenBmp = bmp;
+            chosenItem = candidate;
+            chosenYearsAgo = yearsAgoList.get(candidateIdx);
+            break;
+          }
+        }
+
+        if (chosenBmp == null || chosenItem == null) {
+          applyCached(context, manager, ids, "Could not load photo");
+          return;
+        }
+
+        saveBitmap(context, chosenBmp);
+
+        String yearPill = chosenYearsAgo <= 0
+          ? "Today"
+          : (chosenYearsAgo + (chosenYearsAgo == 1 ? " year ago" : " years ago"));
+        long captureTime = chosenItem.optLong("capture_time", 0L);
+        String title = formatCaptureDate(captureTime);
+        if (title.isEmpty()) title = yearPill;
+        String subtitle = size > 1
+          ? ((chosenIdx + 1) + " of " + size + " \\u00b7 Tap to open")
+          : "Tap to open Memories";
+
+        int year = chosenItem.optInt("year", 0);
+        if (year <= 0 && captureTime > 0L) {
+          long ms = captureTime > 100000000000L ? captureTime : captureTime * 1000L;
+          Calendar c = Calendar.getInstance();
+          c.setTimeInMillis(ms);
+          year = c.get(Calendar.YEAR);
+        }
+        String deepLink = BackupWidgetProvider.buildItemDeepLink(
+          "today",
+          "phonebackup://memories",
+          chosenItem.optString("relative_path", ""),
+          chosenItem.optString("source_type", "phone"),
+          chosenItem.optString("source_id", ""),
+          chosenItem.optString("source_label", ""),
+          chosenItem.optLong("size", 0L),
+          captureTime,
+          chosenItem.optBoolean("is_video", false),
+          year,
+          chosenYearsAgo
+        );
+
+        prefs.edit()
+          .putInt(KEY_INDEX, chosenIdx)
+          .putInt(KEY_TOTAL, size)
+          .putString(KEY_YEAR_LABEL, yearPill)
+          .putString(KEY_TITLE, title)
+          .putString(KEY_SUBTITLE, subtitle)
+          .putString(KEY_DEEPLINK, deepLink)
+          .putString(KEY_DAY, today)
+          .apply();
+
+        applyAll(manager, ids, buildViews(context, chosenBmp, yearPill, title, subtitle, deepLink, size));
+      } catch (Exception ignored) {
+        applyCached(context, manager, ids, "Tap refresh to retry");
+      } finally {
+        if (pendingResult != null) {
+          try { pendingResult.finish(); } catch (Exception ignored) {}
+        }
+      }
+    });
+  }
+
+  private static void applyCached(Context context, AppWidgetManager manager, int[] ids, String fallbackSub) {
+    SharedPreferences prefs = context.getSharedPreferences(BackupWidgetModule.PREFS_NAME, Context.MODE_PRIVATE);
+    Bitmap bmp = loadBitmap(context);
+    String yearLabel = prefs.getString(KEY_YEAR_LABEL, "On This Day");
+    String title = prefs.getString(KEY_TITLE, "No memories today");
+    String deepLink = prefs.getString(KEY_DEEPLINK, "phonebackup://memories");
+    int total = prefs.getInt(KEY_TOTAL, 0);
+    applyAll(manager, ids, buildViews(context, bmp, yearLabel, title, fallbackSub, deepLink, total));
+  }
+
+  private static void applyAll(AppWidgetManager manager, int[] ids, RemoteViews views) {
+    for (int id : ids) {
+      manager.updateAppWidget(id, views);
+    }
+  }
+
+  private static RemoteViews buildViews(
+    Context context,
+    Bitmap bmp,
+    String yearPill,
+    String title,
+    String subtitle,
+    String deepLink,
+    int total
+  ) {
+    RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.widget_on_this_day);
+    if (bmp != null) {
+      views.setImageViewBitmap(R.id.otd_thumbnail, bmp);
+    } else {
+      views.setImageViewResource(R.id.otd_thumbnail, R.mipmap.ic_launcher);
+    }
+    views.setTextViewText(R.id.otd_year_pill, yearPill);
+    views.setTextViewText(R.id.otd_title, title);
+    views.setTextViewText(R.id.otd_subtitle, subtitle);
+    views.setViewVisibility(R.id.otd_next_btn, total > 1 ? View.VISIBLE : View.GONE);
+
+    int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+      flags |= PendingIntent.FLAG_IMMUTABLE;
+    }
+
+    String safeLink = (deepLink == null || deepLink.isEmpty()) ? "phonebackup://memories" : deepLink;
+    Intent openIntent = new Intent(Intent.ACTION_VIEW, Uri.parse(safeLink));
+    openIntent.setPackage(context.getPackageName());
+    openIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+    PendingIntent openPending = PendingIntent.getActivity(context, REQ_OPEN, openIntent, flags);
+    views.setOnClickPendingIntent(R.id.otd_thumbnail, openPending);
+    views.setOnClickPendingIntent(R.id.otd_label_wrap, openPending);
+
+    Intent nextIntent = new Intent(context, OnThisDayWidgetProvider.class);
+    nextIntent.setAction(ACTION_NEXT);
+    PendingIntent nextPending = PendingIntent.getBroadcast(context, REQ_NEXT, nextIntent, flags);
+    views.setOnClickPendingIntent(R.id.otd_next_btn, nextPending);
+
+    Intent refreshIntent = new Intent(context, OnThisDayWidgetProvider.class);
+    refreshIntent.setAction(ACTION_REFRESH);
+    PendingIntent refreshPending = PendingIntent.getBroadcast(context, REQ_REFRESH, refreshIntent, flags);
+    views.setOnClickPendingIntent(R.id.otd_refresh_btn, refreshPending);
+
+    return views;
+  }
+
+  private static String formatCaptureDate(long ts) {
+    if (ts <= 0L) return "";
+    long ms = ts > 100000000000L ? ts : ts * 1000L;
+    return new SimpleDateFormat("MMM d, yyyy", Locale.US).format(new Date(ms));
+  }
+
+  private static void saveBitmap(Context context, Bitmap bmp) {
+    FileOutputStream out = null;
+    try {
+      File file = new File(context.getCacheDir(), CACHE_FILE);
+      out = new FileOutputStream(file);
+      bmp.compress(Bitmap.CompressFormat.JPEG, 82, out);
+      out.flush();
+    } catch (Exception ignored) {
+    } finally {
+      if (out != null) {
+        try { out.close(); } catch (Exception ignored) {}
+      }
+    }
+  }
+
+  private static Bitmap loadBitmap(Context context) {
+    try {
+      File file = new File(context.getCacheDir(), CACHE_FILE);
+      if (!file.exists()) return null;
+      BitmapFactory.Options opts = new BitmapFactory.Options();
+      opts.inPreferredConfig = Bitmap.Config.RGB_565;
+      return BitmapFactory.decodeFile(file.getAbsolutePath(), opts);
+    } catch (Exception ignored) {
+      return null;
+    }
   }
 }
 `
@@ -3168,6 +4005,473 @@ function writeWidgetResources(projectRoot) {
 `,
     'utf8'
   );
+  // Widget 3: Sync Now (2x1 resizable)
+  fs.writeFileSync(
+    path.join(drawableDir, 'widget_dot_idle.xml'),
+    `<?xml version="1.0" encoding="utf-8"?>
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="oval">
+    <solid android:color="#10B981" />
+</shape>
+`,
+    'utf8'
+  );
+
+  fs.writeFileSync(
+    path.join(drawableDir, 'widget_dot_pending.xml'),
+    `<?xml version="1.0" encoding="utf-8"?>
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="oval">
+    <solid android:color="#F59E0B" />
+</shape>
+`,
+    'utf8'
+  );
+
+  fs.writeFileSync(
+    path.join(drawableDir, 'widget_dot_syncing.xml'),
+    `<?xml version="1.0" encoding="utf-8"?>
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="oval">
+    <solid android:color="#3B82F6" />
+</shape>
+`,
+    'utf8'
+  );
+
+  fs.writeFileSync(
+    path.join(drawableDir, 'widget_dot_error.xml'),
+    `<?xml version="1.0" encoding="utf-8"?>
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="oval">
+    <solid android:color="#EF4444" />
+</shape>
+`,
+    'utf8'
+  );
+
+  fs.writeFileSync(
+    path.join(drawableDir, 'widget_cta_bg.xml'),
+    `<?xml version="1.0" encoding="utf-8"?>
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="#2563EB" />
+    <corners android:radius="14dp" />
+</shape>
+`,
+    'utf8'
+  );
+
+  fs.writeFileSync(
+    path.join(drawableDir, 'widget_stat_bg.xml'),
+    `<?xml version="1.0" encoding="utf-8"?>
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="#1E2433" />
+    <stroke android:width="1dp" android:color="#26FFFFFF" />
+    <corners android:radius="12dp" />
+</shape>
+`,
+    'utf8'
+  );
+
+  fs.writeFileSync(
+    path.join(drawableDir, 'ic_widget_sync.xml'),
+    `<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="20dp"
+    android:height="20dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M19.35,10.04A7.49,7.49 0,0 0,12 4C9.11,4 6.6,5.64 5.35,8.04A5.994,5.994 0,0 0,0 14c0,3.31 2.69,6 6,6h13c2.76,0 5,-2.24 5,-5 0,-2.64 -2.05,-4.78 -4.65,-4.96zM14,13v4h-4v-4H7l5,-5 5,5h-3z" />
+</vector>
+`,
+    'utf8'
+  );
+
+  fs.writeFileSync(
+    path.join(drawableDir, 'ic_widget_next.xml'),
+    `<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="20dp"
+    android:height="20dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M10,6L8.59,7.41 13.17,12l-4.58,4.59L10,18l6,-6z" />
+</vector>
+`,
+    'utf8'
+  );
+
+  fs.writeFileSync(
+    path.join(xmlDir, 'sync_now_widget_info.xml'),
+    `<?xml version="1.0" encoding="utf-8"?>
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:minWidth="130dp"
+    android:minHeight="90dp"
+    android:targetCellWidth="2"
+    android:targetCellHeight="1"
+    android:updatePeriodMillis="1800000"
+    android:previewImage="@mipmap/ic_launcher"
+    android:initialLayout="@layout/widget_sync_now"
+    android:resizeMode="horizontal|vertical"
+    android:widgetCategory="home_screen">
+</appwidget-provider>
+`,
+    'utf8'
+  );
+
+  fs.writeFileSync(
+    path.join(layoutDir, 'widget_sync_now.xml'),
+    `<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/sync_widget_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:gravity="center_vertical"
+    android:background="@drawable/widget_bg_rounded"
+    android:padding="12dp">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical">
+
+        <ImageView
+            android:id="@+id/sync_widget_dot"
+            android:layout_width="8dp"
+            android:layout_height="8dp"
+            android:src="@drawable/widget_dot_idle"
+            android:contentDescription="Sync status indicator" />
+
+        <TextView
+            android:id="@+id/sync_widget_status"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:layout_marginStart="6dp"
+            android:textColor="#FFFFFF"
+            android:textSize="13sp"
+            android:textStyle="bold"
+            android:maxLines="1"
+            android:ellipsize="end"
+            android:text="Ready" />
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/sync_widget_last_sync"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="2dp"
+        android:textColor="#94A3B8"
+        android:textSize="10sp"
+        android:maxLines="1"
+        android:ellipsize="end"
+        android:text="Last sync: Never" />
+
+    <LinearLayout
+        android:id="@+id/sync_widget_btn"
+        android:layout_width="match_parent"
+        android:layout_height="38dp"
+        android:layout_marginTop="10dp"
+        android:orientation="horizontal"
+        android:gravity="center"
+        android:background="@drawable/widget_cta_bg"
+        android:paddingLeft="12dp"
+        android:paddingRight="12dp">
+
+        <ImageView
+            android:layout_width="16dp"
+            android:layout_height="16dp"
+            android:src="@drawable/ic_widget_sync"
+            android:contentDescription="Sync now icon" />
+
+        <TextView
+            android:id="@+id/sync_widget_btn_label"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="6dp"
+            android:textColor="#FFFFFF"
+            android:textSize="12sp"
+            android:textStyle="bold"
+            android:text="Sync Now" />
+    </LinearLayout>
+</LinearLayout>
+`,
+    'utf8'
+  );
+
+  // Widget 4: Backup Streak & Status (3x2 resizable)
+  fs.writeFileSync(
+    path.join(xmlDir, 'streak_status_widget_info.xml'),
+    `<?xml version="1.0" encoding="utf-8"?>
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:minWidth="180dp"
+    android:minHeight="110dp"
+    android:targetCellWidth="3"
+    android:targetCellHeight="2"
+    android:updatePeriodMillis="1800000"
+    android:previewImage="@mipmap/ic_launcher"
+    android:initialLayout="@layout/widget_streak_status"
+    android:resizeMode="horizontal|vertical"
+    android:widgetCategory="home_screen">
+</appwidget-provider>
+`,
+    'utf8'
+  );
+
+  fs.writeFileSync(
+    path.join(layoutDir, 'widget_streak_status.xml'),
+    `<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/streak_widget_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:background="@drawable/widget_bg_rounded"
+    android:padding="12dp">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical">
+
+        <TextView
+            android:id="@+id/streak_widget_title"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:textColor="#FFFFFF"
+            android:textSize="13sp"
+            android:textStyle="bold"
+            android:maxLines="1"
+            android:ellipsize="end"
+            android:text="Backup Streak" />
+
+        <TextView
+            android:id="@+id/streak_widget_badge"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:background="@drawable/widget_pill_bg"
+            android:paddingLeft="8dp"
+            android:paddingRight="8dp"
+            android:paddingTop="3dp"
+            android:paddingBottom="3dp"
+            android:textColor="#FBBF24"
+            android:textSize="11sp"
+            android:textStyle="bold"
+            android:text="0 days" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:layout_marginTop="8dp"
+        android:orientation="horizontal">
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:layout_marginEnd="4dp"
+            android:orientation="vertical"
+            android:gravity="center"
+            android:background="@drawable/widget_stat_bg"
+            android:padding="6dp">
+
+            <TextView
+                android:id="@+id/streak_widget_backed_up"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:textColor="#FFFFFF"
+                android:textSize="15sp"
+                android:textStyle="bold"
+                android:text="0" />
+
+            <TextView
+                android:id="@+id/streak_widget_bytes"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:textColor="#94A3B8"
+                android:textSize="9sp"
+                android:text="Backed up" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/streak_widget_queue_card"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:layout_marginStart="4dp"
+            android:orientation="vertical"
+            android:gravity="center"
+            android:background="@drawable/widget_stat_bg"
+            android:padding="6dp">
+
+            <TextView
+                android:id="@+id/streak_widget_queue_count"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:textColor="#34D399"
+                android:textSize="15sp"
+                android:textStyle="bold"
+                android:text="0" />
+
+            <TextView
+                android:id="@+id/streak_widget_queue_label"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:textColor="#94A3B8"
+                android:textSize="9sp"
+                android:text="Pending" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/streak_widget_footer"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:textColor="#94A3B8"
+        android:textSize="10sp"
+        android:maxLines="1"
+        android:ellipsize="end"
+        android:text="Tap to open backup dashboard" />
+</LinearLayout>
+`,
+    'utf8'
+  );
+
+  // Widget 5: On This Day (2x2 resizable)
+  fs.writeFileSync(
+    path.join(xmlDir, 'on_this_day_widget_info.xml'),
+    `<?xml version="1.0" encoding="utf-8"?>
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:minWidth="140dp"
+    android:minHeight="140dp"
+    android:targetCellWidth="2"
+    android:targetCellHeight="2"
+    android:updatePeriodMillis="21600000"
+    android:previewImage="@mipmap/ic_launcher"
+    android:initialLayout="@layout/widget_on_this_day"
+    android:resizeMode="horizontal|vertical"
+    android:widgetCategory="home_screen">
+</appwidget-provider>
+`,
+    'utf8'
+  );
+
+  fs.writeFileSync(
+    path.join(layoutDir, 'widget_on_this_day.xml'),
+    `<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_bg_rounded"
+    android:clipToOutline="true">
+
+    <ImageView
+        android:id="@+id/otd_thumbnail"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:scaleType="centerCrop"
+        android:contentDescription="On This Day memory photo" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:padding="8dp">
+
+        <TextView
+            android:id="@+id/otd_year_pill"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:background="@drawable/widget_pill_bg"
+            android:paddingLeft="10dp"
+            android:paddingRight="10dp"
+            android:paddingTop="4dp"
+            android:paddingBottom="4dp"
+            android:textColor="#FFFFFF"
+            android:textSize="10sp"
+            android:textStyle="bold"
+            android:text="On This Day" />
+
+        <FrameLayout
+            android:layout_width="0dp"
+            android:layout_height="1dp"
+            android:layout_weight="1" />
+
+        <ImageView
+            android:id="@+id/otd_next_btn"
+            android:layout_width="32dp"
+            android:layout_height="32dp"
+            android:layout_marginEnd="4dp"
+            android:background="@drawable/widget_btn_circle"
+            android:padding="6dp"
+            android:src="@drawable/ic_widget_next"
+            android:scaleType="centerInside"
+            android:visibility="gone"
+            android:contentDescription="Next memory" />
+
+        <ImageView
+            android:id="@+id/otd_refresh_btn"
+            android:layout_width="32dp"
+            android:layout_height="32dp"
+            android:background="@drawable/widget_btn_circle"
+            android:padding="6dp"
+            android:src="@drawable/ic_widget_refresh"
+            android:scaleType="centerInside"
+            android:contentDescription="Refresh memories" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/otd_label_wrap"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom"
+        android:orientation="vertical"
+        android:background="@drawable/widget_scrim_bottom"
+        android:paddingLeft="12dp"
+        android:paddingRight="12dp"
+        android:paddingTop="24dp"
+        android:paddingBottom="10dp">
+
+        <TextView
+            android:id="@+id/otd_title"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textColor="#FFFFFF"
+            android:textSize="13sp"
+            android:textStyle="bold"
+            android:maxLines="1"
+            android:ellipsize="end"
+            android:text="No memories today" />
+
+        <TextView
+            android:id="@+id/otd_subtitle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textColor="#CBD5E1"
+            android:textSize="10sp"
+            android:maxLines="1"
+            android:ellipsize="end"
+            android:text="Tap refresh to check" />
+    </LinearLayout>
+</FrameLayout>
+`,
+    'utf8'
+  );
 }
 
 function customizeMainApplication(contents, language) {
@@ -3342,6 +4646,9 @@ module.exports = function withBackgroundActionsDataSync(config) {
     ensureBackgroundActionsService(androidManifest);
     ensureWidgetReceiver(androidManifest, packageName);
     ensureQuizWidgetReceiver(androidManifest, packageName);
+    ensureSyncNowWidgetReceiver(androidManifest, packageName);
+    ensureStreakStatusWidgetReceiver(androidManifest, packageName);
+    ensureOnThisDayWidgetReceiver(androidManifest, packageName);
 
     return configWithManifest;
   });

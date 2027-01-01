@@ -58,7 +58,7 @@ import {
 } from './streak';
 import { setPendingBackupFromSync } from './pendingBackup';
 import { recordFailedUploadsBatch, removeFailedUploadsByUris } from './src/utils/failedUploadsStore';
-import { triggerWidgetRefresh } from './widget';
+import { triggerWidgetRefresh, syncWidgetBackupSnapshot } from './widget';
 import { reconcileP2PMediaWithServer } from './p2pServer';
 
 let _isUIPriorityActive = false;
@@ -1363,6 +1363,7 @@ export async function runSync(onProgress, runOptions = {}) {
     const shouldAcquireWakeLock = await getWakeLockEnabled().catch(() => true);
     wakeLockAcquired = shouldAcquireWakeLock ? await acquireSyncWakeLock() : false;
     emitSyncStarted();
+    syncWidgetBackupSnapshot({ syncing: true }).catch(() => {});
 
     let result;
     if (Platform.OS !== 'android' || !BackgroundService || !hasNativeBackgroundActions) {
@@ -1440,6 +1441,10 @@ export async function runSync(onProgress, runOptions = {}) {
     if (outcome === 'completed' && !result.stopped && !wasForceStopped) {
       triggerWidgetRefresh().catch(() => {});
     }
+    syncWidgetBackupSnapshot({
+      syncing: false,
+      lastSyncMs: wasForceStopped ? undefined : now,
+    }).catch(() => {});
 
     if ((!isBackgroundFetch || result.uploaded > 0) && !result.stopped && !wasForceStopped) {
       await showSyncCompleteNotification(result.uploaded, result.skipped);
@@ -1469,6 +1474,7 @@ export async function runSync(onProgress, runOptions = {}) {
     // If a force-stop already cleaned up state, record a force_stopped session
     // and exit cleanly — do NOT emit a spurious failure notification.
     if (isForceStop() || isAborted()) {
+      syncWidgetBackupSnapshot({ syncing: false }).catch(() => {});
       await appendSyncSession({
         ...sessionBuilder,
         endedAt:    failedAt,
@@ -1495,6 +1501,7 @@ export async function runSync(onProgress, runOptions = {}) {
       await showSyncErrorNotification(userMsg).catch(() => {});
       emitSyncFailed(userMsg);
     }
+    syncWidgetBackupSnapshot({ syncing: false }).catch(() => {});
     // Persist failed session with single consistent timestamp
     await appendSyncSession({
       ...sessionBuilder,
