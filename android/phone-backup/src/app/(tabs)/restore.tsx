@@ -1050,6 +1050,16 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
     if (selectedSourceId.startsWith('drive_')) return `local_drive_${selectedSourceId.slice('drive_'.length)}`;
     return null;
   }, [isSelectedSourceDrive, selectedSourceId, sharedSources]);
+  const effectiveSharedSourceId = useMemo(() => {
+    if (sourceMode !== 'shared') return selectedSourceId;
+    if (isOffline && localDriveSourceId) return localDriveSourceId;
+    return selectedSourceId;
+  }, [sourceMode, isOffline, localDriveSourceId, selectedSourceId]);
+  useEffect(() => {
+    if (localDriveSourceId) {
+      void getGoogleDriveApiKey().catch(() => {});
+    }
+  }, [localDriveSourceId]);
   const getFolderSelectionState = useCallback(
     (node: TreeNode, sel: Set<string>) => folderSelectionState(node, sel, isSelectedSourceDrive),
     [isSelectedSourceDrive],
@@ -1174,8 +1184,8 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
       const generation = ++searchGenRef.current;
       setIsSearching(true);
       try {
-        const results: RemoteFile[] = sourceMode === 'shared' && selectedSourceId
-          ? await searchSharedFiles(selectedSourceId, trimmed)
+        const results: RemoteFile[] = sourceMode === 'shared' && effectiveSharedSourceId
+          ? await searchSharedFiles(effectiveSharedSourceId, trimmed)
           : await searchFiles(trimmed, { missingOnly: sourceMode === 'phone' && useMissingOnly });
         if (generation !== searchGenRef.current || !restoreMountedRef.current) return;
         setSearchResults(results);
@@ -1187,7 +1197,7 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
         if (generation === searchGenRef.current && restoreMountedRef.current) setIsSearching(false);
       }
     }, 350);
-  }, [isFeedMode, sourceMode, selectedSourceId, showToast]);
+  }, [isFeedMode, sourceMode, effectiveSharedSourceId, showToast]);
 
   useEffect(() => {
     return () => {
@@ -1427,8 +1437,8 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
   // Fetch files from server
   const handleFetch = useCallback(async (opts?: { quiet?: boolean; ignoreOffline?: boolean; preserveSelection?: boolean; showEmptyFeedSkeleton?: boolean; missingOnly?: boolean }) => {
     if (fetchingRef.current || isDownloading) return;
-    if (!opts?.ignoreOffline && isOffline && !isFeedMode && !isLocalDriveSelection) return;
-    if (sourceMode === 'shared' && !selectedSourceId) {
+    if (!opts?.ignoreOffline && isOffline && !isFeedMode && !localDriveSourceId) return;
+    if (sourceMode === 'shared' && !effectiveSharedSourceId) {
       if (!opts?.quiet) showToast({ type: 'warning', message: 'Select a shared folder first.' });
       return;
     }
@@ -1449,7 +1459,7 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
       }
     } else if (!useMissingOnly) {
       const cachedBrowse: any = sourceMode === 'shared'
-        ? (selectedSourceId ? getCachedBrowseSharedFiles(selectedSourceId, '') : null)
+        ? (effectiveSharedSourceId ? getCachedBrowseSharedFiles(effectiveSharedSourceId, '') : null)
         : getCachedBrowseFiles('');
       if (cachedBrowse && (Array.isArray(cachedBrowse.folders) || Array.isArray(cachedBrowse.files))) {
         const rootFiles: RemoteFile[] = (cachedBrowse.files || []).map((f: any) => ({
@@ -1499,10 +1509,10 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
         setTree(null);
       } else {
         const data = sourceMode === 'shared'
-          ? await browseSharedFiles(selectedSourceId!)
+          ? await browseSharedFiles(effectiveSharedSourceId!)
           : await browseFiles('', { missingOnly: useMissingOnly });
         if (!restoreMountedRef.current || fetchGen !== libraryFetchGenRef.current) return;
-        if (!isLocalDriveSelection && serverStatusRef.current !== 'connected') {
+        if (!localDriveSourceId && !isLocalDriveSelection && serverStatusRef.current !== 'connected') {
           setServerStatus('connected');
         }
 
@@ -1554,7 +1564,7 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
         if (restoreMountedRef.current) setIsFetching(false);
       }
     }
-  }, [isOffline, isDownloading, sourceMode, selectedSourceId, isFeedMode, sortField, sortDir, loadServerConfig, isLocalDriveSelection, showToast]);
+  }, [isOffline, isDownloading, sourceMode, effectiveSharedSourceId, localDriveSourceId, isFeedMode, sortField, sortDir, loadServerConfig, isLocalDriveSelection, showToast]);
 
   // Real-time listener: refresh feed and update social metrics live
   useEffect(() => {
@@ -2109,7 +2119,7 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
       const expandGen = libraryFetchGenRef.current;
       try {
         const data = sourceMode === 'shared'
-          ? await browseSharedFiles(selectedSourceId!, nodeKey)
+          ? await browseSharedFiles(effectiveSharedSourceId!, nodeKey)
           : await browseFiles(nodeKey, { missingOnly: sourceMode === 'phone' && missingSnap });
         if (
           !restoreMountedRef.current ||
@@ -2167,7 +2177,7 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
       return next;
     });
     return true;
-  }, [expandedKeys, tree, sourceMode, selectedSourceId, showToast]);
+  }, [expandedKeys, tree, sourceMode, effectiveSharedSourceId, showToast]);
 
   const handleGridOpenFolder = useCallback(async (node: TreeNode) => {
     if (!node.isFolder) return;
@@ -2215,8 +2225,8 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
     // Fetch all descendant files under this folder prefix from server
     try {
       let fetched: RemoteFile[] = [];
-      if (sourceModeRef.current === 'shared' && selectedSourceId) {
-        fetched = await listSharedFiles(selectedSourceId, node.key);
+      if (sourceModeRef.current === 'shared' && effectiveSharedSourceId) {
+        fetched = await listSharedFiles(effectiveSharedSourceId, node.key);
       } else {
         fetched = await listServerFiles(node.key, {
           missingOnly: sourceModeRef.current === 'phone' && missingOnlyRef.current,
@@ -2239,7 +2249,7 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
     const subtreeFiles = collectSubtreeFiles(node);
     const subtreePaths = collectSubtreePaths(node);
     return { files: subtreeFiles, paths: subtreePaths };
-  }, [selectedSourceId]);
+  }, [effectiveSharedSourceId]);
 
   // Selection mode handlers
   const handleEnterSelectionMode = useCallback(async (node: TreeNode) => {
@@ -2328,8 +2338,8 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
 
     try {
       let allFiles = files;
-      if (sourceModeRef.current === 'shared' && selectedSourceId) {
-        allFiles = await listSharedFiles(selectedSourceId);
+      if (sourceModeRef.current === 'shared' && effectiveSharedSourceId) {
+        allFiles = await listSharedFiles(effectiveSharedSourceId);
       } else {
         allFiles = await listServerFiles('', {
           missingOnly: sourceModeRef.current === 'phone' && missingOnlyRef.current,
@@ -2360,7 +2370,7 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
         setSelectionMode(true);
       }
     }
-  }, [isFiltering, filteredFiles, selectedPaths, files, selectedSourceId]);
+  }, [isFiltering, filteredFiles, selectedPaths, files, effectiveSharedSourceId]);
 
   // Download files (non-blocking: keeps user inside preview / post items modal
   // and mirrors progress to the floating pill + Android notification bar).
@@ -2900,20 +2910,23 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
 
 
   const warmPreviewUrl = useMemo(() => {
-    if (!warmPreviewFile || !serverConfig || getFileCategory(warmPreviewFile.path) !== 'video') {
+    if (!warmPreviewFile || getFileCategory(warmPreviewFile.path) !== 'video') {
       return '';
     }
-    if (warmPreviewFile.kind === 'share' && warmPreviewFile.share_id != null) {
+    if (!serverConfig && !(sourceMode === 'shared' && localDriveSourceId)) {
+      return '';
+    }
+    if (warmPreviewFile.kind === 'share' && warmPreviewFile.share_id != null && serverConfig) {
       return buildSharePreviewUrl(serverConfig, warmPreviewFile.share_id);
     }
     if (warmPreviewFile.kind === 'shared') {
-      return buildVideoPreviewUrl(serverConfig, warmPreviewFile.path, 'shared', warmPreviewFile.source_id ?? selectedSourceId);
+      return buildVideoPreviewUrl(serverConfig, warmPreviewFile.path, 'shared', warmPreviewFile.source_id ?? effectiveSharedSourceId);
     }
-    return buildVideoPreviewUrl(serverConfig, warmPreviewFile.path, sourceMode, selectedSourceId);
-  }, [warmPreviewFile, serverConfig, sourceMode, selectedSourceId]);
+    return buildVideoPreviewUrl(serverConfig, warmPreviewFile.path, sourceMode, effectiveSharedSourceId);
+  }, [warmPreviewFile, serverConfig, sourceMode, effectiveSharedSourceId, localDriveSourceId]);
 
-  const fetchDisabled = isFetching || isDownloading || isManagingFiles || (isOffline && !isLocalDriveSelection) ||
-    (sourceMode === 'shared' && !selectedSourceId);
+  const fetchDisabled = isFetching || isDownloading || isManagingFiles || (isOffline && !localDriveSourceId) ||
+    (sourceMode === 'shared' && !effectiveSharedSourceId);
 
   const treeTotalCount = useMemo(
     () => (tree?.children ?? []).reduce((sum, node) => sum + (node.fileCount || (node.isFolder ? 0 : 1)), 0),
@@ -3351,8 +3364,8 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
             const meta = categoryMeta(category);
             const file = node.file;
             const isMissingOnDisk = Boolean(file?.missing_on_disk);
-            const thumbUrl = !isMissingOnDisk && file && (category === 'image' || category === 'video') && serverConfig
-              ? buildThumbnailUrl(serverConfig, file.path, sourceMode, sourceMode === 'shared' ? selectedSourceId : undefined)
+            const thumbUrl = !isMissingOnDisk && file && (category === 'image' || category === 'video') && (serverConfig || Boolean(effectiveSharedSourceId && sourceMode === 'shared' && localDriveSourceId))
+              ? buildThumbnailUrl(serverConfig, file.path, sourceMode, sourceMode === 'shared' ? effectiveSharedSourceId : undefined)
               : (isMissingOnDisk ? '' : (file?.uri || ''));
             const press = () => {
               if (selectionMode) {
@@ -3674,24 +3687,26 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
           const name = f.path.split(/[/\\]/).pop() ?? f.path;
           const isShare = f.kind === 'share' && f.share_id != null;
           const isShared = f.kind === 'shared';
+          const canUseOfflineDrive = sourceMode === 'shared' && Boolean(localDriveSourceId) && isOffline;
+          const fileSourceId = isShared ? (f.source_id ?? effectiveSharedSourceId) : effectiveSharedSourceId;
           const uri = (f as any).uri
             ? (f as any).uri
-            : !serverConfig
+            : (!serverConfig && !canUseOfflineDrive)
               ? ''
               : isShare
                 ? (cat === 'video' ? buildSharePreviewUrl(serverConfig, f.share_id!) : buildShareDownloadUrl(serverConfig, f.share_id!))
                 : isShared
-                  ? (cat === 'video' ? buildVideoPreviewUrl(serverConfig, f.path, 'shared', f.source_id ?? selectedSourceId) : buildPreviewUrl(serverConfig, f.path, 'shared', f.source_id ?? selectedSourceId))
-                  : (cat === 'video' ? buildVideoPreviewUrl(serverConfig, f.path, sourceMode, selectedSourceId) : buildPreviewUrl(serverConfig, f.path, sourceMode, selectedSourceId));
+                  ? (cat === 'video' ? buildVideoPreviewUrl(serverConfig, f.path, 'shared', canUseOfflineDrive ? localDriveSourceId : fileSourceId) : buildPreviewUrl(serverConfig, f.path, 'shared', canUseOfflineDrive ? localDriveSourceId : fileSourceId))
+                  : (cat === 'video' ? buildVideoPreviewUrl(serverConfig, f.path, sourceMode, effectiveSharedSourceId) : buildPreviewUrl(serverConfig, f.path, sourceMode, effectiveSharedSourceId));
           const thumbUri = (f as any).thumb_uri
             ? (f as any).thumb_uri
-            : !serverConfig
+            : (!serverConfig && !canUseOfflineDrive)
               ? ''
               : isShare
                 ? buildShareThumbnailUrl(serverConfig, f.share_id!)
                 : isShared
-                  ? buildThumbnailUrl(serverConfig, f.path, 'shared', f.source_id ?? selectedSourceId)
-                  : buildThumbnailUrl(serverConfig, f.path, sourceMode, selectedSourceId);
+                  ? buildThumbnailUrl(serverConfig, f.path, 'shared', canUseOfflineDrive ? localDriveSourceId : fileSourceId)
+                  : buildThumbnailUrl(serverConfig, f.path, sourceMode, effectiveSharedSourceId);
           return {
             key: f.share_id != null ? `share:${f.share_id}` : `${f.source_id ?? sourceMode}:${f.path}:${idx}`,
             uri,
@@ -3718,15 +3733,17 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
               const targetName = item.title || targetFile.path;
               const isShare = targetFile.kind === 'share' && targetFile.share_id != null;
               const isShared = targetFile.kind === 'shared';
+              const canUseOfflineDrive = sourceMode === 'shared' && Boolean(localDriveSourceId) && isOffline;
+              const targetSourceId = isShared ? (targetFile.source_id ?? effectiveSharedSourceId) : effectiveSharedSourceId;
               const originalUri = (targetFile as any).uri
                 ? (targetFile as any).uri
-                : !serverConfig
+                : (!serverConfig && !canUseOfflineDrive)
                   ? ''
                   : isShare
                     ? buildShareDownloadUrl(serverConfig, targetFile.share_id!)
                     : isShared
-                      ? buildPreviewUrl(serverConfig, targetFile.path, 'shared', targetFile.source_id ?? selectedSourceId)
-                      : buildPreviewUrl(serverConfig, targetFile.path, sourceMode, selectedSourceId);
+                      ? buildPreviewUrl(serverConfig, targetFile.path, 'shared', canUseOfflineDrive ? localDriveSourceId : targetSourceId)
+                      : buildPreviewUrl(serverConfig, targetFile.path, sourceMode, effectiveSharedSourceId);
 
               if (item.isVideo) {
                 return (

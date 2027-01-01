@@ -153,45 +153,77 @@ def _drive_file_id(relative_path: str) -> str:
 
 
 def _drive_media_response(file_id: str, request: Request, metadata: dict | None = None):
+    import os
     import urllib.error
     import urllib.parse
     import urllib.request
     from config import load_config
 
-    api_key = str(load_config().get("GOOGLE_DRIVE_API_KEY") or "").strip()
+    api_key = str(load_config().get("GOOGLE_DRIVE_API_KEY") or os.environ.get("GOOGLE_DRIVE_API_KEY") or "").strip()
     if not api_key:
         raise HTTPException(status_code=503, detail="Google Drive API key is not configured")
     metadata = metadata or {}
-    # Public blob links are the most compatible anonymous download route. The
-    # API alt=media endpoint remains a fallback for files without a browser link.
-    mime_type = metadata.get("mimeType") or ""
+    mime_type = str(metadata.get("mimeType") or "")
     export = EXPORT_FORMATS.get(mime_type)
+    candidates: list[str] = []
     if export:
-        url = (metadata.get("exportLinks") or {}).get(export[0]) or (
+        export_link = (metadata.get("exportLinks") or {}).get(export[0])
+        if export_link:
+            candidates.append(export_link)
+        candidates.append(
             f"https://www.googleapis.com/drive/v3/files/{urllib.parse.quote(file_id, safe='')}/export?mimeType={urllib.parse.quote(export[0], safe='')}&key={urllib.parse.quote(api_key)}"
         )
     else:
-        url = metadata.get("webContentLink") or (
+        # Prefer the API alt=media endpoint with supportsAllDrives=true so large
+        # files do not hit Google Drive's HTML virus-scan confirmation page.
+        # Keep webContentLink as a fallback if the key is restricted.
+        candidates.append(
             f"https://www.googleapis.com/drive/v3/files/{urllib.parse.quote(file_id, safe='')}?alt=media&supportsAllDrives=true&key={urllib.parse.quote(api_key)}"
         )
+        web_content_link = metadata.get("webContentLink")
+        if web_content_link and web_content_link not in candidates:
+            candidates.append(web_content_link)
+
     headers = {}
     if request.headers.get("range"):
         headers["Range"] = request.headers["range"]
-    try:
-        upstream = urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=60)
-    except urllib.error.HTTPError as exc:
-        raise HTTPException(status_code=404 if exc.code == 404 else 502, detail="Google Drive file could not be downloaded") from exc
+
+    upstream = None
+    last_http_status: int | None = None
+    last_error: Exception | None = None
+    expect_html = mime_type.lower().startswith("text/html")
+    for url in candidates:
+        try:
+            resp = urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=60)
+            media_type = str(resp.headers.get_content_type() or "").lower()
+            if media_type.startswith("text/html") and not expect_html and len(candidates) > 1:
+                resp.close()
+                continue
+            upstream = resp
+            break
+        except urllib.error.HTTPError as exc:
+            last_http_status = exc.code
+            last_error = exc
+        except (urllib.error.URLError, TimeoutError) as exc:
+            last_error = exc
+
+    if upstream is None:
+        status_code = 404 if last_http_status == 404 else 502
+        raise HTTPException(status_code=status_code, detail="Google Drive file could not be downloaded") from last_error
+
     response_headers = {}
     for header in ("Content-Length", "Content-Range", "Accept-Ranges", "Content-Disposition"):
         if upstream.headers.get(header):
             response_headers[header] = upstream.headers[header]
     media_type = upstream.headers.get_content_type()
+
     def _stream():
         try:
             while chunk := upstream.read(1024 * 1024):
                 yield chunk
         finally:
             upstream.close()
+
     return StreamingResponse(_stream(), status_code=upstream.status, media_type=media_type, headers=response_headers)
 
 
@@ -708,7 +740,8 @@ async def search_shared_files(
         return {"files": []}
     if _drive_source(entry):
         try:
-            files = await asyncio.to_thread(drive_all_files, folder_id_from_link(entry.get("path", "")))
+            root_id = entry.get("drive_folder_id") or folder_id_from_link(entry.get("path", ""))
+            files = await asyncio.to_thread(drive_all_files, root_id)
         except GoogleDriveError as exc:
             raise HTTPException(status_code=502, detail=str(exc)) from exc
         return {"files": [f for f in files if q in f.get("name", "").lower()]}

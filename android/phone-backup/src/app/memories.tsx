@@ -349,6 +349,7 @@ export default function MemoriesScreen() {
       const next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 2, 0);
       timer = setTimeout(() => {
         // Drop yesterday's React state immediately so we never present it as "Today".
+        stopAllPlaybackRef.current();
         setData(null);
         setLoading(true);
         setError(null);

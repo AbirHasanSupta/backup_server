@@ -707,12 +707,12 @@ function isLocalDriveSource(sourceId) {
   return String(sourceId || '').startsWith('local_drive_');
 }
 
-function isGoogleDriveUrl(url) {
+export function isGoogleDriveUrl(url) {
   if (!url || typeof url !== 'string') return false;
   return /^https:\/\/(?:www\.googleapis\.com\/drive\/v3\/files\/|drive\.google\.com\/|docs\.google\.com\/)/i.test(url);
 }
 
-function extractDriveFileId(sourceUrl, relativePath) {
+export function extractDriveFileId(sourceUrl, relativePath) {
   if (typeof sourceUrl === 'string' && sourceUrl) {
     const apiMatch = sourceUrl.match(/googleapis\.com\/drive\/v3\/files\/([A-Za-z0-9_-]+)/i);
     if (apiMatch) return apiMatch[1];
@@ -754,7 +754,13 @@ async function driveContentUrl(fileId) {
   return urls[0];
 }
 
-async function downloadDriveFileById(fileId, destUri, onProgress, fallbackUrl = null) {
+/**
+ * @param {string} fileId
+ * @param {string} destUri
+ * @param {((written: number, total: number) => void) | undefined} [onProgress]
+ * @param {string | null} [fallbackUrl]
+ */
+export async function downloadDriveFileById(fileId, destUri, onProgress, fallbackUrl = null) {
   const candidates = [];
   const push = (url) => {
     if (url && !candidates.includes(url)) candidates.push(url);
@@ -3888,8 +3894,8 @@ export async function saveReelToDevice(shareId, relativePath, onProgress, source
     } else {
       result = await downloadShareFile(shareId, tmpUri, progress);
     }
-    if (result && result.status >= 400) {
-      throw new Error(`Download failed with server status ${result.status}`);
+    if (!result || result.status < 200 || result.status >= 300) {
+      throw new Error(`Download failed with server status ${result?.status ?? 'unknown'}`);
     }
     const info = await FileSystem.getInfoAsync(tmpUri);
     if (!info.exists || info.size === 0) {

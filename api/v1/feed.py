@@ -1003,7 +1003,12 @@ async def thumbnail_share_item(
                     )
             except Exception:
                 continue
-        if mime.startswith("image/"):
+        rel_lower = str(share.get("relative_path") or "").lower()
+        is_image = mime.startswith("image/") or (
+            mime in ("", "application/octet-stream", "binary/octet-stream")
+            and rel_lower.endswith((".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".heic", ".heif", ".avif"))
+        )
+        if is_image:
             return await asyncio.to_thread(_drive_media_response, file_id, request=Request({"type": "http", "method": "GET", "path": "/", "headers": []}), metadata=metadata)
         raise HTTPException(status_code=404, detail="Google Drive thumbnail is not available")
     path = _resolve_share_path(share)

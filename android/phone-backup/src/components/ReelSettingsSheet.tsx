@@ -18,7 +18,14 @@ import {
   updateDownloadProgress,
   finishDownloadProgress,
 } from '@/utils/downloadProgressStore';
-import { buildShareDownloadUrl, getConfig, saveReelToDevice } from '../../downloader';
+import {
+  buildShareDownloadUrl,
+  downloadDriveFileById,
+  extractDriveFileId,
+  getConfig,
+  isGoogleDriveUrl,
+  saveReelToDevice,
+} from '../../downloader';
 
 export type ReelSettingsTarget = {
   share_id: number;
@@ -117,8 +124,16 @@ export function ReelSettingsSheet({
           if (cfg) sourceUrl = buildShareDownloadUrl(cfg, item.share_id);
         }
         if (!sourceUrl) throw new Error('No downloadable source for this reel.');
-        const dl = await FileSystem.downloadAsync(sourceUrl, tempPath);
-        if (dl.status < 200 || dl.status >= 300) {
+        const isDriveItem = Boolean(
+          item.is_local_drive ||
+          String(item.source_key || '').startsWith('local_drive_') ||
+          isGoogleDriveUrl(sourceUrl),
+        );
+        const driveFileId = isDriveItem ? extractDriveFileId(sourceUrl, item.path) : '';
+        const dl = driveFileId
+          ? await downloadDriveFileById(driveFileId, tempPath, undefined, sourceUrl)
+          : await FileSystem.downloadAsync(sourceUrl, tempPath);
+        if (!dl || dl.status < 200 || dl.status >= 300) {
           throw new Error('Could not download video for sharing.');
         }
         localUri = dl.uri;

@@ -395,6 +395,57 @@ class GoogleDriveReelPlaybackTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["files"], [{"path": "f1/Trips/a.jpg"}])
         all_files_mock.assert_called_once_with("sub_id", root_id="root123", base_path="Trips")
 
+    def test_drive_media_response_skips_html_and_falls_back_to_web_content_link(self) -> None:
+        import io
+        from unittest.mock import MagicMock
+
+        html_resp = MagicMock()
+        html_resp.status = 200
+        html_resp.headers.get_content_type.return_value = "text/html"
+        html_resp.headers.get.return_value = None
+
+        mp4_resp = MagicMock()
+        mp4_resp.status = 200
+        mp4_resp.headers.get_content_type.return_value = "video/mp4"
+        mp4_resp.headers.get.side_effect = lambda k: "4" if k == "Content-Length" else None
+        mp4_resp.read.side_effect = [b"data", b""]
+
+        request = Request({"type": "http", "method": "GET", "path": "/", "headers": []})
+        metadata = {
+            "mimeType": "video/mp4",
+            "webContentLink": "https://drive.google.com/uc?id=vid1&export=download",
+        }
+        with (
+            patch("config.load_config", return_value={}),
+            patch.dict("os.environ", {"GOOGLE_DRIVE_API_KEY": "env-key"}, clear=False),
+            patch("urllib.request.urlopen", side_effect=[html_resp, mp4_resp]) as urlopen_mock,
+        ):
+            response = files._drive_media_response("vid1", request, metadata)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.media_type, "video/mp4")
+        html_resp.close.assert_called_once()
+        self.assertIn("alt=media&supportsAllDrives=true&key=env-key", urlopen_mock.call_args_list[0].args[0].full_url)
+        self.assertEqual(urlopen_mock.call_args_list[1].args[0].full_url, metadata["webContentLink"])
+
+    async def test_search_shared_files_prefers_drive_folder_id(self) -> None:
+        entry = {
+            "id": "drive_root123",
+            "type": "google_drive",
+            "drive_folder_id": "root123",
+            "path": "https://drive.google.com/drive/folders/fallback",
+            "device_ids": ["all"],
+        }
+        with (
+            patch.object(files, "verify_api_key_or_device_token"),
+            patch.object(files, "_find_shared_dir", return_value=entry),
+            patch.object(files, "drive_all_files", return_value=[{"name": "clip.mp4"}, {"name": "doc.pdf"}]) as all_files_mock,
+        ):
+            res = await files.search_shared_files("drive_root123", q="clip", device_id="phone")
+
+        self.assertEqual(res, {"files": [{"name": "clip.mp4"}]})
+        all_files_mock.assert_called_once_with("root123")
+
 
 if __name__ == "__main__":
     unittest.main()
