@@ -61,6 +61,13 @@ export function ReactionEmojiBar({
   const insets = useSafeAreaInsets();
   const { width: winW, height: winH } = useWindowDimensions();
   const leftClusterRef = useRef<View>(null);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const [trayVisible, setTrayVisible] = useState(false);
   const [anchorRect, setAnchorRect] = useState<AnchorRect | null>(null);
   const [traySize, setTraySize] = useState<{ width: number; height: number }>({
@@ -90,6 +97,7 @@ export function ReactionEmojiBar({
     const node = leftClusterRef.current;
     if (node && typeof node.measureInWindow === 'function') {
       node.measureInWindow((x, y, width, height) => {
+        if (!mountedRef.current) return;
         if (Number.isFinite(x) && Number.isFinite(y) && height > 0) {
           setAnchorRect({ x, y, width, height });
         } else {

@@ -1023,6 +1023,7 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
       sharedSourcesGen.current += 1;
       setIsLoadingSources(false);
       setServerStatus('disconnected');
+      await setServerAvailable(false);
       await showOfflineDriveSources();
     }
   }, [loadServerConfig, loadSharedSources]);
@@ -1346,53 +1347,6 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
     }
   }, [isFeedMode, isOffline]);
 
-  // Device-to-device share: build items from the current selection (or single previewed file)
-  // and post them. source_type/source_key are derived from the active Library section
-  // (phone-backup vs a specific shared folder) so both sections can share.
-  const handleShareSubmit = useCallback(async (targetIds: string[], caption: string) => {
-    if (targetIds.length === 0) return;
-    const sourceType = sourceMode === 'shared' ? 'shared' : 'phone';
-    const defaultSourceKey = sourceMode === 'shared' ? (singleShareFile?.source_id ?? selectedSourceId) : serverConfig?.deviceId;
-    if (!defaultSourceKey) {
-      hapticError();
-      showToast({ type: 'error', message: 'Could not determine where the selected files come from.' });
-      return;
-    }
-    const targetFiles: RemoteFile[] = singleShareFile
-      ? [singleShareFile]
-      : Array.from(selectedPaths).map(path => files.find(x => x.path === path)).filter(Boolean) as RemoteFile[];
-
-    const items = targetFiles.map(f => ({
-      source_type: f.kind === 'shared' || sourceMode === 'shared' ? 'shared' : sourceType,
-      source_key: f.source_id ?? defaultSourceKey,
-      relative_path: f.path,
-      size: f.size ?? 0,
-      modified_time: f.modified_time ?? 0,
-    }));
-    if (items.length === 0) {
-      showToast({ type: 'warning', message: 'Select at least one file first.' });
-      return;
-    }
-    try {
-      const res = await createDeviceShare(targetIds, caption, items);
-      const shared = res?.count ?? items.length;
-      setShareModalVisible(false);
-      setSingleShareFile(null);
-      if (!singleShareFile) {
-        setSelectedPaths(new Set());
-        setSelectionMode(false);
-      }
-      hapticSuccess();
-      showToast({
-        type: 'success',
-        message: `Sent ${shared} ${shared === 1 ? 'file' : 'files'} to ${targetIds.length} ${targetIds.length === 1 ? 'device' : 'devices'}.`,
-      });
-    } catch (err) {
-      hapticError();
-      showToast({ type: 'error', message: sanitizeErrorMessage(err, 'Could not share the selected files.') });
-    }
-  }, [sourceMode, selectedSourceId, serverConfig, singleShareFile, selectedPaths, files, showToast]);
-
   // Flat ordered list of previewable files
   const previewableFiles = useMemo<RemoteFile[]>(() => {
     if (isFeedMode) {
@@ -1433,6 +1387,53 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
     }
     return map;
   }, [files, searchResults, previewableFiles]);
+
+  // Device-to-device share: build items from the current selection (or single previewed file)
+  // and post them. source_type/source_key are derived from the active Library section
+  // (phone-backup vs a specific shared folder) so both sections can share.
+  const handleShareSubmit = useCallback(async (targetIds: string[], caption: string) => {
+    if (targetIds.length === 0) return;
+    const sourceType = sourceMode === 'shared' ? 'shared' : 'phone';
+    const defaultSourceKey = sourceMode === 'shared' ? (singleShareFile?.source_id ?? selectedSourceId) : serverConfig?.deviceId;
+    if (!defaultSourceKey) {
+      hapticError();
+      showToast({ type: 'error', message: 'Could not determine where the selected files come from.' });
+      return;
+    }
+    const targetFiles: RemoteFile[] = singleShareFile
+      ? [singleShareFile]
+      : Array.from(selectedPaths).map(path => filesByPath.get(path)).filter(Boolean) as RemoteFile[];
+
+    const items = targetFiles.map(f => ({
+      source_type: f.kind === 'shared' || sourceMode === 'shared' ? 'shared' : sourceType,
+      source_key: f.source_id ?? defaultSourceKey,
+      relative_path: f.path,
+      size: f.size ?? 0,
+      modified_time: f.modified_time ?? 0,
+    }));
+    if (items.length === 0) {
+      showToast({ type: 'warning', message: 'Select at least one file first.' });
+      return;
+    }
+    try {
+      const res = await createDeviceShare(targetIds, caption, items);
+      const shared = res?.count ?? items.length;
+      setShareModalVisible(false);
+      setSingleShareFile(null);
+      if (!singleShareFile) {
+        setSelectedPaths(new Set());
+        setSelectionMode(false);
+      }
+      hapticSuccess();
+      showToast({
+        type: 'success',
+        message: `Sent ${shared} ${shared === 1 ? 'file' : 'files'} to ${targetIds.length} ${targetIds.length === 1 ? 'device' : 'devices'}.`,
+      });
+    } catch (err) {
+      hapticError();
+      showToast({ type: 'error', message: sanitizeErrorMessage(err, 'Could not share the selected files.') });
+    }
+  }, [sourceMode, selectedSourceId, serverConfig, singleShareFile, selectedPaths, filesByPath, showToast]);
 
   // Fetch files from server
   const handleFetch = useCallback(async (opts?: { quiet?: boolean; ignoreOffline?: boolean; preserveSelection?: boolean; showEmptyFeedSkeleton?: boolean; missingOnly?: boolean }) => {

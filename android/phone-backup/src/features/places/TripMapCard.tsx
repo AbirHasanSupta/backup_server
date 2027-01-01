@@ -3,7 +3,7 @@ import { LayoutChangeEvent, Platform, StyleSheet, Text, TouchableOpacity, View }
 import Constants from 'expo-constants';
 import { Image } from 'expo-image';
 import { AppIcon } from '@/components/AppIcon';
-import { Colors, Radius, Spacing, TextScale } from '@/constants/theme';
+import { Colors, MapPlaceholderPalette, Radius, Spacing, TextScale } from '@/constants/theme';
 import { useAppTheme } from '@/hooks/use-app-theme';
 
 type MapMarkerItem = {
@@ -126,12 +126,9 @@ function computeMapViewport(
 }
 
 function PlaceholderMapBackdrop({ isDark }: { isDark: boolean }) {
-  const land = isDark ? '#1B2330' : '#EAE6DC';
-  const water = isDark ? '#162C42' : '#CFE3F5';
-  const park = isDark ? '#1C2E28' : '#D5E7CE';
-  const roadMain = isDark ? '#2B3648' : '#FFFFFF';
-  const roadMinor = isDark ? '#232D3D' : '#F4F2EC';
-  const blockTint = isDark ? 'rgba(255,255,255,0.03)' : 'rgba(15,23,42,0.04)';
+  const { land, water, park, roadMain, roadMinor, blockTint } = isDark
+    ? MapPlaceholderPalette.dark
+    : MapPlaceholderPalette.light;
 
   return (
     <View style={[StyleSheet.absoluteFill, { backgroundColor: land }]} pointerEvents="none">
@@ -272,9 +269,14 @@ export function TripMapCard({
 
   const providers = isDark ? DARK_TILE_PROVIDERS : LIGHT_TILE_PROVIDERS;
   const regionKey = `${centerLat.toFixed(4)},${centerLon.toFixed(4)}:${pinList.length}:${isDark ? 'd' : 'l'}`;
-  const [providerState, setProviderState] = useState<{ key: string; idx: number }>({
+  const [providerState, setProviderState] = useState<{
+    key: string;
+    idx: number;
+    failedTiles: string[];
+  }>({
     key: regionKey,
     idx: 0,
+    failedTiles: [],
   });
   const providerIdx = providerState.key === regionKey ? providerState.idx : 0;
   const activeProvider = providerIdx < providers.length ? providers[providerIdx] : null;
@@ -413,10 +415,18 @@ export function TripMapCard({
             transition={150}
             cachePolicy="memory-disk"
             onError={() => {
+              const failThreshold = Math.max(1, Math.ceil(tiles.length / 2));
               setProviderState((prev) => {
-                const curIdx = prev.key === regionKey ? prev.idx : 0;
+                const sameRegion = prev.key === regionKey;
+                const curIdx = sameRegion ? prev.idx : 0;
                 if (curIdx !== providerIdx) return prev;
-                return { key: regionKey, idx: curIdx + 1 };
+                const curFailed = sameRegion ? prev.failedTiles : [];
+                if (curFailed.includes(tile.key)) return prev;
+                const nextFailed = [...curFailed, tile.key];
+                if (nextFailed.length >= failThreshold) {
+                  return { key: regionKey, idx: curIdx + 1, failedTiles: [] };
+                }
+                return { key: regionKey, idx: curIdx, failedTiles: nextFailed };
               });
             }}
           />

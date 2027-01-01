@@ -1065,9 +1065,11 @@ export async function downloadFile(relativePath, destUri, onProgress) {
 }
 
 function localDriveVideoUrl(file, apiKeyOverride = '') {
-  if (file.web_content_link) return file.web_content_link;
   const apiKey = apiKeyOverride || DRIVE_API_KEY;
-  return `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(file.drive_id)}?alt=media&supportsAllDrives=true&key=${encodeURIComponent(apiKey)}`;
+  if (apiKey) {
+    return `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(file.drive_id)}?alt=media&supportsAllDrives=true&key=${encodeURIComponent(apiKey)}`;
+  }
+  return file.web_content_link || '';
 }
 
 function localDriveReelId(value) {

@@ -115,6 +115,25 @@ export const ColorSchemes = {
   dark: darkColors,
 } as const;
 
+export const MapPlaceholderPalette = {
+  light: {
+    land: '#EAE6DC',
+    water: '#CFE3F5',
+    park: '#D5E7CE',
+    roadMain: '#FFFFFF',
+    roadMinor: '#F4F2EC',
+    blockTint: 'rgba(15,23,42,0.04)',
+  },
+  dark: {
+    land: '#1B2330',
+    water: '#162C42',
+    park: '#1C2E28',
+    roadMain: '#2B3648',
+    roadMinor: '#232D3D',
+    blockTint: 'rgba(255,255,255,0.03)',
+  },
+} as const;
+
 export const Colors = {
   ...lightColors,
   light: {
