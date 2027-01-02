@@ -1194,6 +1194,7 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
       setTimelineHasMore(false);
       setTimelinePresorted(false);
       setTimelineMonthCounts(undefined);
+      setTimelineJumped(false);
       setTimelineLoading(false);
       setTimelineLoadingMore(false);
       return;
@@ -1209,6 +1210,7 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
       setTimelineHasMore(false);
       setTimelinePresorted(false);
       setTimelineMonthCounts(undefined);
+      setTimelineJumped(false);
       setTimelineLoading(false);
       setTimelineLoadingMore(false);
       return;

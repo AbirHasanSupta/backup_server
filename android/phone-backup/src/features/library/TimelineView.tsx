@@ -763,7 +763,7 @@ export function TimelineView<T extends TimelineFileLike>({
       )}
 
       {/* Quick return chip when the user jumped into an older month slice */}
-      {!loading && !selectionMode && isJumped && onBackToLatest && (
+      {!loading && !selectionMode && isJumped && timeline.rows.length > 0 && onBackToLatest && (
         <TouchableOpacity
           onPress={onBackToLatest}
           activeOpacity={0.85}
