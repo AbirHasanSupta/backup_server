@@ -462,6 +462,7 @@ export function getCachedBrowseFiles(prefix = '') {
 export function invalidateBrowseCache() {
   _uiMemoryCache.browse = {};
   _uiMemoryCache.timeline = {};
+  void _clearDiskByPrefixes([TIMELINE_DISK_CACHE_PREFIX]);
 }
 
 export function getCachedTimeline(sourceKey) {

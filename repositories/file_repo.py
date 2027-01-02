@@ -272,27 +272,26 @@ def get_timeline_month_counts(
         f"THEN ({_TIMELINE_TS_EXPR}) / 1000.0 ELSE ({_TIMELINE_TS_EXPR}) END) + {offset_sec}"
     )
     if is_postgres():
-        sql = (
-            f"SELECT "
+        month_expr = (
             f"CASE WHEN ({_TIMELINE_TS_EXPR}) <= 0 THEN 'unknown' "
-            f"ELSE TO_CHAR(TO_TIMESTAMP({norm_sec}) AT TIME ZONE 'UTC', 'YYYY-MM') END AS month_key, "
-            f"COUNT(*) AS count, "
-            f"MAX({_TIMELINE_TS_EXPR}) AS max_ts "
-            f"FROM files WHERE device_id = ? "
-            f"GROUP BY month_key "
-            f"ORDER BY CASE WHEN month_key = 'unknown' THEN 1 ELSE 0 END ASC, month_key DESC"
+            f"ELSE TO_CHAR(TO_TIMESTAMP({norm_sec}) AT TIME ZONE 'UTC', 'YYYY-MM') END"
         )
     else:
-        sql = (
-            f"SELECT "
+        month_expr = (
             f"CASE WHEN ({_TIMELINE_TS_EXPR}) <= 0 THEN 'unknown' "
-            f"ELSE strftime('%Y-%m', {norm_sec}, 'unixepoch') END AS month_key, "
-            f"COUNT(*) AS count, "
-            f"MAX({_TIMELINE_TS_EXPR}) AS max_ts "
-            f"FROM files WHERE device_id = ? "
-            f"GROUP BY month_key "
-            f"ORDER BY CASE WHEN month_key = 'unknown' THEN 1 ELSE 0 END ASC, month_key DESC"
+            f"ELSE strftime('%Y-%m', {norm_sec}, 'unixepoch') END"
         )
+    # Use a subquery so `month_key` is a real column in the outer query's
+    # GROUP BY and ORDER BY expressions (required by PostgreSQL).
+    sql = (
+        f"SELECT month_key, COUNT(*) AS count, MAX(sort_ts) AS max_ts "
+        f"FROM ("
+        f"SELECT ({_TIMELINE_TS_EXPR}) AS sort_ts, {month_expr} AS month_key "
+        f"FROM files WHERE device_id = ?"
+        f") t "
+        f"GROUP BY month_key "
+        f"ORDER BY CASE WHEN month_key = 'unknown' THEN 1 ELSE 0 END ASC, month_key DESC"
+    )
     rows = execute_read_query(sql, (device_id,))
     total = 0
     result: List[Dict[str, Any]] = []

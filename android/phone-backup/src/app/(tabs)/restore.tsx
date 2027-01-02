@@ -3766,15 +3766,16 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
                 ? buildThumbnailUrl(serverConfig, f.path, resolvedSourceMode, resolvedSourceId, 'feed')
                 : buildPreviewUrl(serverConfig, f.path, resolvedSourceMode, resolvedSourceId);
 
-      // Use the EXACT same 'grid' micro-thumbnail URL already hot in expo-image's
-      // memory cache for library items so frame 1 renders in 0ms with zero flash.
+      // Match the exact thumbnail URL already hot in expo-image's memory cache:
+      // Timeline tiles cache 'grid' micro-thumbs; Grid/List tiles cache default 512px thumbs.
+      const thumbVariant = (!isFeedMode && libraryViewMode === 'timeline') ? 'grid' : null;
       const thumbUri = (f as any).thumb_uri
         ? (f as any).thumb_uri
         : (!serverConfig && !canUseOfflineDrive)
           ? ''
           : isShare
             ? buildShareThumbnailUrl(serverConfig, f.share_id!, isFeedMode && cat === 'image' ? 'feed' : null)
-            : buildThumbnailUrl(serverConfig, f.path, resolvedSourceMode, resolvedSourceId, 'grid');
+            : buildThumbnailUrl(serverConfig, f.path, resolvedSourceMode, resolvedSourceId, thumbVariant);
 
       out[idx] = {
         key,
@@ -3802,6 +3803,7 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
     serverConfig,
     effectiveSharedSourceId,
     isFeedMode,
+    libraryViewMode,
   ]);
 
   const timelinePaddingTop = containerPaddingTop + Spacing.two;

@@ -231,6 +231,28 @@ class TimelineAndMicroThumbTests(unittest.TestCase):
         self.assertTrue(seen_urls[0].endswith("=s320"))
         self.assertTrue(seen_urls[1].endswith("=s2048"))
 
+    def test_postgres_month_counts_uses_ansi_subquery(self):
+        captured = {}
+
+        def fake_read(sql, params=()):
+            captured["sql"] = sql
+            captured["params"] = params
+            return [{"month_key": "2027-01", "count": 3, "max_ts": 1798768800}]
+
+        with (
+            patch.object(file_repo, "is_postgres", return_value=True),
+            patch.object(file_repo, "execute_read_query", side_effect=fake_read),
+        ):
+            months, total = file_repo.get_timeline_month_counts("devpg", tz_offset_minutes=-360)
+
+        self.assertEqual(total, 3)
+        self.assertEqual(months[0]["month_key"], "2027-01")
+        # Outer ORDER BY CASE must reference real subquery column `month_key`
+        self.assertIn("FROM (SELECT", captured["sql"])
+        self.assertIn(") t GROUP BY month_key ORDER BY CASE WHEN month_key = 'unknown'", captured["sql"])
+        self.assertIn("TO_TIMESTAMP(", captured["sql"])
+        self.assertIn("+ 21600", captured["sql"])
+
 
 if __name__ == "__main__":
     unittest.main()
