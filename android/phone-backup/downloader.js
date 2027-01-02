@@ -167,6 +167,7 @@ const _uiMemoryCache = {
   reelsFeed: {},
   browse: {},
   browseShared: {},
+  timeline: {},
   recentMemories: {},
   todaysMemories: null,
   /** YYYY-MM-DD of the phone calendar when memories cache was filled. */
@@ -185,6 +186,8 @@ const PLACE_ITEMS_DISK_PREFIX = 'places_trips_cache_v1:items:';
 const TRIPS_DISK_PREFIX = 'places_trips_cache_v1:trips:';
 const TRIP_MEDIA_DISK_PREFIX = 'places_trips_cache_v1:trip_media:';
 const FEED_DISK_CACHE_PREFIX = 'feed_disk_cache_v1:';
+const TIMELINE_DISK_CACHE_PREFIX = 'timeline_disk_cache_v1:';
+const TIMELINE_DISK_CACHE_LIMIT = 150;
 
 let _cachedConfig = null;
 
@@ -458,6 +461,50 @@ export function getCachedBrowseFiles(prefix = '') {
 
 export function invalidateBrowseCache() {
   _uiMemoryCache.browse = {};
+  _uiMemoryCache.timeline = {};
+}
+
+export function getCachedTimeline(sourceKey) {
+  if (!sourceKey) return null;
+  return _uiMemoryCache.timeline[sourceKey] || null;
+}
+
+export async function hydrateTimelineCache(sourceKey) {
+  if (!sourceKey) return null;
+  const mem = _uiMemoryCache.timeline[sourceKey];
+  if (mem) return mem;
+  const disk = await _readJson(`${TIMELINE_DISK_CACHE_PREFIX}${sourceKey}`);
+  if (disk && Array.isArray(disk.files)) {
+    _uiMemoryCache.timeline[sourceKey] = disk;
+    return disk;
+  }
+  return null;
+}
+
+export function saveTimelineCache(sourceKey, payload) {
+  if (!sourceKey || !payload || !Array.isArray(payload.files)) return;
+  const compact = {
+    files: payload.files.slice(0, TIMELINE_DISK_CACHE_LIMIT),
+    has_more: Boolean(payload.has_more || payload.files.length > TIMELINE_DISK_CACHE_LIMIT),
+    next_cursor: payload.next_cursor || null,
+    month_counts: Array.isArray(payload.month_counts) ? payload.month_counts : [],
+    total: Number(payload.total ?? payload.files.length),
+  };
+  _uiMemoryCache.timeline[sourceKey] = compact;
+  _persistJson(`${TIMELINE_DISK_CACHE_PREFIX}${sourceKey}`, compact);
+}
+
+/**
+ * @param {string | null} [sourceKey=null]
+ */
+export function invalidateTimelineCache(sourceKey = null) {
+  if (sourceKey) {
+    delete _uiMemoryCache.timeline[sourceKey];
+    _removeDiskKey(`${TIMELINE_DISK_CACHE_PREFIX}${sourceKey}`);
+    return;
+  }
+  _uiMemoryCache.timeline = {};
+  void _clearDiskByPrefixes([TIMELINE_DISK_CACHE_PREFIX]);
 }
 
 export function getCachedBrowseSharedFiles(sourceId, prefix = '') {
@@ -579,17 +626,26 @@ export function buildVideoPreviewUrl(config, relativePath, sourceMode, sourceId)
   return `http://${host}:${config.port}/files/preview?relative_path=${encodeURIComponent(relativePath)}&device_id=${encodeURIComponent(config.deviceId)}&token=${encodeURIComponent(config.key)}`;
 }
 
-export function buildThumbnailUrl(config, relativePath, sourceMode, sourceId) {
+/**
+ * @param {any} config
+ * @param {string} relativePath
+ * @param {string} sourceMode
+ * @param {string | null | undefined} sourceId
+ * @param {'grid' | 'feed' | null} [size=null]
+ */
+export function buildThumbnailUrl(config, relativePath, sourceMode, sourceId, size = null) {
   if (sourceMode === 'shared' && isLocalDriveSource(sourceId)) {
     const fileId = String(relativePath).split('/')[0];
-    return `https://drive.google.com/thumbnail?id=${encodeURIComponent(fileId)}&sz=w640`;
+    const sz = size === 'grid' ? 'w320' : size === 'feed' ? 'w1280' : 'w640';
+    return `https://drive.google.com/thumbnail?id=${encodeURIComponent(fileId)}&sz=${sz}`;
   }
   if (!config || !config.ip || !config.port) return '';
   const host = formatHostForUrl(config.ip);
+  const sizeParam = size === 'grid' || size === 'feed' ? `&size=${size}` : '';
   if (sourceMode === 'shared' && sourceId) {
-    return `http://${host}:${config.port}/shared/${encodeURIComponent(sourceId)}/thumbnail?relative_path=${encodeURIComponent(relativePath)}&device_id=${encodeURIComponent(config.deviceId)}&token=${encodeURIComponent(config.key)}`;
+    return `http://${host}:${config.port}/shared/${encodeURIComponent(sourceId)}/thumbnail?relative_path=${encodeURIComponent(relativePath)}&device_id=${encodeURIComponent(config.deviceId)}&token=${encodeURIComponent(config.key)}${sizeParam}`;
   }
-  return `http://${host}:${config.port}/files/thumbnail?relative_path=${encodeURIComponent(relativePath)}&device_id=${encodeURIComponent(config.deviceId)}&token=${encodeURIComponent(config.key)}`;
+  return `http://${host}:${config.port}/files/thumbnail?relative_path=${encodeURIComponent(relativePath)}&device_id=${encodeURIComponent(config.deviceId)}&token=${encodeURIComponent(config.key)}${sizeParam}`;
 }
 
 // Device-to-device share serving — addressed by share_id (no relative_path exposed).
@@ -1016,6 +1072,76 @@ export async function listServerFiles(prefix = '', options = {}) {
     };
   }, 30000);
   return data.files ?? [];
+}
+
+/**
+ * Fetch one keyset-paginated slice of newest-first timeline files.
+ * Falls back cleanly on older servers that do not expose /timeline (HTTP 404).
+ * @param {{
+ *   sourceMode?: 'phone' | 'shared',
+ *   sourceId?: string | null,
+ *   limit?: number,
+ *   beforeTs?: number | null,
+ *   beforePath?: string | null,
+ *   includeMonths?: boolean,
+ *   missingOnly?: boolean,
+ * }} [options]
+ */
+export async function listTimelinePage(options = {}) {
+  const sourceMode = options?.sourceMode === 'shared' ? 'shared' : 'phone';
+  const sourceId = options?.sourceId || '';
+  const limit = Math.max(1, Math.min(Number(options?.limit || 150), 500));
+  const includeMonths = Boolean(options?.includeMonths);
+  const missingOnly = Boolean(options?.missingOnly);
+  const hasBeforeTs = options?.beforeTs !== null && options?.beforeTs !== undefined;
+  const beforeTs = hasBeforeTs ? Number(options.beforeTs) : null;
+  const beforePath = options?.beforePath ? String(options.beforePath) : '';
+
+  const qs = new URLSearchParams();
+  qs.set('limit', String(limit));
+  if (hasBeforeTs && Number.isFinite(beforeTs)) qs.set('before_ts', String(Math.floor(beforeTs)));
+  if (beforePath) qs.set('before_path', beforePath);
+  if (includeMonths) qs.set('include_months', 'true');
+  if (sourceMode === 'phone' && missingOnly) qs.set('missing_only', 'true');
+
+  try {
+    const data = await fetchJsonWithMeshRetry(async () => {
+      const { ip, port, key, deviceId } = await getConfig();
+      qs.set('device_id', deviceId);
+      const basePath = sourceMode === 'shared' && sourceId
+        ? `/shared/${encodeURIComponent(sourceId)}/timeline`
+        : '/files/timeline';
+      return {
+        url: `http://${ip}:${port}${basePath}?${qs.toString()}`,
+        options: { headers: { Authorization: `Bearer ${key}` } },
+      };
+    }, 20000);
+    return {
+      files: Array.isArray(data?.files) ? data.files : [],
+      has_more: Boolean(data?.has_more),
+      next_cursor: data?.next_cursor || null,
+      month_counts: Array.isArray(data?.month_counts) ? data.month_counts : undefined,
+      total: typeof data?.total === 'number' ? data.total : undefined,
+      paginated: true,
+    };
+  } catch (err) {
+    // Backwards-compatibility: if talking to an older server without /timeline,
+    // gracefully fall back to the full list endpoint when loading the first page.
+    if (!hasBeforeTs && String(err?.message || '').includes('(404)')) {
+      const all = sourceMode === 'shared' && sourceId
+        ? await listSharedFiles(sourceId)
+        : await listServerFiles('', { missingOnly });
+      return {
+        files: Array.isArray(all) ? all : [],
+        has_more: false,
+        next_cursor: null,
+        month_counts: undefined,
+        total: Array.isArray(all) ? all.length : 0,
+        paginated: false,
+      };
+    }
+    throw err;
+  }
 }
 
 export async function searchFiles(query, options = {}) {

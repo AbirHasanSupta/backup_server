@@ -13,16 +13,17 @@ from state import add_log
 
 DEFAULT_THUMBNAIL_CACHE_DIR = os.path.join(APP_DATA_DIR, "thumbnail_cache")
 
-# Bounded semaphore allows multiple video thumbnails to generate in parallel.
-# This module is loaded once in every Gunicorn process, so Docker supplies a
-# small explicit value instead of multiplying the old CPU-count-based limit by
-# every API worker during a cold gallery load.
+# Separate bounded pools so slow FFmpeg video thumbnail jobs never block fast
+# Pillow image micro-thumbnails during a cold timeline scroll burst.
 try:
     _max_thumbnail_workers = int(os.environ.get("THUMBNAIL_WORKERS", max(2, min(8, os.cpu_count() or 4))))
 except (TypeError, ValueError):
     _max_thumbnail_workers = max(2, min(8, os.cpu_count() or 4))
 _max_thumbnail_workers = max(1, min(_max_thumbnail_workers, os.cpu_count() or 4))
 _thumbnail_semaphore = threading.Semaphore(_max_thumbnail_workers)
+
+_max_image_workers = max(4, min(12, os.cpu_count() or 4))
+_image_semaphore = threading.Semaphore(_max_image_workers)
 
 # In-flight deduplication so concurrent requests for the exact same video share results
 _inflight_lock = threading.Lock()
@@ -93,7 +94,13 @@ def _run_options() -> dict:
     return opts
 
 
-def get_video_thumbnail_path(source_path: str) -> str | None:
+def _build_video_thumbnail(
+    source_path: str,
+    *,
+    max_width: int = 480,
+    qscale: int | None = None,
+    prefix: str = "",
+) -> str | None:
     if not os.path.isfile(source_path):
         return None
     try:
@@ -101,7 +108,7 @@ def get_video_thumbnail_path(source_path: str) -> str | None:
     except OSError:
         return None
 
-    key = _cache_key(source_path, stat.st_mtime, stat.st_size)
+    key = _cache_key(source_path, stat.st_mtime, stat.st_size, prefix=prefix)
     out_path = os.path.join(_cache_dir(), f"{key}.jpg")
     if os.path.isfile(out_path):
         return out_path
@@ -141,11 +148,12 @@ def get_video_thumbnail_path(source_path: str) -> str | None:
                     ffmpeg, "-y", "-nostdin", "-hide_banner", "-loglevel", "error",
                     "-ss", seek, "-i", source_path,
                     "-frames:v", "1",
-                    "-vf", "scale=480:-2:flags=fast_bilinear",
+                    "-vf", f"scale={max_width}:-2:flags=fast_bilinear",
                     "-threads", "1",
-                    "-f", "mjpeg",
-                    partial,
                 ]
+                if qscale is not None:
+                    cmd.extend(["-q:v", str(qscale)])
+                cmd.extend(["-f", "mjpeg", partial])
                 try:
                     subprocess.run(cmd, **_run_options(), check=True)
                 except Exception as e:
@@ -170,6 +178,15 @@ def get_video_thumbnail_path(source_path: str) -> str | None:
             evt = _inflight.pop(key, None)
             if evt:
                 evt.set()
+
+
+def get_video_thumbnail_path(source_path: str) -> str | None:
+    return _build_video_thumbnail(source_path, max_width=480, qscale=None, prefix="")
+
+
+def get_video_grid_thumbnail_path(source_path: str, max_width: int = 280) -> str | None:
+    """Generate a compact micro-thumbnail for dense timeline grids (~6–12 KB)."""
+    return _build_video_thumbnail(source_path, max_width=max_width, qscale=6, prefix=f"vid_g{max_width}_")
 
 
 def _generate_image_jpeg(
@@ -212,7 +229,7 @@ def _generate_image_jpeg(
         return out_path if os.path.isfile(out_path) else None
 
     try:
-        with _thumbnail_semaphore:
+        with _image_semaphore:
             if os.path.isfile(out_path):
                 return out_path
 
@@ -223,6 +240,14 @@ def _generate_image_jpeg(
                 import PIL.ImageOps
 
                 with PIL.Image.open(source_path) as img:
+                    # Instruct libjpeg to DCT-downscale during decode for huge speed & RAM gains
+                    # on 12MP–108MP phone photos.
+                    if getattr(img, "format", None) == "JPEG":
+                        try:
+                            draft_target = max(max_size * 2, 512)
+                            img.draft("RGB", (draft_target, draft_target))
+                        except Exception:
+                            pass
                     try:
                         img = PIL.ImageOps.exif_transpose(img)
                     except Exception:
@@ -279,6 +304,17 @@ def _generate_image_jpeg(
             evt = _inflight.pop(key, None)
             if evt:
                 evt.set()
+
+
+def get_image_grid_thumbnail_path(source_path: str, max_size: int = 256) -> str | None:
+    """Generate and return a tiny, ultra-fast micro-thumbnail for 3-column timeline grids."""
+    return _generate_image_jpeg(
+        source_path,
+        max_size=max_size,
+        quality=72,
+        prefix=f"img_grid_{max_size}_",
+        wait_timeout=10.0,
+    )
 
 
 def get_image_thumbnail_path(source_path: str, max_size: int = 512) -> str | None:

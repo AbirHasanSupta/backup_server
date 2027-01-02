@@ -966,15 +966,35 @@ export function MediaLightbox({
     }
   }, [visible, items.length, activeIndex, baseIndexSV, dragX]);
 
-  // Prefetch adjacent images (i-2 .. i+2) for instant zero-blink swiping
+  // Prefetch adjacent images prioritizing immediate neighbors after the active
+  // slide starts loading, so tapping a thumbnail never contends with 4 extra
+  // downloads at the exact same instant.
   useEffect(() => {
     if (!visible || items.length === 0) return;
-    for (let offset = -2; offset <= 2; offset++) {
-      const target = items[activeIndex + offset];
-      if (target && !target.isVideo && !target.isAudio && !target.isUnsupported && target.uri) {
-        Image.prefetch(target.uri).catch(() => {});
+    let cancelled = false;
+    const nearTimer = setTimeout(() => {
+      if (cancelled) return;
+      for (const offset of [1, -1]) {
+        const target = items[activeIndex + offset];
+        if (target && !target.isVideo && !target.isAudio && !target.isUnsupported && target.uri) {
+          Image.prefetch(target.uri, 'memory-disk').catch(() => {});
+        }
       }
-    }
+    }, 60);
+    const farTimer = setTimeout(() => {
+      if (cancelled) return;
+      for (const offset of [2, -2]) {
+        const target = items[activeIndex + offset];
+        if (target && !target.isVideo && !target.isAudio && !target.isUnsupported && target.uri) {
+          Image.prefetch(target.uri, 'memory-disk').catch(() => {});
+        }
+      }
+    }, 280);
+    return () => {
+      cancelled = true;
+      clearTimeout(nearTimer);
+      clearTimeout(farTimer);
+    };
   }, [visible, activeIndex, items]);
 
   const onIndexChangeRef = useRef(onIndexChange);

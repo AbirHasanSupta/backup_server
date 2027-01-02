@@ -182,6 +182,11 @@ def init_pg_db():
             CREATE INDEX IF NOT EXISTS idx_files_dev_path ON files(device_id, path);
             CREATE INDEX IF NOT EXISTS idx_files_hash ON files(sha256);
             CREATE INDEX IF NOT EXISTS idx_files_mtime ON files(device_id, modified_time DESC);
+            CREATE INDEX IF NOT EXISTS idx_files_dev_sort_ts ON files(
+                device_id,
+                (CASE WHEN modified_time > 0 THEN modified_time WHEN uploaded_time > 0 THEN uploaded_time ELSE 0 END) DESC,
+                path ASC
+            );
             """)
 
             # 3. Sync sessions

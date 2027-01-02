@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import os
+import threading
+import time
+from datetime import datetime, timezone
 from typing import Any, Callable
 
 from core.exceptions import StoragePathTraversalError
@@ -295,3 +298,233 @@ def remove_or_delete_device_files(
         "device_total_files": stats.get("total_files", 0),
         "device_total_size": stats.get("total_size", 0),
     }
+
+
+# ── Timeline keyset pagination & shared-folder sorted snapshot cache ─────────
+
+_SHARED_TIMELINE_CACHE_LOCK = threading.Lock()
+_SHARED_TIMELINE_CACHE: dict[str, tuple[list[dict[str, Any]], list[dict[str, Any]], float, float]] = {}
+_SHARED_TIMELINE_TTL = 30.0  # seconds
+
+
+def _row_sort_ts(row: dict[str, Any]) -> int:
+    try:
+        mt = int(row.get("modified_time") or 0)
+        if mt > 0:
+            return mt
+    except (TypeError, ValueError):
+        pass
+    try:
+        ut = int(row.get("uploaded_time") or 0)
+        if ut > 0:
+            return ut
+    except (TypeError, ValueError):
+        pass
+    return 0
+
+
+def _month_key_from_ts(ts: int) -> str:
+    if ts <= 0:
+        return "unknown"
+    sec = ts / 1000.0 if ts >= 1_000_000_000_000 else float(ts)
+    try:
+        dt = datetime.fromtimestamp(sec, tz=timezone.utc)
+        return f"{dt.year:04d}-{dt.month:02d}"
+    except (OSError, OverflowError, ValueError):
+        return "unknown"
+
+
+def _compute_month_counts_from_sorted(sorted_rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    counts: dict[str, dict[str, Any]] = {}
+    for row in sorted_rows:
+        ts = int(row.get("sort_ts") or 0)
+        mk = _month_key_from_ts(ts)
+        entry = counts.get(mk)
+        if entry is None:
+            counts[mk] = {"month_key": mk, "count": 1, "max_ts": ts}
+        else:
+            entry["count"] += 1
+            if ts > entry["max_ts"]:
+                entry["max_ts"] = ts
+    result = list(counts.values())
+    known = sorted([e for e in result if e["month_key"] != "unknown"], key=lambda e: e["month_key"], reverse=True)
+    unknown = [e for e in result if e["month_key"] == "unknown"]
+    return known + unknown
+
+
+def slice_timeline_rows(
+    rows: list[dict[str, Any]],
+    *,
+    limit: int = 150,
+    before_ts: int | None = None,
+    before_path: str | None = None,
+    include_months: bool = False,
+    presorted_rows: list[dict[str, Any]] | None = None,
+    precomputed_months: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Slice rows newest-first using the same keyset cursor contract as SQL."""
+    safe_limit = max(1, min(int(limit or 150), 500))
+    if presorted_rows is not None:
+        ordered = presorted_rows
+    else:
+        ordered = []
+        for r in rows:
+            item = {
+                "path": r.get("path") or "",
+                "size": int(r.get("size") or 0),
+                "modified_time": int(r.get("modified_time") or 0),
+                "uploaded_time": int(r.get("uploaded_time") or 0) if r.get("uploaded_time") is not None else None,
+            }
+            item["sort_ts"] = _row_sort_ts(item)
+            ordered.append(item)
+        ordered.sort(key=lambda x: (-x["sort_ts"], x["path"]))
+
+    if before_ts is not None:
+        b_ts = int(before_ts)
+        if before_path is not None and before_path != "":
+            b_path = str(before_path)
+            filtered = [
+                r for r in ordered
+                if r["sort_ts"] < b_ts or (r["sort_ts"] == b_ts and r["path"] > b_path)
+            ]
+        else:
+            filtered = [r for r in ordered if r["sort_ts"] <= b_ts]
+    else:
+        filtered = ordered
+
+    page = filtered[:safe_limit]
+    has_more = len(filtered) > safe_limit
+    next_cursor = None
+    if has_more and page:
+        last = page[-1]
+        next_cursor = {"before_ts": int(last.get("sort_ts") or 0), "before_path": str(last.get("path") or "")}
+
+    resp: dict[str, Any] = {
+        "files": page,
+        "has_more": has_more,
+        "next_cursor": next_cursor,
+        "total": len(ordered),
+    }
+    if include_months:
+        resp["month_counts"] = (
+            precomputed_months
+            if precomputed_months is not None
+            else _compute_month_counts_from_sorted(ordered)
+        )
+    return resp
+
+
+def get_device_timeline_page(
+    device_id: str,
+    *,
+    limit: int = 150,
+    before_ts: int | None = None,
+    before_path: str | None = None,
+    include_months: bool = False,
+    missing_only: bool = False,
+) -> dict[str, Any]:
+    """Return a newest-first keyset-paginated timeline slice for a phone backup."""
+    if missing_only:
+        missing = list_device_files(device_id, missing_only=True)
+        resp = slice_timeline_rows(
+            missing,
+            limit=limit,
+            before_ts=before_ts,
+            before_path=before_path,
+            include_months=include_months,
+        )
+        resp["device_id"] = device_id
+        resp["missing_only"] = True
+        return resp
+
+    page, has_more = file_repo.get_timeline_files_page(
+        device_id,
+        limit=limit,
+        before_ts=before_ts,
+        before_path=before_path,
+    )
+    next_cursor = None
+    if has_more and page:
+        last = page[-1]
+        next_cursor = {
+            "before_ts": int(last.get("sort_ts") or _row_sort_ts(last)),
+            "before_path": str(last.get("path") or ""),
+        }
+    resp: dict[str, Any] = {
+        "device_id": device_id,
+        "files": page,
+        "has_more": has_more,
+        "next_cursor": next_cursor,
+    }
+    if include_months:
+        month_counts, total = file_repo.get_timeline_month_counts(device_id)
+        resp["month_counts"] = month_counts
+        resp["total"] = total
+    return resp
+
+
+def get_shared_timeline_page(
+    source_id: str,
+    root: str,
+    *,
+    limit: int = 150,
+    before_ts: int | None = None,
+    before_path: str | None = None,
+    include_months: bool = False,
+) -> dict[str, Any]:
+    """Return a cached, newest-first keyset-paginated slice for a local shared folder."""
+    if not os.path.isdir(root):
+        return {
+            "files": [],
+            "has_more": False,
+            "next_cursor": None,
+            "total": 0,
+            "warning": "Directory does not exist on server",
+            **({"month_counts": []} if include_months else {}),
+        }
+
+    try:
+        root_mtime = os.stat(root).st_mtime
+    except OSError:
+        root_mtime = 0.0
+
+    now = time.monotonic()
+    with _SHARED_TIMELINE_CACHE_LOCK:
+        cached = _SHARED_TIMELINE_CACHE.get(source_id)
+        if cached and (now - cached[2]) < _SHARED_TIMELINE_TTL and cached[3] == root_mtime:
+            ordered, months = cached[0], cached[1]
+        else:
+            ordered, months = None, None  # type: ignore[assignment]
+
+    if ordered is None:
+        raw_files: list[dict[str, Any]] = []
+        for dirpath, _, filenames in os.walk(root):
+            for fname in filenames:
+                full = os.path.join(dirpath, fname)
+                try:
+                    st = os.stat(full)
+                    rel = os.path.relpath(full, root).replace("\\", "/")
+                    mt = int(st.st_mtime)
+                    raw_files.append({
+                        "path": rel,
+                        "size": st.st_size,
+                        "modified_time": mt,
+                        "sort_ts": mt,
+                    })
+                except OSError:
+                    continue
+        raw_files.sort(key=lambda x: (-x["sort_ts"], x["path"]))
+        months = _compute_month_counts_from_sorted(raw_files)
+        with _SHARED_TIMELINE_CACHE_LOCK:
+            _SHARED_TIMELINE_CACHE[source_id] = (raw_files, months, time.monotonic(), root_mtime)
+        ordered = raw_files
+
+    return slice_timeline_rows(
+        [],
+        limit=limit,
+        before_ts=before_ts,
+        before_path=before_path,
+        include_months=include_months,
+        presorted_rows=ordered,
+        precomputed_months=months,
+    )

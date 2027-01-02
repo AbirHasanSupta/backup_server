@@ -349,6 +349,17 @@ def init_db():
     conn.execute("CREATE INDEX IF NOT EXISTS idx_files_device_only ON files(device_id)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_files_device_size ON files(device_id, size)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_files_ip_only ON files(device_ip)")
+    # Expression index for zero-sort, keyset-paginated timeline queries (newest-first,
+    # falling back to uploaded_time when modified_time is missing/0).
+    try:
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_files_device_sort_ts ON files("
+            "device_id, "
+            "(CASE WHEN modified_time > 0 THEN modified_time WHEN uploaded_time > 0 THEN uploaded_time ELSE 0 END) DESC, "
+            "path ASC)"
+        )
+    except sqlite3.OperationalError:
+        pass
     conn.execute("CREATE INDEX IF NOT EXISTS idx_devices_status_seen ON devices(status, last_seen)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_devices_device_id ON devices(device_id)")
 

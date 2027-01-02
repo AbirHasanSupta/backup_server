@@ -373,12 +373,37 @@ async def preview_file(
     return await preview_service.build_media_preview_response(full_path, request)
 
 
+@router.get("/api/files/timeline")
+@router.get("/files/timeline")
+async def get_timeline_files(
+    device_id: str,
+    limit: int = Query(150, ge=1, le=500),
+    before_ts: int | None = Query(None),
+    before_path: str | None = Query(None),
+    include_months: bool = False,
+    missing_only: bool = False,
+    authorization: str = Header(None),
+    token: str = Query(None),
+):
+    verify_api_key_or_device_token(authorization, token, device_id, device_repo.verify_device_token)
+    return await asyncio.to_thread(
+        library_service.get_device_timeline_page,
+        device_id,
+        limit=limit,
+        before_ts=before_ts,
+        before_path=before_path,
+        include_months=include_months,
+        missing_only=missing_only,
+    )
+
+
 @router.get("/api/files/thumbnail")
 @router.get("/files/thumbnail")
 async def get_thumbnail(
     path: str | None = None,
     relative_path: str | None = None,
     device_id: str | None = None,
+    size: str | None = Query(None),
     authorization: str = Header(None),
     token: str = Query(None),
 ):
@@ -388,7 +413,8 @@ async def get_thumbnail(
     verify_api_key_or_device_token(authorization, token, device_id, device_repo.verify_device_token)
     storage = get_storage()
     full_path = storage.get_file_path(target_path, device_id=device_id)
-    return await asyncio.to_thread(thumbnail_service.get_thumbnail_response, full_path)
+    variant = size if size in ("grid", "feed") else None
+    return await asyncio.to_thread(thumbnail_service.get_thumbnail_response, full_path, variant=variant)
 
 
 @router.post("/api/files/warm_previews")
@@ -960,12 +986,63 @@ async def preview_shared_file(
     return await preview_service.build_media_preview_response(full_path, request)
 
 
+@router.get("/api/shared/{source_id}/timeline")
+@router.get("/shared/{source_id}/timeline")
+async def get_shared_timeline_files(
+    source_id: str,
+    limit: int = Query(150, ge=1, le=500),
+    before_ts: int | None = Query(None),
+    before_path: str | None = Query(None),
+    include_months: bool = False,
+    device_id: str | None = None,
+    authorization: str = Header(None),
+    token: str = Query(None),
+):
+    verify_api_key_or_device_token(authorization, token, device_id, device_repo.verify_device_token)
+    entry = _find_shared_dir(source_id)
+    if not entry:
+        raise HTTPException(status_code=404, detail="Shared source not found")
+    if not _is_folder_tagged_for_device(entry, device_id):
+        raise HTTPException(status_code=403, detail="Shared source not tagged for this device")
+
+    if _drive_source(entry):
+        try:
+            root_id = entry.get("drive_folder_id") or folder_id_from_link(entry.get("path", ""))
+            files = await asyncio.to_thread(drive_all_files, root_id, root_id=root_id, base_path="")
+        except GoogleDriveError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+        page = library_service.slice_timeline_rows(
+            files,
+            limit=limit,
+            before_ts=before_ts,
+            before_path=before_path,
+            include_months=include_months,
+        )
+        page["source_id"] = source_id
+        return page
+
+    root = os.path.abspath(normalize_fs_path(entry["path"]))
+    async with _heavy_fs_slot():
+        page = await asyncio.to_thread(
+            library_service.get_shared_timeline_page,
+            source_id,
+            root,
+            limit=limit,
+            before_ts=before_ts,
+            before_path=before_path,
+            include_months=include_months,
+        )
+    page["source_id"] = source_id
+    return page
+
+
 @router.get("/api/shared/{source_id}/thumbnail")
 @router.get("/shared/{source_id}/thumbnail")
 async def thumbnail_shared_file(
     source_id: str,
     relative_path: str,
     device_id: str | None = None,
+    size: str | None = Query(None),
     authorization: str = Header(None),
     token: str = Query(None),
 ):
@@ -985,6 +1062,8 @@ async def thumbnail_shared_file(
         thumbnail = metadata.get("thumbnailLink")
         if not thumbnail:
             raise HTTPException(status_code=404, detail="Thumbnail is not available")
+        if size == "grid":
+            thumbnail = re.sub(r"=s\d+$", "=s320", thumbnail)
         try:
             content, media_type = await asyncio.to_thread(_fetch_drive_thumbnail, thumbnail)
         except Exception as exc:
@@ -1000,7 +1079,8 @@ async def thumbnail_shared_file(
         inside = False
     if not inside or not os.path.isfile(full_path):
         raise HTTPException(status_code=404, detail="File not found")
-    return await asyncio.to_thread(thumbnail_service.get_thumbnail_response, full_path)
+    variant = size if size in ("grid", "feed") else None
+    return await asyncio.to_thread(thumbnail_service.get_thumbnail_response, full_path, variant=variant)
 
 
 @router.post("/api/shared/{source_id}/warm_previews")

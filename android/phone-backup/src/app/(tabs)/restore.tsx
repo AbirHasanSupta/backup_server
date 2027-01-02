@@ -32,6 +32,8 @@ import {
   TreeNodeRow,
   GridTile,
   TimelineView,
+  TimelineMonthAnchor,
+  TimelineMonthCount,
   SelectionBar,
   SourceMode,
   SharedSource,
@@ -85,6 +87,11 @@ import {
   searchSharedFiles,
   listServerFiles,
   listSharedFiles,
+  listTimelinePage,
+  getCachedTimeline,
+  hydrateTimelineCache,
+  saveTimelineCache,
+  invalidateTimelineCache,
   removeServerFiles,
   deleteServerFiles,
   reactToMedia,
@@ -183,6 +190,7 @@ type FileCategory = 'image' | 'video' | 'audio' | 'other';
 const RESTORE_SORT_PREFERENCE_KEY = 'restore_sort_preference_v1';
 const FEED_SORT_PREFERENCE_KEY = 'feed_sort_preference_v1';
 const FEED_PAGE_SIZE = 15;
+const TIMELINE_PAGE_SIZE = 150;
 
 function parseSortPreference(raw: string | null): SortPreference | null {
   if (!raw) return null;
@@ -790,11 +798,19 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
   const [libraryViewMode, setLibraryViewMode] = useState<'list' | 'grid' | 'timeline'>('list');
   const [timelineFiles, setTimelineFiles] = useState<RemoteFile[]>([]);
   const [timelineLoading, setTimelineLoading] = useState(false);
+  const [timelineLoadingMore, setTimelineLoadingMore] = useState(false);
+  const [timelineHasMore, setTimelineHasMore] = useState(false);
+  const [timelinePresorted, setTimelinePresorted] = useState(false);
+  const [timelineMonthCounts, setTimelineMonthCounts] = useState<TimelineMonthCount[] | undefined>(undefined);
   const [timelineLoadedKey, setTimelineLoadedKey] = useState<string>('');
   const timelineKeyRef = useRef<string>('');
   const timelineGenRef = useRef(0);
+  const timelineCursorRef = useRef<{ before_ts: number; before_path: string } | null>(null);
+  const timelineLoadingMoreRef = useRef(false);
   const timelineFilesRef = useRef<RemoteFile[]>(timelineFiles);
   timelineFilesRef.current = timelineFiles;
+  const timelineHasMoreRef = useRef(timelineHasMore);
+  timelineHasMoreRef.current = timelineHasMore;
   const [gridPath, setGridPath] = useState<string[]>([]);
   const [expandedKeys, setExpandedKeys] = useState<Set<string>>(() => new Set());
   const [selectedPaths, setSelectedPaths] = useState<Set<string>>(new Set());
@@ -944,6 +960,7 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
   const [previewIndex, setPreviewIndex] = useState<number>(0);
   const [warmPreviewFile, setWarmPreviewFile] = useState<RemoteFile | null>(null);
   const [feedPreviewItems, setFeedPreviewItems] = useState<RemoteFile[] | null>(null);
+  const [previewFollowsTimeline, setPreviewFollowsTimeline] = useState(false);
 
   const headerHeight = 100;
   const {
@@ -1168,50 +1185,114 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
     if (sourceMode === 'shared' && !effectiveSharedSourceId) {
       timelineGenRef.current += 1;
       timelineKeyRef.current = '';
+      timelineCursorRef.current = null;
+      timelineLoadingMoreRef.current = false;
       setTimelineLoadedKey('');
       setTimelineFiles([]);
+      setTimelineHasMore(false);
+      setTimelinePresorted(false);
+      setTimelineMonthCounts(undefined);
       setTimelineLoading(false);
+      setTimelineLoadingMore(false);
       return;
     }
     if (useLazyDriveTimeline) {
       // Offline/local Drive folders are loaded lazily per folder — display currently loaded items.
       const driveKey = `drive:${effectiveSharedSourceId || ''}`;
       timelineKeyRef.current = driveKey;
+      timelineCursorRef.current = null;
+      timelineLoadingMoreRef.current = false;
       setTimelineLoadedKey(driveKey);
       setTimelineFiles(filesRef.current);
+      setTimelineHasMore(false);
+      setTimelinePresorted(false);
+      setTimelineMonthCounts(undefined);
       setTimelineLoading(false);
+      setTimelineLoadingMore(false);
       return;
     }
     if (!force && serverStatusRef.current === 'disconnected') return;
     const sourceKey = `${sourceMode}:${sourceMode === 'shared' ? (effectiveSharedSourceId || '') : 'phone'}:${missingOnly ? 'missing' : 'all'}`;
     if (!force && timelineKeyRef.current === sourceKey) return;
 
-    // Immediately clear stale items when switching source or filter so old photos never flash.
     const switchingSource = timelineKeyRef.current !== sourceKey;
-    if (switchingSource) {
+    const gen = ++timelineGenRef.current;
+    timelineCursorRef.current = null;
+    timelineLoadingMoreRef.current = false;
+    setTimelineLoadingMore(false);
+
+    // SWR: paint cached page 1 instantaneously (0ms) before refreshing from server.
+    let paintedFromCache = false;
+    if (!force) {
+      const mem = getCachedTimeline(sourceKey);
+      if (mem && Array.isArray(mem.files) && mem.files.length > 0) {
+        paintedFromCache = true;
+        setTimelineLoadedKey(sourceKey);
+        setTimelineFiles(mem.files);
+        setTimelineHasMore(Boolean(mem.has_more));
+        setTimelinePresorted(true);
+        setTimelineMonthCounts(Array.isArray(mem.month_counts) ? mem.month_counts : undefined);
+        timelineCursorRef.current = mem.next_cursor || null;
+        setTimelineLoading(false);
+      } else {
+        if (switchingSource) {
+          setTimelineLoadedKey('');
+          setTimelineFiles([]);
+          setTimelineHasMore(false);
+          setTimelineMonthCounts(undefined);
+        }
+        setTimelineLoading(true);
+        hydrateTimelineCache(sourceKey)
+          .then((disk) => {
+            if (gen !== timelineGenRef.current || !disk || !Array.isArray(disk.files) || !disk.files.length) return;
+            setTimelineLoadedKey(sourceKey);
+            setTimelineFiles(disk.files);
+            setTimelineHasMore(Boolean(disk.has_more));
+            setTimelinePresorted(true);
+            setTimelineMonthCounts(Array.isArray(disk.month_counts) ? disk.month_counts : undefined);
+            timelineCursorRef.current = disk.next_cursor || null;
+            setTimelineLoading(false);
+          })
+          .catch(() => {});
+      }
+    } else if (switchingSource) {
       setTimelineLoadedKey('');
       setTimelineFiles([]);
+      setTimelineHasMore(false);
+      setTimelineMonthCounts(undefined);
+      setTimelineLoading(true);
     }
 
-    const gen = ++timelineGenRef.current;
-    setTimelineLoading(true);
+    if (!paintedFromCache && !force && !switchingSource) {
+      setTimelineLoading(true);
+    }
+
     try {
-      const res: any = sourceMode === 'shared'
-        ? await listSharedFiles(effectiveSharedSourceId || '')
-        : await listServerFiles('', { missingOnly });
+      const res: any = await listTimelinePage({
+        sourceMode,
+        sourceId: sourceMode === 'shared' ? effectiveSharedSourceId : null,
+        limit: TIMELINE_PAGE_SIZE,
+        includeMonths: true,
+        missingOnly: sourceMode === 'phone' && missingOnly,
+      });
       if (gen !== timelineGenRef.current) return;
-      // listServerFiles / listSharedFiles return RemoteFile[] directly.
-      const list: RemoteFile[] = Array.isArray(res)
-        ? res
-        : Array.isArray(res?.files)
-          ? res.files
-          : [];
+      const list: RemoteFile[] = Array.isArray(res?.files) ? res.files : [];
+      const isPaginated = Boolean(res?.paginated);
       timelineKeyRef.current = sourceKey;
+      timelineCursorRef.current = res?.next_cursor || null;
       setTimelineLoadedKey(sourceKey);
       setTimelineFiles(list);
+      setTimelineHasMore(Boolean(res?.has_more && res?.next_cursor));
+      setTimelinePresorted(isPaginated);
+      setTimelineMonthCounts(Array.isArray(res?.month_counts) ? res.month_counts : undefined);
+      if (isPaginated && list.length > 0) {
+        saveTimelineCache(sourceKey, res);
+      }
     } catch {
-      if (gen === timelineGenRef.current && (switchingSource || timelineFilesRef.current.length === 0)) {
+      if (gen === timelineGenRef.current && !paintedFromCache && (switchingSource || timelineFilesRef.current.length === 0)) {
         setTimelineLoadedKey('');
+        setTimelinePresorted(false);
+        setTimelineHasMore(false);
         setTimelineFiles(filesRef.current);
       }
     } finally {
@@ -1220,6 +1301,86 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
       }
     }
   }, [isFeedMode, sourceMode, useLazyDriveTimeline, effectiveSharedSourceId, missingOnly]);
+
+  const loadMoreTimeline = useCallback(async () => {
+    if (isFeedMode || useLazyDriveTimeline) return;
+    if (timelineLoadingMoreRef.current || !timelineHasMoreRef.current) return;
+    const cursor = timelineCursorRef.current;
+    if (!cursor) return;
+
+    const gen = timelineGenRef.current;
+    timelineLoadingMoreRef.current = true;
+    setTimelineLoadingMore(true);
+    try {
+      const res: any = await listTimelinePage({
+        sourceMode,
+        sourceId: sourceMode === 'shared' ? effectiveSharedSourceId : null,
+        limit: TIMELINE_PAGE_SIZE,
+        beforeTs: cursor.before_ts,
+        beforePath: cursor.before_path,
+        includeMonths: false,
+        missingOnly: sourceMode === 'phone' && missingOnly,
+      });
+      if (gen !== timelineGenRef.current) return;
+      const nextItems: RemoteFile[] = Array.isArray(res?.files) ? res.files : [];
+      timelineCursorRef.current = res?.next_cursor || null;
+      setTimelineHasMore(Boolean(res?.has_more && res?.next_cursor));
+      if (nextItems.length > 0) {
+        setTimelineFiles((prev) => {
+          const seen = new Set(prev.map((f) => f.path));
+          const merged = prev.slice();
+          for (const item of nextItems) {
+            if (item?.path && !seen.has(item.path)) {
+              seen.add(item.path);
+              merged.push(item);
+            }
+          }
+          return merged;
+        });
+      }
+    } catch {
+      // Keep existing loaded items; next scroll near bottom will retry cleanly.
+    } finally {
+      if (gen === timelineGenRef.current) {
+        timelineLoadingMoreRef.current = false;
+        setTimelineLoadingMore(false);
+      }
+    }
+  }, [isFeedMode, useLazyDriveTimeline, sourceMode, effectiveSharedSourceId, missingOnly]);
+
+  const jumpToTimelineMonth = useCallback(async (anchor: TimelineMonthAnchor) => {
+    if (isFeedMode || useLazyDriveTimeline || !anchor) return;
+    const targetTs = Number(anchor.maxTs ?? 0);
+    if (!Number.isFinite(targetTs) || targetTs <= 0) return;
+
+    const gen = ++timelineGenRef.current;
+    timelineCursorRef.current = null;
+    timelineLoadingMoreRef.current = false;
+    setTimelineLoadingMore(false);
+    setTimelineLoading(true);
+    try {
+      const res: any = await listTimelinePage({
+        sourceMode,
+        sourceId: sourceMode === 'shared' ? effectiveSharedSourceId : null,
+        limit: TIMELINE_PAGE_SIZE,
+        beforeTs: targetTs,
+        includeMonths: false,
+        missingOnly: sourceMode === 'phone' && missingOnly,
+      });
+      if (gen !== timelineGenRef.current) return;
+      const list: RemoteFile[] = Array.isArray(res?.files) ? res.files : [];
+      timelineCursorRef.current = res?.next_cursor || null;
+      setTimelineHasMore(Boolean(res?.has_more && res?.next_cursor));
+      setTimelinePresorted(true);
+      setTimelineFiles(list);
+    } catch {
+      // Leave current slice intact if jump fails
+    } finally {
+      if (gen === timelineGenRef.current) {
+        setTimelineLoading(false);
+      }
+    }
+  }, [isFeedMode, useLazyDriveTimeline, sourceMode, effectiveSharedSourceId, missingOnly]);
 
   useEffect(() => {
     if (!isFeedMode && libraryViewMode === 'timeline') {
@@ -2514,7 +2675,7 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
     setPreviewFile(file);
   }, [isFeedMode, previewableFiles]);
 
-  const handlePreview = useCallback((file: RemoteFile, postItems?: RemoteFile[]) => {
+  const handlePreview = useCallback((file: RemoteFile, postItems?: RemoteFile[], index?: number) => {
     if (!isFeedMode && file.missing_on_disk) {
       hapticLight();
       setMissingFileTarget(file);
@@ -2525,10 +2686,10 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
     setWarmPreviewFile(null);
     if (postItems && postItems.length > 0) {
       setFeedPreviewItems(postItems);
-      openPreview(file, postItems);
+      openPreview(file, postItems, index);
     } else {
       setFeedPreviewItems(null);
-      openPreview(file);
+      openPreview(file, undefined, index);
     }
   }, [isFeedMode, openPreview]);
 
@@ -2560,17 +2721,23 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
   }, [warmPreviewFile, previewFile]);
 
   const handlePreviewNavigate = useCallback((newIndex: number) => {
-    const activeList = feedPreviewItems && feedPreviewItems.length > 0
-      ? feedPreviewItems
-      : previewableFiles;
+    const activeList = previewFollowsTimeline
+      ? timelineFilesRef.current
+      : feedPreviewItems && feedPreviewItems.length > 0
+        ? feedPreviewItems
+        : previewableFiles;
     if (newIndex < 0 || newIndex >= activeList.length) return;
     setPreviewIndex(newIndex);
     setPreviewFile(activeList[newIndex]);
-  }, [feedPreviewItems, previewableFiles]);
+    if (previewFollowsTimeline && timelineHasMoreRef.current && newIndex >= activeList.length - 6) {
+      void loadMoreTimeline();
+    }
+  }, [previewFollowsTimeline, feedPreviewItems, previewableFiles, loadMoreTimeline]);
 
   const closePreview = useCallback(() => {
     setPreviewFile(null);
     setFeedPreviewItems(null);
+    setPreviewFollowsTimeline(false);
     setWarmPreviewFile(null);
   }, []);
 
@@ -3196,6 +3363,7 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
         const removedSet = new Set(paths);
         const failedSet = new Set(failedDiskPaths);
         setTimelineFiles(prev => prev.filter(item => !removedSet.has(item.path) || failedSet.has(item.path)));
+        invalidateTimelineCache(timelineKeyRef.current || null);
         timelineKeyRef.current = '';
       }
 
@@ -3447,6 +3615,171 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
   );
   const libraryDisplayTotal = Math.max(files.length, treeTotalCount);
   const hasLibraryEntries = files.length > 0 || Boolean(tree?.children.length);
+
+  const timelineHasDriveFallback = Boolean(effectiveSharedSourceId && sourceMode === 'shared' && localDriveSourceId);
+
+  const getTimelineThumbUrl = useCallback(
+    (file: RemoteFile, cat: 'image' | 'video' | 'audio' | 'other') =>
+      (cat === 'image' || cat === 'video') && (serverConfig || timelineHasDriveFallback)
+        ? buildThumbnailUrl(
+            serverConfig,
+            file.path,
+            sourceMode,
+            sourceMode === 'shared' ? effectiveSharedSourceId : undefined,
+            'grid',
+          )
+        : (file.uri || ''),
+    [serverConfig, timelineHasDriveFallback, sourceMode, effectiveSharedSourceId],
+  );
+
+  const handleTimelineRefresh = useCallback(() => {
+    void onRefreshLibrary();
+    void loadTimelineFiles(true);
+  }, [onRefreshLibrary, loadTimelineFiles]);
+
+  const handleTimelinePressFile = useCallback(
+    (file: RemoteFile, orderedFiles: RemoteFile[], flatIndex?: number) => {
+      if (selectionMode) {
+        setSelectedPaths(prev => {
+          const next = new Set(prev);
+          if (next.has(file.path)) next.delete(file.path);
+          else next.add(file.path);
+          if (next.size === 0) setSelectionMode(false);
+          return next;
+        });
+      } else {
+        const followTimeline = !isFiltering && timelinePresorted && timelineLoadedKey === expectedTimelineKey;
+        setPreviewFollowsTimeline(followTimeline);
+        handlePreview(file, orderedFiles, flatIndex);
+      }
+    },
+    [selectionMode, isFiltering, timelinePresorted, timelineLoadedKey, expectedTimelineKey, handlePreview],
+  );
+
+  const handleTimelineLongPressFile = useCallback((file: RemoteFile) => {
+    hapticLongPress();
+    setSelectionMode(true);
+    setSelectedPaths(prev => {
+      const next = new Set(prev);
+      next.add(file.path);
+      return next;
+    });
+  }, []);
+
+  const handleTimelineToggleMonthPaths = useCallback((paths: string[]) => {
+    setSelectedPaths(prev => {
+      const next = new Set(prev);
+      const allSelected = paths.length > 0 && paths.every(p => next.has(p));
+      if (allSelected) paths.forEach(p => next.delete(p));
+      else paths.forEach(p => next.add(p));
+      if (next.size === 0) setSelectionMode(false);
+      return next;
+    });
+  }, []);
+
+  const timelineDisplayFiles = useMemo(
+    () =>
+      isFiltering
+        ? filteredFiles
+        : timelineLoadedKey === expectedTimelineKey
+          ? timelineFiles
+          : timelineLoading
+            ? []
+            : files,
+    [isFiltering, filteredFiles, timelineLoadedKey, expectedTimelineKey, timelineFiles, timelineLoading, files],
+  );
+
+  // Build LightboxMediaItem objects ONLY for a small sliding window around the
+  // active index so tapping a photo in a 10k-20k timeline takes <1ms instead of
+  // running 40,000 encodeURIComponent calls on the JS thread.
+  const lightboxItems = useMemo<LightboxMediaItem[]>(() => {
+    if (!previewFile) return [];
+    const activeList = previewFollowsTimeline
+      ? timelineFiles
+      : feedPreviewItems && feedPreviewItems.length > 0
+        ? feedPreviewItems
+        : previewableFiles;
+    const total = activeList.length;
+    if (total === 0) return [];
+    const safeIdx = Math.max(0, Math.min(previewIndex, total - 1));
+    const winStart = Math.max(0, safeIdx - 6);
+    const winEnd = Math.min(total - 1, safeIdx + 6);
+    const canUseOfflineDrive = sourceMode === 'shared' && Boolean(localDriveSourceId) && isOffline;
+
+    const out: LightboxMediaItem[] = new Array(total);
+    for (let idx = 0; idx < total; idx++) {
+      const f = activeList[idx];
+      const key = f.share_id != null ? `share:${f.share_id}` : `${f.source_id ?? sourceMode}:${f.path}:${idx}`;
+      if (idx < winStart || idx > winEnd) {
+        out[idx] = { key, uri: '', thumbUri: '', raw: f };
+        continue;
+      }
+      const cat = getFileCategory(f.path);
+      const name = f.path.split(/[/\\]/).pop() ?? f.path;
+      const isShare = f.kind === 'share' && f.share_id != null;
+      const isShared = f.kind === 'shared';
+      const fileSourceId = isShared ? (f.source_id ?? effectiveSharedSourceId) : effectiveSharedSourceId;
+      const resolvedSourceMode = isShared ? 'shared' : sourceMode;
+      const resolvedSourceId = isShared ? (canUseOfflineDrive ? localDriveSourceId : fileSourceId) : effectiveSharedSourceId;
+      const useFastImagePreview =
+        cat === 'image'
+        && !isShare
+        && !(f as any).uri
+        && Boolean(serverConfig)
+        && !(resolvedSourceMode === 'shared' && localDriveSourceId && isOffline);
+
+      const uri = (f as any).uri
+        ? (f as any).uri
+        : (!serverConfig && !canUseOfflineDrive)
+          ? ''
+          : isShare
+            ? (cat === 'video' ? buildSharePreviewUrl(serverConfig, f.share_id!) : buildShareDownloadUrl(serverConfig, f.share_id!))
+            : cat === 'video'
+              ? buildVideoPreviewUrl(serverConfig, f.path, resolvedSourceMode, resolvedSourceId)
+              : useFastImagePreview
+                ? buildThumbnailUrl(serverConfig, f.path, resolvedSourceMode, resolvedSourceId, 'feed')
+                : buildPreviewUrl(serverConfig, f.path, resolvedSourceMode, resolvedSourceId);
+
+      // Use the EXACT same 'grid' micro-thumbnail URL already hot in expo-image's
+      // memory cache for library items so frame 1 renders in 0ms with zero flash.
+      const thumbUri = (f as any).thumb_uri
+        ? (f as any).thumb_uri
+        : (!serverConfig && !canUseOfflineDrive)
+          ? ''
+          : isShare
+            ? buildShareThumbnailUrl(serverConfig, f.share_id!, isFeedMode && cat === 'image' ? 'feed' : null)
+            : buildThumbnailUrl(serverConfig, f.path, resolvedSourceMode, resolvedSourceId, 'grid');
+
+      out[idx] = {
+        key,
+        uri,
+        thumbUri,
+        title: name,
+        metaText: cat === 'video' || cat === 'audio' ? undefined : `${formatSize(f.size)} · ${formatDate(f.uploaded_time ?? f.modified_time)}`,
+        isVideo: cat === 'video',
+        isAudio: cat === 'audio',
+        isUnsupported: cat === 'other',
+        raw: f,
+      };
+    }
+    return out;
+  }, [
+    previewFile,
+    previewFollowsTimeline,
+    timelineFiles,
+    feedPreviewItems,
+    previewableFiles,
+    previewIndex,
+    sourceMode,
+    localDriveSourceId,
+    isOffline,
+    serverConfig,
+    effectiveSharedSourceId,
+    isFeedMode,
+  ]);
+
+  const timelinePaddingTop = containerPaddingTop + Spacing.two;
+  const timelinePaddingBottom = BottomTabInset + insets.bottom + Spacing.six;
 
   return (
     <View style={[styles.root, { backgroundColor: colors.bg }]}>
@@ -3829,65 +4162,27 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
       {/* File Tree, Timeline, or Shared Feed List */}
       {!isFeedMode && libraryViewMode === 'timeline' ? (
         <TimelineView<RemoteFile>
-          files={
-            isFiltering
-              ? filteredFiles
-              : timelineLoadedKey === expectedTimelineKey
-                ? timelineFiles
-                : timelineLoading
-                  ? []
-                  : files
-          }
+          files={timelineDisplayFiles}
+          presorted={!isFiltering && timelinePresorted && timelineLoadedKey === expectedTimelineKey}
+          monthCounts={!isFiltering && timelineLoadedKey === expectedTimelineKey ? timelineMonthCounts : undefined}
           loading={timelineLoading}
+          loadingMore={!isFiltering && timelineLoadingMore}
+          hasMore={!isFiltering && timelineHasMore}
+          onLoadMore={loadMoreTimeline}
+          onJumpToMonth={jumpToTimelineMonth}
           refreshing={refreshing}
-          onRefresh={() => {
-            void onRefreshLibrary();
-            void loadTimelineFiles(true);
-          }}
-          paddingTop={containerPaddingTop + Spacing.two}
-          paddingBottom={BottomTabInset + insets.bottom + Spacing.six}
+          onRefresh={handleTimelineRefresh}
+          paddingTop={timelinePaddingTop}
+          paddingBottom={timelinePaddingBottom}
           getCategory={getFileCategory}
           getCategoryMeta={categoryMeta}
-          getThumbUrl={(file, cat) =>
-            (cat === 'image' || cat === 'video') && (serverConfig || Boolean(effectiveSharedSourceId && sourceMode === 'shared' && localDriveSourceId))
-              ? buildThumbnailUrl(serverConfig, file.path, sourceMode, sourceMode === 'shared' ? effectiveSharedSourceId : undefined)
-              : (file.uri || '')
-          }
+          getThumbUrl={getTimelineThumbUrl}
           selectedPaths={selectedPaths}
           selectionMode={selectionMode}
-          onPressFile={(file, orderedFiles) => {
-            if (selectionMode) {
-              setSelectedPaths(prev => {
-                const next = new Set(prev);
-                if (next.has(file.path)) next.delete(file.path);
-                else next.add(file.path);
-                if (next.size === 0) setSelectionMode(false);
-                return next;
-              });
-            } else {
-              handlePreview(file, orderedFiles);
-            }
-          }}
+          onPressFile={handleTimelinePressFile}
           onWarmFile={handleWarmPreview}
-          onLongPressFile={(file) => {
-            hapticLongPress();
-            setSelectionMode(true);
-            setSelectedPaths(prev => {
-              const next = new Set(prev);
-              next.add(file.path);
-              return next;
-            });
-          }}
-          onToggleMonthPaths={(paths) => {
-            setSelectedPaths(prev => {
-              const next = new Set(prev);
-              const allSelected = paths.length > 0 && paths.every(p => next.has(p));
-              if (allSelected) paths.forEach(p => next.delete(p));
-              else paths.forEach(p => next.add(p));
-              if (next.size === 0) setSelectionMode(false);
-              return next;
-            });
-          }}
+          onLongPressFile={handleTimelineLongPressFile}
+          onToggleMonthPaths={handleTimelineToggleMonthPaths}
           onScroll={onListScroll}
           onScrollEndDrag={onListScrollEndDrag}
           onMomentumScrollEnd={onListMomentumScrollEnd}
@@ -4302,46 +4597,7 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
 
       {/* Preview Modal — Zero-Blink Gesture-First Lightbox (no arrows, no zoom buttons) */}
       {!previewFile && <VideoPreviewPreloader uri={warmPreviewUrl} />}
-      {previewFile && (() => {
-        const activeList = feedPreviewItems && feedPreviewItems.length > 0 ? feedPreviewItems : previewableFiles;
-        const lightboxItems: LightboxMediaItem[] = activeList.map((f, idx) => {
-          const cat = getFileCategory(f.path);
-          const name = f.path.split(/[/\\]/).pop() ?? f.path;
-          const isShare = f.kind === 'share' && f.share_id != null;
-          const isShared = f.kind === 'shared';
-          const canUseOfflineDrive = sourceMode === 'shared' && Boolean(localDriveSourceId) && isOffline;
-          const fileSourceId = isShared ? (f.source_id ?? effectiveSharedSourceId) : effectiveSharedSourceId;
-          const uri = (f as any).uri
-            ? (f as any).uri
-            : (!serverConfig && !canUseOfflineDrive)
-              ? ''
-              : isShare
-                ? (cat === 'video' ? buildSharePreviewUrl(serverConfig, f.share_id!) : buildShareDownloadUrl(serverConfig, f.share_id!))
-                : isShared
-                  ? (cat === 'video' ? buildVideoPreviewUrl(serverConfig, f.path, 'shared', canUseOfflineDrive ? localDriveSourceId : fileSourceId) : buildPreviewUrl(serverConfig, f.path, 'shared', canUseOfflineDrive ? localDriveSourceId : fileSourceId))
-                  : (cat === 'video' ? buildVideoPreviewUrl(serverConfig, f.path, sourceMode, effectiveSharedSourceId) : buildPreviewUrl(serverConfig, f.path, sourceMode, effectiveSharedSourceId));
-          const thumbUri = (f as any).thumb_uri
-            ? (f as any).thumb_uri
-            : (!serverConfig && !canUseOfflineDrive)
-              ? ''
-              : isShare
-                ? buildShareThumbnailUrl(serverConfig, f.share_id!, isFeedMode && cat === 'image' ? 'feed' : null)
-                : isShared
-                  ? buildThumbnailUrl(serverConfig, f.path, 'shared', canUseOfflineDrive ? localDriveSourceId : fileSourceId)
-                  : buildThumbnailUrl(serverConfig, f.path, sourceMode, effectiveSharedSourceId);
-          return {
-            key: f.share_id != null ? `share:${f.share_id}` : `${f.source_id ?? sourceMode}:${f.path}:${idx}`,
-            uri,
-            thumbUri,
-            title: name,
-            metaText: cat === 'video' || cat === 'audio' ? undefined : `${formatSize(f.size)} · ${formatDate(f.uploaded_time ?? f.modified_time)}`,
-            isVideo: cat === 'video',
-            isAudio: cat === 'audio',
-            isUnsupported: cat === 'other',
-            raw: f,
-          };
-        });
-        return (
+      {previewFile && lightboxItems.length > 0 && (
           <MediaLightbox
             visible
             items={lightboxItems}
@@ -4431,8 +4687,7 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
               );
             }}
           />
-        );
-      })()}
+      )}
 
       {/* Share selected files to other devices (Library selection mode) */}
       <ShareModal

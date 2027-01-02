@@ -14,7 +14,9 @@ export { DateScrubber } from './DateScrubber';
 export type { DateScrubberProps } from './DateScrubber';
 export {
   buildTimelineRows,
+  buildTimelineRowsPresorted,
   findAnchorAtRatio,
+  findRowIndexAtOffset,
   getItemTimestampMs,
   TIMELINE_COLUMNS,
   TIMELINE_GAP,
@@ -25,6 +27,7 @@ export type {
   TimelineFileLike,
   TimelineHeaderRow,
   TimelineMonthAnchor,
+  TimelineMonthCount,
   TimelineRow,
   TimelineTilesRow,
 } from './timelineUtils';

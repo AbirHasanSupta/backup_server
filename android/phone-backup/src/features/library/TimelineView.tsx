@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   Dimensions,
   FlatList,
+  Platform,
   Pressable,
   RefreshControl,
   StyleSheet,
@@ -22,12 +23,19 @@ import {
   TIMELINE_GAP,
   TIMELINE_HEADER_HEIGHT,
   TimelineFileLike,
+  TimelineHeaderRow,
   TimelineMonthAnchor,
+  TimelineMonthCount,
   TimelineRow,
   buildTimelineRows,
+  buildTimelineRowsPresorted,
+  findRowIndexAtOffset,
 } from './timelineUtils';
 
 const { width: SCREEN_W } = Dimensions.get('window');
+const PREFETCH_AHEAD_ROWS = 6; // 18 tiles ahead
+const PREFETCH_BEHIND_ROWS = 2; // 6 tiles behind
+const PREFETCH_CACHE_CAP = 500;
 
 function formatDurationShort(sec?: number | null): string {
   const s = Number(sec);
@@ -38,43 +46,58 @@ function formatDurationShort(sec?: number | null): string {
   return `${mins}:${String(rem).padStart(2, '0')}`;
 }
 
-type TimelineTileProps = {
+type TimelineTileProps<T extends TimelineFileLike> = {
+  file: T;
+  flatIndex: number;
   thumbUrl: string;
   category: 'image' | 'video' | 'audio' | 'other';
   categoryIcon: string;
   categoryIosIcon: string;
   isMissingOnDisk: boolean;
-  durationSec?: number | null;
   tileSize: number;
   selectionMode: boolean;
   isSelected: boolean;
-  onPress: () => void;
-  onPressIn?: () => void;
-  onLongPress: () => void;
+  onPressTile: (file: T, flatIndex: number) => void;
+  onWarmTile?: (file: T) => void;
+  onLongPressTile: (file: T) => void;
   colors: AppColors;
 };
 
-const TimelineTile = React.memo(function TimelineTile({
+const TimelineTileInner = <T extends TimelineFileLike>({
+  file,
+  flatIndex,
   thumbUrl,
   category,
   categoryIcon,
   categoryIosIcon,
   isMissingOnDisk,
-  durationSec,
   tileSize,
   selectionMode,
   isSelected,
-  onPress,
-  onPressIn,
-  onLongPress,
+  onPressTile,
+  onWarmTile,
+  onLongPressTile,
   colors,
-}: TimelineTileProps) {
-  const durLabel = category === 'video' ? formatDurationShort(durationSec) : '';
+}: TimelineTileProps<T>) => {
+  const durLabel = category === 'video' ? formatDurationShort(file.duration_sec ?? file.duration) : '';
+
+  const handlePress = useCallback(() => {
+    onPressTile(file, flatIndex);
+  }, [onPressTile, file, flatIndex]);
+
+  const handlePressIn = useCallback(() => {
+    onWarmTile?.(file);
+  }, [onWarmTile, file]);
+
+  const handleLongPress = useCallback(() => {
+    onLongPressTile(file);
+  }, [onLongPressTile, file]);
+
   return (
     <Pressable
-      onPress={onPress}
-      onPressIn={onPressIn}
-      onLongPress={onLongPress}
+      onPress={handlePress}
+      onPressIn={onWarmTile ? handlePressIn : undefined}
+      onLongPress={handleLongPress}
       delayLongPress={320}
       style={[
         styles.tile,
@@ -97,10 +120,13 @@ const TimelineTile = React.memo(function TimelineTile({
       {thumbUrl ? (
         <Image
           source={{ uri: thumbUrl }}
+          recyclingKey={file.path}
           style={[styles.tileImg, isSelected && styles.tileImgSelected]}
           contentFit="cover"
           transition={0}
           cachePolicy="memory-disk"
+          decodeFormat="rgb"
+          allowDownscaling
         />
       ) : (
         <AppIcon
@@ -137,11 +163,151 @@ const TimelineTile = React.memo(function TimelineTile({
       )}
     </Pressable>
   );
+};
+
+const TimelineTile = React.memo(TimelineTileInner) as typeof TimelineTileInner;
+
+type TimelineHeaderViewProps = {
+  item: TimelineHeaderRow;
+  selectionMode: boolean;
+  allSelected: boolean;
+  onToggleMonthPaths: (paths: string[]) => void;
+  colors: AppColors;
+};
+
+const TimelineHeaderView = React.memo(function TimelineHeaderView({
+  item,
+  selectionMode,
+  allSelected,
+  onToggleMonthPaths,
+  colors,
+}: TimelineHeaderViewProps) {
+  const handlePress = useCallback(() => {
+    hapticSelection();
+    onToggleMonthPaths(item.paths);
+  }, [onToggleMonthPaths, item.paths]);
+
+  return (
+    <TouchableOpacity
+      disabled={!selectionMode}
+      onPress={handlePress}
+      activeOpacity={0.7}
+      style={[
+        styles.headerRow,
+        {
+          height: TIMELINE_HEADER_HEIGHT,
+          backgroundColor: colors.bg,
+        },
+      ]}
+      accessibilityRole={selectionMode ? 'button' : 'header'}
+      accessibilityLabel={
+        selectionMode
+          ? `${allSelected ? 'Deselect' : 'Select'} all ${item.count} items in ${item.label}`
+          : `${item.label}, ${item.count} items`
+      }
+    >
+      <Text style={[styles.headerTitle, { color: colors.text }]} numberOfLines={1}>
+        {item.label}
+      </Text>
+      <View style={styles.headerMeta}>
+        <Text style={[styles.headerCount, { color: colors.textMuted }]}>
+          {item.count.toLocaleString()}
+        </Text>
+        {selectionMode && (
+          <View
+            style={[
+              styles.headerCheck,
+              {
+                backgroundColor: allSelected ? colors.primary : 'transparent',
+                borderColor: allSelected ? colors.primary : colors.textMuted,
+              },
+            ]}
+          >
+            {allSelected && (
+              <AppIcon androidName="check" iosName="checkmark" color={Colors.white} size={11} />
+            )}
+          </View>
+        )}
+      </View>
+    </TouchableOpacity>
+  );
 });
+
+type TimelineTilesRowViewProps<T extends TimelineFileLike> = {
+  items: T[];
+  startIndex: number;
+  tileSize: number;
+  selectionMode: boolean;
+  /** Compact bitmask (bit i = tile i selected) so toggling one tile only re-renders its own row. */
+  selectionMask: number;
+  getCategory: (path: string) => 'image' | 'video' | 'audio' | 'other';
+  getCategoryMeta: (category: 'image' | 'video' | 'audio' | 'other') => { icon: string; iosIcon: string };
+  getThumbUrl: (file: T, category: 'image' | 'video' | 'audio' | 'other') => string;
+  onPressTile: (file: T, flatIndex: number) => void;
+  onWarmTile?: (file: T) => void;
+  onLongPressTile: (file: T) => void;
+  colors: AppColors;
+};
+
+const TimelineTilesRowInner = <T extends TimelineFileLike>({
+  items,
+  startIndex,
+  tileSize,
+  selectionMode,
+  selectionMask,
+  getCategory,
+  getCategoryMeta,
+  getThumbUrl,
+  onPressTile,
+  onWarmTile,
+  onLongPressTile,
+  colors,
+}: TimelineTilesRowViewProps<T>) => {
+  return (
+    <View style={styles.tilesRow}>
+      {items.map((file, colIdx) => {
+        const cat = getCategory(file.path);
+        const meta = getCategoryMeta(cat);
+        const isMissing = Boolean(file.missing_on_disk);
+        const thumb = isMissing ? '' : getThumbUrl(file, cat);
+        const isSel = (selectionMask & (1 << colIdx)) !== 0;
+        return (
+          <TimelineTile
+            key={file.path}
+            file={file}
+            flatIndex={startIndex + colIdx}
+            thumbUrl={thumb}
+            category={cat}
+            categoryIcon={meta.icon}
+            categoryIosIcon={meta.iosIcon}
+            isMissingOnDisk={isMissing}
+            tileSize={tileSize}
+            selectionMode={selectionMode}
+            isSelected={isSel}
+            onPressTile={onPressTile}
+            onWarmTile={onWarmTile}
+            onLongPressTile={onLongPressTile}
+            colors={colors}
+          />
+        );
+      })}
+    </View>
+  );
+};
+
+const TimelineTilesRowView = React.memo(TimelineTilesRowInner) as typeof TimelineTilesRowInner;
 
 export type TimelineViewProps<T extends TimelineFileLike> = {
   files: T[];
+  /** Set true when files are already ordered newest-first by the server (skips client sort). */
+  presorted?: boolean;
+  /** Optional full-library month summary from the server for instant DateScrubber anchors. */
+  monthCounts?: TimelineMonthCount[];
   loading: boolean;
+  loadingMore?: boolean;
+  hasMore?: boolean;
+  onLoadMore?: () => void;
+  onJumpToMonth?: (anchor: TimelineMonthAnchor) => void;
   refreshing: boolean;
   onRefresh: () => void;
   paddingTop: number;
@@ -151,7 +317,7 @@ export type TimelineViewProps<T extends TimelineFileLike> = {
   getThumbUrl: (file: T, category: 'image' | 'video' | 'audio' | 'other') => string;
   selectedPaths: Set<string>;
   selectionMode: boolean;
-  onPressFile: (file: T, timelineFiles: T[]) => void;
+  onPressFile: (file: T, timelineFiles: T[], flatIndex?: number) => void;
   onWarmFile?: (file: T) => void;
   onLongPressFile: (file: T) => void;
   onToggleMonthPaths: (paths: string[]) => void;
@@ -165,7 +331,13 @@ export type TimelineViewProps<T extends TimelineFileLike> = {
 
 export function TimelineView<T extends TimelineFileLike>({
   files,
+  presorted = false,
+  monthCounts,
   loading,
+  loadingMore = false,
+  hasMore = false,
+  onLoadMore,
+  onJumpToMonth,
   refreshing,
   onRefresh,
   paddingTop,
@@ -191,8 +363,14 @@ export function TimelineView<T extends TimelineFileLike>({
   const [containerWidth, setContainerWidth] = useState(SCREEN_W);
   const scrollRatioSV = useSharedValue(0);
   const scrubberVisibleSV = useSharedValue(0);
+  const scrubberVisibleRef = useRef(false);
   const hideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isDraggingScrubberRef = useRef(false);
+  const lastOffsetRef = useRef(0);
+  const prefetchedUrlsRef = useRef<Set<string>>(new Set());
+
+  const [floatingMonth, setFloatingMonth] = useState<{ key: string; label: string; count: number } | null>(null);
+  const floatingMonthKeyRef = useRef<string>('');
 
   const tileSize = useMemo(
     () => Math.floor((containerWidth - TIMELINE_GAP * (TIMELINE_COLUMNS - 1)) / TIMELINE_COLUMNS),
@@ -200,9 +378,33 @@ export function TimelineView<T extends TimelineFileLike>({
   );
 
   const timeline = useMemo(
-    () => buildTimelineRows(files, TIMELINE_COLUMNS, tileSize),
-    [files, tileSize],
+    () =>
+      presorted
+        ? buildTimelineRowsPresorted(files, TIMELINE_COLUMNS, tileSize, monthCounts)
+        : buildTimelineRows(files, TIMELINE_COLUMNS, tileSize),
+    [files, presorted, tileSize, monthCounts],
   );
+
+  // Mirror flatFiles in a ref so tile press callback stays referentially stable
+  // across pagination appends and never invalidates React.memo on mounted tiles.
+  const flatFilesRef = useRef<T[]>(timeline.flatFiles);
+  flatFilesRef.current = timeline.flatFiles;
+
+  const onPressFileRef = useRef(onPressFile);
+  onPressFileRef.current = onPressFile;
+
+  const handlePressTile = useCallback((file: T, flatIndex: number) => {
+    onPressFileRef.current(file, flatFilesRef.current, flatIndex);
+  }, []);
+
+  // Reset prefetch dedupe cache when the source list is replaced cleanly
+  useEffect(() => {
+    if (files.length === 0) {
+      prefetchedUrlsRef.current.clear();
+      floatingMonthKeyRef.current = '';
+      setFloatingMonth(null);
+    }
+  }, [files.length]);
 
   useEffect(() => {
     return () => {
@@ -210,10 +412,89 @@ export function TimelineView<T extends TimelineFileLike>({
     };
   }, []);
 
+  // Keep floating header initialized once rows exist
+  useEffect(() => {
+    if (!timeline.rows.length) {
+      floatingMonthKeyRef.current = '';
+      setFloatingMonth(null);
+      return;
+    }
+    const idx = Math.max(0, findRowIndexAtOffset(timeline.rowOffsets, Math.max(0, lastOffsetRef.current - paddingTop)));
+    const key = timeline.rowMonthKeys[idx] ?? '';
+    const label = timeline.rowMonthLabels[idx] ?? '';
+    const count = timeline.rowMonthCounts[idx] ?? 0;
+    if (key && (key !== floatingMonthKeyRef.current || !floatingMonth || floatingMonth.count !== count)) {
+      floatingMonthKeyRef.current = key;
+      setFloatingMonth({ key, label, count });
+    }
+  }, [timeline.rows.length, timeline.rowOffsets, timeline.rowMonthKeys, timeline.rowMonthLabels, timeline.rowMonthCounts, paddingTop]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const updateFloatingHeader = useCallback(
+    (offsetY: number) => {
+      const offsets = timeline.rowOffsets;
+      if (!offsets.length) return;
+      const contentY = Math.max(0, offsetY - paddingTop);
+      const idx = findRowIndexAtOffset(offsets, contentY);
+      if (idx < 0) return;
+      const key = timeline.rowMonthKeys[idx];
+      if (!key || key === floatingMonthKeyRef.current) return;
+      floatingMonthKeyRef.current = key;
+      setFloatingMonth({
+        key,
+        label: timeline.rowMonthLabels[idx] ?? '',
+        count: timeline.rowMonthCounts[idx] ?? 0,
+      });
+    },
+    [timeline.rowOffsets, timeline.rowMonthKeys, timeline.rowMonthLabels, timeline.rowMonthCounts, paddingTop],
+  );
+
+  const prefetchAroundOffset = useCallback(
+    (offsetY: number) => {
+      const offsets = timeline.rowOffsets;
+      const rows = timeline.rows;
+      if (!offsets.length || !rows.length) return;
+      const contentY = Math.max(0, offsetY - paddingTop);
+      const startRow = Math.max(0, findRowIndexAtOffset(offsets, contentY));
+      const rowsPerScreen = Math.max(4, Math.ceil(containerHeight / Math.max(40, tileSize + TIMELINE_GAP)));
+      const from = Math.max(0, startRow - PREFETCH_BEHIND_ROWS);
+      const to = Math.min(rows.length - 1, startRow + rowsPerScreen + PREFETCH_AHEAD_ROWS);
+
+      const batch: string[] = [];
+      const seen = prefetchedUrlsRef.current;
+      for (let i = from; i <= to; i++) {
+        const row = rows[i];
+        if (!row || row.type !== 'tiles') continue;
+        for (const f of row.items) {
+          if (f.missing_on_disk) continue;
+          const cat = getCategory(f.path);
+          if (cat !== 'image' && cat !== 'video') continue;
+          const url = getThumbUrl(f, cat);
+          if (url && !seen.has(url)) {
+            seen.add(url);
+            batch.push(url);
+          }
+        }
+      }
+      if (seen.size > PREFETCH_CACHE_CAP) {
+        // Trim oldest entries (Set preserves insertion order)
+        let excess = seen.size - PREFETCH_CACHE_CAP;
+        for (const k of seen) {
+          seen.delete(k);
+          if (--excess <= 0) break;
+        }
+      }
+      if (batch.length > 0) {
+        void Image.prefetch(batch, 'memory-disk').catch(() => {});
+      }
+    },
+    [timeline.rowOffsets, timeline.rows, paddingTop, containerHeight, tileSize, getCategory, getThumbUrl],
+  );
+
   const scheduleHideScrubber = useCallback(() => {
     if (hideTimerRef.current) clearTimeout(hideTimerRef.current);
     hideTimerRef.current = setTimeout(() => {
       if (!isDraggingScrubberRef.current) {
+        scrubberVisibleRef.current = false;
         scrubberVisibleSV.value = withTiming(0, { duration: 280 });
       }
     }, 1400);
@@ -222,27 +503,57 @@ export function TimelineView<T extends TimelineFileLike>({
   const handleListScroll = useCallback(
     (e: any) => {
       onScroll?.(e);
-      if (isDraggingScrubberRef.current) return;
       const offsetY = e?.nativeEvent?.contentOffset?.y ?? 0;
+      lastOffsetRef.current = offsetY;
+      updateFloatingHeader(offsetY);
+
+      if (isDraggingScrubberRef.current) return;
       const contentH = e?.nativeEvent?.contentSize?.height ?? timeline.totalHeight;
       const layoutH = e?.nativeEvent?.layoutMeasurement?.height ?? containerHeight;
       const maxScroll = Math.max(1, contentH - layoutH);
       scrollRatioSV.value = Math.min(1, Math.max(0, offsetY / maxScroll));
-      scrubberVisibleSV.value = withTiming(1, { duration: 140 });
+
+      // Only trigger Reanimated timing when transitioning hidden -> visible
+      if (!scrubberVisibleRef.current) {
+        scrubberVisibleRef.current = true;
+        scrubberVisibleSV.value = withTiming(1, { duration: 140 });
+      }
       scheduleHideScrubber();
     },
-    [onScroll, timeline.totalHeight, containerHeight, scrollRatioSV, scrubberVisibleSV, scheduleHideScrubber],
+    [onScroll, updateFloatingHeader, timeline.totalHeight, containerHeight, scrollRatioSV, scrubberVisibleSV, scheduleHideScrubber],
+  );
+
+  const handleScrollEndDragInternal = useCallback(
+    (e: any) => {
+      onScrollEndDrag?.(e);
+      const offsetY = e?.nativeEvent?.contentOffset?.y ?? lastOffsetRef.current;
+      prefetchAroundOffset(offsetY);
+    },
+    [onScrollEndDrag, prefetchAroundOffset],
+  );
+
+  const handleMomentumScrollEndInternal = useCallback(
+    (e: any) => {
+      onMomentumScrollEnd?.(e);
+      const offsetY = e?.nativeEvent?.contentOffset?.y ?? lastOffsetRef.current;
+      prefetchAroundOffset(offsetY);
+    },
+    [onMomentumScrollEnd, prefetchAroundOffset],
   );
 
   const handleScrubToOffset = useCallback(
-    (offsetY: number, _anchor: TimelineMonthAnchor) => {
+    (offsetY: number, anchor: TimelineMonthAnchor) => {
+      if (anchor.loaded === false && onJumpToMonth) {
+        onJumpToMonth(anchor);
+        return;
+      }
       const maxOffset = Math.max(0, timeline.totalHeight + paddingTop + paddingBottom - containerHeight);
       listRef.current?.scrollToOffset({
         offset: Math.min(maxOffset, Math.max(0, offsetY)),
         animated: false,
       });
     },
-    [timeline.totalHeight, paddingTop, paddingBottom, containerHeight],
+    [timeline.totalHeight, paddingTop, paddingBottom, containerHeight, onJumpToMonth],
   );
 
   const handleDragStateChange = useCallback(
@@ -256,6 +567,12 @@ export function TimelineView<T extends TimelineFileLike>({
     },
     [scheduleHideScrubber],
   );
+
+  const handleEndReached = useCallback(() => {
+    if (hasMore && !loadingMore && !loading && onLoadMore) {
+      onLoadMore();
+    }
+  }, [hasMore, loadingMore, loading, onLoadMore]);
 
   const getItemLayout = useCallback(
     (_data: ArrayLike<TimelineRow<T>> | null | undefined, index: number) => ({
@@ -272,82 +589,40 @@ export function TimelineView<T extends TimelineFileLike>({
         const allSelected =
           selectionMode && item.paths.length > 0 && item.paths.every((p) => selectedPaths.has(p));
         return (
-          <TouchableOpacity
-            disabled={!selectionMode}
-            onPress={() => {
-              hapticSelection();
-              onToggleMonthPaths(item.paths);
-            }}
-            activeOpacity={0.7}
-            style={[
-              styles.headerRow,
-              {
-                height: TIMELINE_HEADER_HEIGHT,
-                backgroundColor: colors.bg,
-              },
-            ]}
-            accessibilityRole={selectionMode ? 'button' : 'header'}
-            accessibilityLabel={
-              selectionMode
-                ? `${allSelected ? 'Deselect' : 'Select'} all ${item.count} items in ${item.label}`
-                : `${item.label}, ${item.count} items`
-            }
-          >
-            <Text style={[styles.headerTitle, { color: colors.text }]} numberOfLines={1}>
-              {item.label}
-            </Text>
-            <View style={styles.headerMeta}>
-              <Text style={[styles.headerCount, { color: colors.textMuted }]}>
-                {item.count.toLocaleString()}
-              </Text>
-              {selectionMode && (
-                <View
-                  style={[
-                    styles.headerCheck,
-                    {
-                      backgroundColor: allSelected ? colors.primary : 'transparent',
-                      borderColor: allSelected ? colors.primary : colors.textMuted,
-                    },
-                  ]}
-                >
-                  {allSelected && (
-                    <AppIcon androidName="check" iosName="checkmark" color={Colors.white} size={11} />
-                  )}
-                </View>
-              )}
-            </View>
-          </TouchableOpacity>
+          <TimelineHeaderView
+            item={item}
+            selectionMode={selectionMode}
+            allSelected={allSelected}
+            onToggleMonthPaths={onToggleMonthPaths}
+            colors={colors}
+          />
         );
       }
 
+      let mask = 0;
+      if (selectionMode && selectedPaths.size > 0) {
+        for (let i = 0; i < item.items.length; i++) {
+          if (selectedPaths.has(item.items[i].path)) {
+            mask |= 1 << i;
+          }
+        }
+      }
+
       return (
-        <View style={styles.tilesRow}>
-          {item.items.map((file) => {
-            const cat = getCategory(file.path);
-            const meta = getCategoryMeta(cat);
-            const isMissing = Boolean(file.missing_on_disk);
-            const thumb = isMissing ? '' : getThumbUrl(file, cat);
-            const isSel = selectedPaths.has(file.path);
-            return (
-              <TimelineTile
-                key={file.path}
-                thumbUrl={thumb}
-                category={cat}
-                categoryIcon={meta.icon}
-                categoryIosIcon={meta.iosIcon}
-                isMissingOnDisk={isMissing}
-                durationSec={file.duration_sec ?? file.duration}
-                tileSize={tileSize}
-                selectionMode={selectionMode}
-                isSelected={isSel}
-                onPress={() => onPressFile(file, timeline.flatFiles)}
-                onPressIn={onWarmFile ? () => onWarmFile(file) : undefined}
-                onLongPress={() => onLongPressFile(file)}
-                colors={colors}
-              />
-            );
-          })}
-        </View>
+        <TimelineTilesRowView
+          items={item.items}
+          startIndex={item.startIndex}
+          tileSize={tileSize}
+          selectionMode={selectionMode}
+          selectionMask={mask}
+          getCategory={getCategory}
+          getCategoryMeta={getCategoryMeta}
+          getThumbUrl={getThumbUrl}
+          onPressTile={handlePressTile}
+          onWarmTile={onWarmFile}
+          onLongPressTile={onLongPressFile}
+          colors={colors}
+        />
       );
     },
     [
@@ -355,16 +630,37 @@ export function TimelineView<T extends TimelineFileLike>({
       selectedPaths,
       onToggleMonthPaths,
       colors,
+      tileSize,
       getCategory,
       getCategoryMeta,
       getThumbUrl,
-      tileSize,
-      onPressFile,
+      handlePressTile,
       onWarmFile,
       onLongPressFile,
-      timeline.flatFiles,
     ],
   );
+
+  const keyExtractor = useCallback((row: TimelineRow<T>) => row.key, []);
+
+  const extraData = useMemo(
+    () => (selectionMode ? selectedPaths : null),
+    [selectionMode, selectedPaths],
+  );
+
+  const contentContainerStyle = useMemo(
+    () => ({ paddingTop, paddingBottom }),
+    [paddingTop, paddingBottom],
+  );
+
+  const handleLayout = useCallback((e: any) => {
+    const { width, height } = e.nativeEvent.layout;
+    if (width > 0) {
+      setContainerWidth((prev) => (Math.abs(prev - width) > 1 ? width : prev));
+    }
+    if (height > 0) {
+      setContainerHeight((prev) => (Math.abs(prev - height) > 1 ? height : prev));
+    }
+  }, []);
 
   if (loading && !timeline.rows.length) {
     return (
@@ -376,36 +672,29 @@ export function TimelineView<T extends TimelineFileLike>({
   }
 
   return (
-    <View
-      style={styles.root}
-      onLayout={(e) => {
-        const { width, height } = e.nativeEvent.layout;
-        if (width > 0) setContainerWidth(width);
-        if (height > 0) setContainerHeight(height);
-      }}
-    >
+    <View style={styles.root} onLayout={handleLayout}>
       <FlatList
         ref={listRef}
         data={timeline.rows}
-        keyExtractor={(row) => row.key}
+        keyExtractor={keyExtractor}
         renderItem={renderRow}
         getItemLayout={getItemLayout}
-        stickyHeaderIndices={timeline.rows.length > 0 ? timeline.stickyHeaderIndices : undefined}
-        contentContainerStyle={{
-          paddingTop,
-          paddingBottom,
-        }}
+        contentContainerStyle={contentContainerStyle}
         showsVerticalScrollIndicator={false}
         onScroll={handleListScroll}
-        onScrollEndDrag={onScrollEndDrag}
-        onMomentumScrollEnd={onMomentumScrollEnd}
+        onScrollEndDrag={handleScrollEndDragInternal}
+        onMomentumScrollEnd={handleMomentumScrollEndInternal}
+        onEndReached={handleEndReached}
+        onEndReachedThreshold={1.5}
         scrollEventThrottle={16}
-        // Keep false on Android so stickyHeaderIndices never flicker or disappear on fast scrub.
-        removeClippedSubviews={false}
-        initialNumToRender={14}
-        maxToRenderPerBatch={10}
-        windowSize={9}
-        extraData={[selectedPaths, selectionMode]}
+        // Safe to enable now that we use a single floating header overlay
+        // instead of stickyHeaderIndices (frees native view & texture memory).
+        removeClippedSubviews={Platform.OS === 'android'}
+        initialNumToRender={10}
+        maxToRenderPerBatch={6}
+        updateCellsBatchingPeriod={40}
+        windowSize={5}
+        extraData={extraData}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
@@ -414,6 +703,13 @@ export function TimelineView<T extends TimelineFileLike>({
             colors={[colors.primary]}
             progressViewOffset={paddingTop}
           />
+        }
+        ListFooterComponent={
+          loadingMore ? (
+            <View style={styles.footerLoader}>
+              <ActivityIndicator size="small" color={colors.primary} />
+            </View>
+          ) : null
         }
         ListEmptyComponent={
           <View style={styles.emptyWrap}>
@@ -427,6 +723,28 @@ export function TimelineView<T extends TimelineFileLike>({
           </View>
         }
       />
+
+      {/* Single lightweight floating sticky month header (zero stickyHeaderIndices overhead) */}
+      {floatingMonth && timeline.rows.length > 0 && (
+        <View
+          pointerEvents="none"
+          style={[
+            styles.floatingHeader,
+            {
+              top: paddingTop,
+              height: TIMELINE_HEADER_HEIGHT,
+              backgroundColor: colors.bg,
+            },
+          ]}
+        >
+          <Text style={[styles.headerTitle, { color: colors.text }]} numberOfLines={1}>
+            {floatingMonth.label}
+          </Text>
+          <Text style={[styles.headerCount, { color: colors.textMuted }]}>
+            {floatingMonth.count.toLocaleString()}
+          </Text>
+        </View>
+      )}
 
       <DateScrubber
         anchors={timeline.monthAnchors}
@@ -460,6 +778,21 @@ const styles = StyleSheet.create({
   emptyWrap: {
     paddingVertical: 48,
     paddingHorizontal: Spacing.four,
+  },
+  footerLoader: {
+    paddingVertical: Spacing.four,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  floatingHeader: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: Spacing.four,
+    zIndex: 10,
   },
   headerRow: {
     flexDirection: 'row',

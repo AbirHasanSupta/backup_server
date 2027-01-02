@@ -200,6 +200,97 @@ def get_files_for_device(device_id: str, prefix: str = "") -> List[Dict[str, Any
     return db_get_files_for_device(device_id, prefix)
 
 
+_TIMELINE_TS_EXPR = (
+    "CASE WHEN modified_time > 0 THEN modified_time "
+    "WHEN uploaded_time > 0 THEN uploaded_time ELSE 0 END"
+)
+
+
+def get_timeline_files_page(
+    device_id: str,
+    *,
+    limit: int = 150,
+    before_ts: int | None = None,
+    before_path: str | None = None,
+) -> tuple[List[Dict[str, Any]], bool]:
+    """Return a newest-first keyset-paginated slice of device files (no sha256 bloat).
+
+    Uses ``idx_files_device_sort_ts`` / ``idx_files_dev_sort_ts`` so every page
+    runs in O(log N + limit) without sorting the full table or scanning OFFSET.
+    """
+    safe_limit = max(1, min(int(limit or 150), 500))
+    fetch_limit = safe_limit + 1
+
+    if before_ts is not None:
+        if before_path is not None and before_path != "":
+            sql = (
+                f"SELECT path, size, modified_time, uploaded_time, ({_TIMELINE_TS_EXPR}) AS sort_ts "
+                f"FROM files WHERE device_id = ? "
+                f"AND (({_TIMELINE_TS_EXPR}) < ? OR (({_TIMELINE_TS_EXPR}) = ? AND path > ?)) "
+                f"ORDER BY ({_TIMELINE_TS_EXPR}) DESC, path ASC LIMIT ?"
+            )
+            params: tuple[Any, ...] = (device_id, int(before_ts), int(before_ts), str(before_path), fetch_limit)
+        else:
+            sql = (
+                f"SELECT path, size, modified_time, uploaded_time, ({_TIMELINE_TS_EXPR}) AS sort_ts "
+                f"FROM files WHERE device_id = ? AND ({_TIMELINE_TS_EXPR}) <= ? "
+                f"ORDER BY ({_TIMELINE_TS_EXPR}) DESC, path ASC LIMIT ?"
+            )
+            params = (device_id, int(before_ts), fetch_limit)
+    else:
+        sql = (
+            f"SELECT path, size, modified_time, uploaded_time, ({_TIMELINE_TS_EXPR}) AS sort_ts "
+            f"FROM files WHERE device_id = ? "
+            f"ORDER BY ({_TIMELINE_TS_EXPR}) DESC, path ASC LIMIT ?"
+        )
+        params = (device_id, fetch_limit)
+
+    rows = execute_read_query(sql, params)
+    has_more = len(rows) > safe_limit
+    page = rows[:safe_limit]
+    return page, has_more
+
+
+def get_timeline_month_counts(device_id: str) -> tuple[List[Dict[str, Any]], int]:
+    """Return compact per-month file counts ordered newest-first plus total count."""
+    if is_postgres():
+        sql = (
+            f"SELECT "
+            f"CASE WHEN ({_TIMELINE_TS_EXPR}) <= 0 THEN 'unknown' "
+            f"ELSE TO_CHAR(TO_TIMESTAMP(CASE WHEN ({_TIMELINE_TS_EXPR}) >= 1000000000000 "
+            f"THEN ({_TIMELINE_TS_EXPR}) / 1000.0 ELSE ({_TIMELINE_TS_EXPR}) END), 'YYYY-MM') END AS month_key, "
+            f"COUNT(*) AS count, "
+            f"MAX({_TIMELINE_TS_EXPR}) AS max_ts "
+            f"FROM files WHERE device_id = ? "
+            f"GROUP BY month_key "
+            f"ORDER BY CASE WHEN month_key = 'unknown' THEN 1 ELSE 0 END ASC, month_key DESC"
+        )
+    else:
+        sql = (
+            f"SELECT "
+            f"CASE WHEN ({_TIMELINE_TS_EXPR}) <= 0 THEN 'unknown' "
+            f"ELSE strftime('%Y-%m', CASE WHEN ({_TIMELINE_TS_EXPR}) >= 1000000000000 "
+            f"THEN ({_TIMELINE_TS_EXPR}) / 1000.0 ELSE ({_TIMELINE_TS_EXPR}) END, 'unixepoch') END AS month_key, "
+            f"COUNT(*) AS count, "
+            f"MAX({_TIMELINE_TS_EXPR}) AS max_ts "
+            f"FROM files WHERE device_id = ? "
+            f"GROUP BY month_key "
+            f"ORDER BY CASE WHEN month_key = 'unknown' THEN 1 ELSE 0 END ASC, month_key DESC"
+        )
+    rows = execute_read_query(sql, (device_id,))
+    total = 0
+    result: List[Dict[str, Any]] = []
+    for r in rows:
+        cnt = int(r.get("count") or 0)
+        total += cnt
+        result.append({
+            "month_key": str(r.get("month_key") or "unknown"),
+            "count": cnt,
+            "max_ts": int(r.get("max_ts") or 0),
+        })
+    return result, total
+
+
 def get_video_files_for_device(
     device_id: str,
     limit: int | None = None,
