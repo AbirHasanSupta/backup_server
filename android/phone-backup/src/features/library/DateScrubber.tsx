@@ -111,6 +111,8 @@ export function DateScrubber({
           runOnJS(handleScrubRatio)(nextRatio);
         })
         .onFinalize(() => {
+          // onFinalize also runs when failOffsetX cancels the gesture before onStart.
+          if (!draggingSV.value) return;
           scrollRatioSV.value = dragRatioSV.value;
           draggingSV.value = 0;
           runOnJS(handleDragEnd)();
