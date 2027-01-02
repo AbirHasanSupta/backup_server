@@ -332,7 +332,7 @@ export function buildTimelineRowsPresorted<T extends TimelineFileLike>(
     if (colIdx === 0) {
       const tileRow: TimelineTilesRow<T> = {
         type: 'tiles',
-        key: `row:${currentMonthKey}:${inMonthIdx}`,
+        key: `row:${currentMonthKey}:${flatIdx}`,
         monthKey: currentMonthKey,
         label: currentMeta.label,
         count: 0,

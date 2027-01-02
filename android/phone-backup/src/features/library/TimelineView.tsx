@@ -3,7 +3,6 @@ import {
   ActivityIndicator,
   Dimensions,
   FlatList,
-  Platform,
   Pressable,
   RefreshControl,
   StyleSheet,
@@ -13,7 +12,7 @@ import {
 } from 'react-native';
 import { Image } from 'expo-image';
 import { useSharedValue, withTiming } from 'react-native-reanimated';
-import { AppColors, Colors, Radius, Spacing, TextScale } from '@/constants/theme';
+import { AppColors, Colors, Radius, Shadows, Spacing, TextScale } from '@/constants/theme';
 import { AppIcon } from '@/components/AppIcon';
 import { EmptyState } from '@/components/ui';
 import { hapticSelection } from '@/utils/haptics';
@@ -202,7 +201,11 @@ const TimelineHeaderView = React.memo(function TimelineHeaderView({
       accessibilityRole={selectionMode ? 'button' : 'header'}
       accessibilityLabel={
         selectionMode
-          ? `${allSelected ? 'Deselect' : 'Select'} all ${item.count} items in ${item.label}`
+          ? `${allSelected ? 'Deselect' : 'Select'} ${
+              item.paths.length < item.count
+                ? `${item.paths.length} loaded of ${item.count}`
+                : `all ${item.count}`
+            } items in ${item.label}`
           : `${item.label}, ${item.count} items`
       }
     >
@@ -375,10 +378,9 @@ export function TimelineView<T extends TimelineFileLike>({
   const hideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isDraggingScrubberRef = useRef(false);
   const lastOffsetRef = useRef(0);
+  const jumpedBaseRatioRef = useRef(0);
+  const pendingJumpRatioRef = useRef(0);
   const prefetchedUrlsRef = useRef<Set<string>>(new Set());
-
-  const [floatingMonth, setFloatingMonth] = useState<{ key: string; label: string; count: number } | null>(null);
-  const floatingMonthKeyRef = useRef<string>('');
 
   const tileSize = useMemo(
     () => Math.floor((containerWidth - TIMELINE_GAP * (TIMELINE_COLUMNS - 1)) / TIMELINE_COLUMNS),
@@ -410,45 +412,29 @@ export function TimelineView<T extends TimelineFileLike>({
     if (resetScrollSignal > 0) {
       lastOffsetRef.current = 0;
       listRef.current?.scrollToOffset({ offset: 0, animated: false });
-      if (timeline.estimatedTotalHeight <= 0 || !isJumped) {
+      if (isJumped) {
+        jumpedBaseRatioRef.current = pendingJumpRatioRef.current;
+        scrollRatioSV.value = pendingJumpRatioRef.current;
+      } else {
+        jumpedBaseRatioRef.current = 0;
+        pendingJumpRatioRef.current = 0;
         scrollRatioSV.value = 0;
       }
     }
-  }, [resetScrollSignal, isJumped, timeline.estimatedTotalHeight, scrollRatioSV]);
+  }, [resetScrollSignal, isJumped, scrollRatioSV]);
 
-  // Precompute loaded paths per month key so the floating sticky header can
-  // also act as an interactive select-all toggle during selectionMode.
-  const monthPathsByKey = useMemo(() => {
-    const map = new Map<string, string[]>();
-    for (const row of timeline.rows) {
-      if (row.type === 'header') {
-        const existing = map.get(row.monthKey);
-        if (existing) existing.push(...row.paths);
-        else map.set(row.monthKey, row.paths);
-      }
+  // Clear jumped anchor ratio whenever the user returns to latest
+  useEffect(() => {
+    if (!isJumped) {
+      jumpedBaseRatioRef.current = 0;
+      pendingJumpRatioRef.current = 0;
     }
-    return map;
-  }, [timeline.rows]);
-
-  const floatingMonthPaths = useMemo(
-    () => (floatingMonth ? (monthPathsByKey.get(floatingMonth.key) ?? []) : []),
-    [floatingMonth, monthPathsByKey],
-  );
-  const floatingAllSelected =
-    selectionMode && floatingMonthPaths.length > 0 && floatingMonthPaths.every((p) => selectedPaths.has(p));
-
-  const handleFloatingHeaderPress = useCallback(() => {
-    if (!selectionMode || !floatingMonthPaths.length) return;
-    hapticSelection();
-    onToggleMonthPaths(floatingMonthPaths);
-  }, [selectionMode, floatingMonthPaths, onToggleMonthPaths]);
+  }, [isJumped]);
 
   // Reset prefetch dedupe cache when the source list is replaced cleanly
   useEffect(() => {
     if (files.length === 0) {
       prefetchedUrlsRef.current.clear();
-      floatingMonthKeyRef.current = '';
-      setFloatingMonth(null);
     }
   }, [files.length]);
 
@@ -457,42 +443,6 @@ export function TimelineView<T extends TimelineFileLike>({
       if (hideTimerRef.current) clearTimeout(hideTimerRef.current);
     };
   }, []);
-
-  // Keep floating header initialized once rows exist
-  useEffect(() => {
-    if (!timeline.rows.length) {
-      floatingMonthKeyRef.current = '';
-      setFloatingMonth(null);
-      return;
-    }
-    const idx = Math.max(0, findRowIndexAtOffset(timeline.rowOffsets, Math.max(0, lastOffsetRef.current - paddingTop)));
-    const key = timeline.rowMonthKeys[idx] ?? '';
-    const label = timeline.rowMonthLabels[idx] ?? '';
-    const count = timeline.rowMonthCounts[idx] ?? 0;
-    if (key && (key !== floatingMonthKeyRef.current || !floatingMonth || floatingMonth.count !== count)) {
-      floatingMonthKeyRef.current = key;
-      setFloatingMonth({ key, label, count });
-    }
-  }, [timeline.rows.length, timeline.rowOffsets, timeline.rowMonthKeys, timeline.rowMonthLabels, timeline.rowMonthCounts, paddingTop]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const updateFloatingHeader = useCallback(
-    (offsetY: number) => {
-      const offsets = timeline.rowOffsets;
-      if (!offsets.length) return;
-      const contentY = Math.max(0, offsetY - paddingTop);
-      const idx = findRowIndexAtOffset(offsets, contentY);
-      if (idx < 0) return;
-      const key = timeline.rowMonthKeys[idx];
-      if (!key || key === floatingMonthKeyRef.current) return;
-      floatingMonthKeyRef.current = key;
-      setFloatingMonth({
-        key,
-        label: timeline.rowMonthLabels[idx] ?? '',
-        count: timeline.rowMonthCounts[idx] ?? 0,
-      });
-    },
-    [timeline.rowOffsets, timeline.rowMonthKeys, timeline.rowMonthLabels, timeline.rowMonthCounts, paddingTop],
-  );
 
   const prefetchAroundOffset = useCallback(
     (offsetY: number) => {
@@ -536,6 +486,15 @@ export function TimelineView<T extends TimelineFileLike>({
     [timeline.rowOffsets, timeline.rows, paddingTop, containerHeight, tileSize, getCategory, getThumbUrl],
   );
 
+  // Warm the first screen below the fold shortly after rows appear so the first flick feels instant.
+  useEffect(() => {
+    if (!timeline.rows.length || loading) return;
+    const timer = setTimeout(() => {
+      prefetchAroundOffset(lastOffsetRef.current);
+    }, 180);
+    return () => clearTimeout(timer);
+  }, [timeline.rows.length, loading, prefetchAroundOffset]);
+
   const scheduleHideScrubber = useCallback(() => {
     if (hideTimerRef.current) clearTimeout(hideTimerRef.current);
     hideTimerRef.current = setTimeout(() => {
@@ -551,14 +510,15 @@ export function TimelineView<T extends TimelineFileLike>({
       onScroll?.(e);
       const offsetY = e?.nativeEvent?.contentOffset?.y ?? 0;
       lastOffsetRef.current = offsetY;
-      updateFloatingHeader(offsetY);
 
       if (isDraggingScrubberRef.current) return;
       const loadedContentH = e?.nativeEvent?.contentSize?.height ?? timeline.totalHeight;
       const effectiveContentH = Math.max(loadedContentH, timeline.estimatedTotalHeight);
       const layoutH = e?.nativeEvent?.layoutMeasurement?.height ?? containerHeight;
       const maxScroll = Math.max(1, effectiveContentH - layoutH);
-      scrollRatioSV.value = Math.min(1, Math.max(0, offsetY / maxScroll));
+      const localProgress = Math.min(1, Math.max(0, offsetY / maxScroll));
+      const base = jumpedBaseRatioRef.current;
+      scrollRatioSV.value = Math.min(1, Math.max(0, base + localProgress * (1 - base)));
 
       // Only trigger Reanimated timing when transitioning hidden -> visible
       if (!scrubberVisibleRef.current) {
@@ -567,7 +527,7 @@ export function TimelineView<T extends TimelineFileLike>({
       }
       scheduleHideScrubber();
     },
-    [onScroll, updateFloatingHeader, timeline.totalHeight, timeline.estimatedTotalHeight, containerHeight, scrollRatioSV, scrubberVisibleSV, scheduleHideScrubber],
+    [onScroll, timeline.totalHeight, timeline.estimatedTotalHeight, containerHeight, scrollRatioSV, scrubberVisibleSV, scheduleHideScrubber],
   );
 
   const handleScrollEndDragInternal = useCallback(
@@ -593,9 +553,12 @@ export function TimelineView<T extends TimelineFileLike>({
       // For unloaded older months, only update the scrubber pill while dragging;
       // the single server jump runs cleanly on release via handleScrubEnd.
       if (anchor.loaded === false) return;
+      // Month 0 sits at offset 0 (header expanded); subsequent months include paddingTop
+      // so the target month header lands cleanly at y=0 beneath the status bar.
+      const targetOffset = anchor.rowIndex <= 0 ? 0 : offsetY + paddingTop;
       const maxOffset = Math.max(0, timeline.totalHeight + paddingTop + paddingBottom - containerHeight);
       listRef.current?.scrollToOffset({
-        offset: Math.min(maxOffset, Math.max(0, offsetY)),
+        offset: Math.min(maxOffset, Math.max(0, targetOffset)),
         animated: false,
       });
     },
@@ -605,6 +568,7 @@ export function TimelineView<T extends TimelineFileLike>({
   const handleScrubEnd = useCallback(
     (anchor: TimelineMonthAnchor) => {
       if (anchor.loaded === false && onJumpToMonth) {
+        pendingJumpRatioRef.current = anchor.ratio;
         onJumpToMonth(anchor);
       }
     },
@@ -734,6 +698,7 @@ export function TimelineView<T extends TimelineFileLike>({
         keyExtractor={keyExtractor}
         renderItem={renderRow}
         getItemLayout={getItemLayout}
+        stickyHeaderIndices={timeline.rows.length > 0 ? timeline.stickyHeaderIndices : undefined}
         contentContainerStyle={contentContainerStyle}
         showsVerticalScrollIndicator={false}
         onScroll={handleListScroll}
@@ -742,13 +707,12 @@ export function TimelineView<T extends TimelineFileLike>({
         onEndReached={handleEndReached}
         onEndReachedThreshold={1.5}
         scrollEventThrottle={16}
-        // Safe to enable now that we use a single floating header overlay
-        // instead of stickyHeaderIndices (frees native view & texture memory).
-        removeClippedSubviews={Platform.OS === 'android'}
-        initialNumToRender={10}
-        maxToRenderPerBatch={6}
+        // Keep false on Android so stickyHeaderIndices never flicker or disappear on fast scrub.
+        removeClippedSubviews={false}
+        initialNumToRender={14}
+        maxToRenderPerBatch={10}
         updateCellsBatchingPeriod={40}
-        windowSize={5}
+        windowSize={9}
         extraData={extraData}
         refreshControl={
           <RefreshControl
@@ -779,64 +743,37 @@ export function TimelineView<T extends TimelineFileLike>({
         }
       />
 
-      {/* Single lightweight floating sticky month header (zero stickyHeaderIndices overhead) */}
-      {floatingMonth && timeline.rows.length > 0 && (
-        <TouchableOpacity
-          disabled={!selectionMode}
-          onPress={handleFloatingHeaderPress}
-          activeOpacity={0.75}
+      {/* Subtle non-blocking pill while jumping to an older month slice */}
+      {loading && timeline.rows.length > 0 && (
+        <View
+          pointerEvents="none"
           style={[
-            styles.floatingHeader,
+            styles.jumpLoadingPill,
             {
-              top: paddingTop,
-              height: TIMELINE_HEADER_HEIGHT,
-              backgroundColor: colors.bg,
+              bottom: paddingBottom + Spacing.three,
+              backgroundColor: colors.surfaceElevated,
+              borderColor: colors.surfaceBorder,
             },
+            Shadows.card,
           ]}
-          accessibilityRole={selectionMode ? 'button' : 'header'}
-          accessibilityLabel={
-            selectionMode
-              ? `${floatingAllSelected ? 'Deselect' : 'Select'} all loaded items in ${floatingMonth.label}`
-              : `${floatingMonth.label}, ${floatingMonth.count} items`
-          }
         >
-          <Text style={[styles.headerTitle, { color: colors.text }]} numberOfLines={1}>
-            {floatingMonth.label}
-          </Text>
-          <View style={styles.headerMeta}>
-            <Text style={[styles.headerCount, { color: colors.textMuted }]}>
-              {floatingMonth.count.toLocaleString()}
-            </Text>
-            {selectionMode && (
-              <View
-                style={[
-                  styles.headerCheck,
-                  {
-                    backgroundColor: floatingAllSelected ? colors.primary : 'transparent',
-                    borderColor: floatingAllSelected ? colors.primary : colors.textMuted,
-                  },
-                ]}
-              >
-                {floatingAllSelected && (
-                  <AppIcon androidName="check" iosName="checkmark" color={Colors.white} size={11} />
-                )}
-              </View>
-            )}
-          </View>
-        </TouchableOpacity>
+          <ActivityIndicator size="small" color={colors.primary} />
+          <Text style={[styles.jumpLoadingText, { color: colors.text }]}>Loading…</Text>
+        </View>
       )}
 
       {/* Quick return chip when the user jumped into an older month slice */}
-      {isJumped && onBackToLatest && (
+      {!loading && !selectionMode && isJumped && onBackToLatest && (
         <TouchableOpacity
           onPress={onBackToLatest}
           activeOpacity={0.85}
           style={[
             styles.backToLatestPill,
             {
-              top: paddingTop + TIMELINE_HEADER_HEIGHT + Spacing.two,
+              bottom: paddingBottom + Spacing.three,
               backgroundColor: colors.primary,
             },
+            Shadows.card,
           ]}
           accessibilityRole="button"
           accessibilityLabel="Back to latest photos"
@@ -885,16 +822,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  floatingHeader: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: Spacing.four,
-    zIndex: 10,
-  },
   backToLatestPill: {
     position: 'absolute',
     alignSelf: 'center',
@@ -909,6 +836,22 @@ const styles = StyleSheet.create({
   },
   backToLatestText: {
     color: Colors.white,
+    fontSize: TextScale.xs,
+    fontWeight: '700',
+  },
+  jumpLoadingPill: {
+    position: 'absolute',
+    alignSelf: 'center',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.two,
+    paddingHorizontal: Spacing.three,
+    paddingVertical: 6,
+    borderRadius: Radius.full,
+    borderWidth: 1,
+    zIndex: 15,
+  },
+  jumpLoadingText: {
     fontSize: TextScale.xs,
     fontWeight: '700',
   },

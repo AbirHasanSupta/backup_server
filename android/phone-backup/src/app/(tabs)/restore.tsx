@@ -1283,7 +1283,15 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
       });
       if (gen !== timelineGenRef.current) return;
       networkFinished = true;
-      const list: RemoteFile[] = Array.isArray(res?.files) ? res.files : [];
+      const rawList: RemoteFile[] = Array.isArray(res?.files) ? res.files : [];
+      const seenInit = new Set<string>();
+      const list: RemoteFile[] = [];
+      for (const item of rawList) {
+        if (item?.path && !seenInit.has(item.path)) {
+          seenInit.add(item.path);
+          list.push(item);
+        }
+      }
       const isPaginated = Boolean(res?.paginated);
       timelineKeyRef.current = sourceKey;
       timelineCursorRef.current = res?.next_cursor || null;
@@ -1378,13 +1386,22 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
         missingOnly: sourceMode === 'phone' && missingOnly,
       });
       if (gen !== timelineGenRef.current) return;
-      const list: RemoteFile[] = Array.isArray(res?.files) ? res.files : [];
+      const rawList: RemoteFile[] = Array.isArray(res?.files) ? res.files : [];
+      const seenJump = new Set<string>();
+      const list: RemoteFile[] = [];
+      for (const item of rawList) {
+        if (item?.path && !seenJump.has(item.path)) {
+          seenJump.add(item.path);
+          list.push(item);
+        }
+      }
       timelineCursorRef.current = res?.next_cursor || null;
       setTimelineHasMore(Boolean(res?.has_more && res?.next_cursor));
       setTimelinePresorted(true);
       setTimelineFiles(list);
       setTimelineJumped(true);
       setTimelineResetSignal((n) => n + 1);
+      expandHeader(0);
     } catch {
       // Leave current slice intact if jump fails
     } finally {
@@ -1392,13 +1409,14 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
         setTimelineLoading(false);
       }
     }
-  }, [isFeedMode, useLazyDriveTimeline, sourceMode, effectiveSharedSourceId, missingOnly]);
+  }, [isFeedMode, useLazyDriveTimeline, sourceMode, effectiveSharedSourceId, missingOnly, expandHeader]);
 
   const handleBackToLatestTimeline = useCallback(() => {
     setTimelineJumped(false);
     setTimelineResetSignal((n) => n + 1);
+    expandHeader(0);
     void loadTimelineFiles(true);
-  }, [loadTimelineFiles]);
+  }, [expandHeader, loadTimelineFiles]);
 
   useEffect(() => {
     if (!isFeedMode && libraryViewMode === 'timeline') {
