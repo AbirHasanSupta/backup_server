@@ -79,6 +79,7 @@ export type TimelineData<T extends TimelineFileLike = TimelineFileLike> = {
   rowMonthCounts: number[];
   rowMonthKeys: string[];
   totalHeight: number;
+  estimatedTotalHeight: number;
   monthAnchors: TimelineMonthAnchor[];
   flatFiles: T[];
 };
@@ -166,6 +167,7 @@ function emptyTimelineData<T extends TimelineFileLike>(): TimelineData<T> {
     rowMonthCounts: [],
     rowMonthKeys: [],
     totalHeight: 0,
+    estimatedTotalHeight: 0,
     monthAnchors: [],
     flatFiles: [],
   };
@@ -177,7 +179,7 @@ function finalizeAnchors(
   monthCounts?: TimelineMonthCount[],
   columns: number = TIMELINE_COLUMNS,
   rowTileHeight: number = 122,
-): TimelineMonthAnchor[] {
+): { anchors: TimelineMonthAnchor[]; estimatedTotalHeight: number } {
   if (monthCounts && monthCounts.length > 0) {
     // Map loaded months to their exact row indices/offsets so scrubbing within
     // loaded data jumps smoothly without refetching, while unloaded older months
@@ -191,28 +193,34 @@ function finalizeAnchors(
       estHeight += TIMELINE_HEADER_HEIGHT + rowsInMonth * rowTileHeight;
     }
     const denom = Math.max(1, estHeight);
-    return estList.map(({ mc, estOffset }) => {
-      const meta = parseMonthKeyMeta(mc.month_key);
-      const loaded = loadedByKey.get(mc.month_key);
-      return {
-        monthKey: mc.month_key,
-        label: meta.label,
-        shortLabel: meta.shortLabel,
-        rowIndex: loaded ? loaded.rowIndex : -1,
-        offsetY: loaded ? loaded.offsetY : estOffset,
-        ratio: Math.min(1, Math.max(0, estOffset / denom)),
-        maxTs: mc.max_ts,
-        loaded: Boolean(loaded),
-      };
-    });
+    return {
+      estimatedTotalHeight: Math.max(totalHeight, estHeight),
+      anchors: estList.map(({ mc, estOffset }) => {
+        const meta = parseMonthKeyMeta(mc.month_key);
+        const loaded = loadedByKey.get(mc.month_key);
+        return {
+          monthKey: mc.month_key,
+          label: meta.label,
+          shortLabel: meta.shortLabel,
+          rowIndex: loaded ? loaded.rowIndex : -1,
+          offsetY: loaded ? loaded.offsetY : estOffset,
+          ratio: Math.min(1, Math.max(0, estOffset / denom)),
+          maxTs: mc.max_ts,
+          loaded: Boolean(loaded),
+        };
+      }),
+    };
   }
 
   const denom = Math.max(1, totalHeight);
-  return rawAnchors.map((a) => ({
-    ...a,
-    ratio: Math.min(1, Math.max(0, a.offsetY / denom)),
-    loaded: true,
-  }));
+  return {
+    estimatedTotalHeight: totalHeight,
+    anchors: rawAnchors.map((a) => ({
+      ...a,
+      ratio: Math.min(1, Math.max(0, a.offsetY / denom)),
+      loaded: true,
+    })),
+  };
 }
 
 /**
@@ -242,6 +250,7 @@ export function buildTimelineRowsPresorted<T extends TimelineFileLike>(
     ? new Map(monthCounts.map((mc) => [mc.month_key, mc.count]))
     : null;
 
+  const seenHeaderKeys = new Set<string>();
   const rowTileHeight = Math.max(40, Math.round(tileHeight) + TIMELINE_GAP);
   let offset = 0;
 
@@ -295,9 +304,13 @@ export function buildTimelineRowsPresorted<T extends TimelineFileLike>(
         rowIndex: headerIndex,
         offsetY: offset,
       });
+      const headerKey = seenHeaderKeys.has(meta.monthKey)
+        ? `hdr:${meta.monthKey}:${headerIndex}`
+        : `hdr:${meta.monthKey}`;
+      seenHeaderKeys.add(meta.monthKey);
       currentHeaderRow = {
         type: 'header',
-        key: `hdr:${meta.monthKey}`,
+        key: headerKey,
         monthKey: meta.monthKey,
         label: meta.label,
         shortLabel: meta.shortLabel,
@@ -340,6 +353,8 @@ export function buildTimelineRowsPresorted<T extends TimelineFileLike>(
   }
   flushCurrentMonth();
 
+  const finalized = finalizeAnchors(rawAnchors, offset, monthCounts, columns, rowTileHeight);
+
   return {
     rows,
     stickyHeaderIndices,
@@ -349,7 +364,8 @@ export function buildTimelineRowsPresorted<T extends TimelineFileLike>(
     rowMonthCounts,
     rowMonthKeys,
     totalHeight: offset,
-    monthAnchors: finalizeAnchors(rawAnchors, offset, monthCounts, columns, rowTileHeight),
+    estimatedTotalHeight: finalized.estimatedTotalHeight,
+    monthAnchors: finalized.anchors,
     flatFiles,
   };
 }

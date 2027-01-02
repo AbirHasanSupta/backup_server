@@ -381,6 +381,7 @@ async def get_timeline_files(
     before_ts: int | None = Query(None),
     before_path: str | None = Query(None),
     include_months: bool = False,
+    tz_offset_minutes: int | None = Query(None, ge=-840, le=840),
     missing_only: bool = False,
     authorization: str = Header(None),
     token: str = Query(None),
@@ -393,6 +394,7 @@ async def get_timeline_files(
         before_ts=before_ts,
         before_path=before_path,
         include_months=include_months,
+        tz_offset_minutes=tz_offset_minutes,
         missing_only=missing_only,
     )
 
@@ -994,6 +996,7 @@ async def get_shared_timeline_files(
     before_ts: int | None = Query(None),
     before_path: str | None = Query(None),
     include_months: bool = False,
+    tz_offset_minutes: int | None = Query(None, ge=-840, le=840),
     device_id: str | None = None,
     authorization: str = Header(None),
     token: str = Query(None),
@@ -1017,6 +1020,7 @@ async def get_shared_timeline_files(
             before_ts=before_ts,
             before_path=before_path,
             include_months=include_months,
+            tz_offset_minutes=tz_offset_minutes,
         )
         page["source_id"] = source_id
         return page
@@ -1031,6 +1035,7 @@ async def get_shared_timeline_files(
             before_ts=before_ts,
             before_path=before_path,
             include_months=include_months,
+            tz_offset_minutes=tz_offset_minutes,
         )
     page["source_id"] = source_id
     return page
@@ -1064,6 +1069,8 @@ async def thumbnail_shared_file(
             raise HTTPException(status_code=404, detail="Thumbnail is not available")
         if size == "grid":
             thumbnail = re.sub(r"=s\d+$", "=s320", thumbnail)
+        elif size == "feed":
+            thumbnail = re.sub(r"=s\d+$", "=s2048", thumbnail)
         try:
             content, media_type = await asyncio.to_thread(_fetch_drive_thumbnail, thumbnail)
         except Exception as exc:

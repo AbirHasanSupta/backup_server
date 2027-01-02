@@ -323,10 +323,13 @@ def _row_sort_ts(row: dict[str, Any]) -> int:
     return 0
 
 
-def _month_key_from_ts(ts: int) -> str:
+def _month_key_from_ts(ts: int, tz_offset_minutes: int | None = None) -> str:
     if ts <= 0:
         return "unknown"
     sec = ts / 1000.0 if ts >= 1_000_000_000_000 else float(ts)
+    if tz_offset_minutes is not None:
+        safe_offset = max(-840, min(840, int(tz_offset_minutes)))
+        sec += -safe_offset * 60
     try:
         dt = datetime.fromtimestamp(sec, tz=timezone.utc)
         return f"{dt.year:04d}-{dt.month:02d}"
@@ -334,11 +337,14 @@ def _month_key_from_ts(ts: int) -> str:
         return "unknown"
 
 
-def _compute_month_counts_from_sorted(sorted_rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _compute_month_counts_from_sorted(
+    sorted_rows: list[dict[str, Any]],
+    tz_offset_minutes: int | None = None,
+) -> list[dict[str, Any]]:
     counts: dict[str, dict[str, Any]] = {}
     for row in sorted_rows:
         ts = int(row.get("sort_ts") or 0)
-        mk = _month_key_from_ts(ts)
+        mk = _month_key_from_ts(ts, tz_offset_minutes=tz_offset_minutes)
         entry = counts.get(mk)
         if entry is None:
             counts[mk] = {"month_key": mk, "count": 1, "max_ts": ts}
@@ -359,6 +365,7 @@ def slice_timeline_rows(
     before_ts: int | None = None,
     before_path: str | None = None,
     include_months: bool = False,
+    tz_offset_minutes: int | None = None,
     presorted_rows: list[dict[str, Any]] | None = None,
     precomputed_months: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
@@ -409,7 +416,7 @@ def slice_timeline_rows(
         resp["month_counts"] = (
             precomputed_months
             if precomputed_months is not None
-            else _compute_month_counts_from_sorted(ordered)
+            else _compute_month_counts_from_sorted(ordered, tz_offset_minutes=tz_offset_minutes)
         )
     return resp
 
@@ -421,6 +428,7 @@ def get_device_timeline_page(
     before_ts: int | None = None,
     before_path: str | None = None,
     include_months: bool = False,
+    tz_offset_minutes: int | None = None,
     missing_only: bool = False,
 ) -> dict[str, Any]:
     """Return a newest-first keyset-paginated timeline slice for a phone backup."""
@@ -432,6 +440,7 @@ def get_device_timeline_page(
             before_ts=before_ts,
             before_path=before_path,
             include_months=include_months,
+            tz_offset_minutes=tz_offset_minutes,
         )
         resp["device_id"] = device_id
         resp["missing_only"] = True
@@ -457,7 +466,10 @@ def get_device_timeline_page(
         "next_cursor": next_cursor,
     }
     if include_months:
-        month_counts, total = file_repo.get_timeline_month_counts(device_id)
+        month_counts, total = file_repo.get_timeline_month_counts(
+            device_id,
+            tz_offset_minutes=tz_offset_minutes,
+        )
         resp["month_counts"] = month_counts
         resp["total"] = total
     return resp
@@ -471,6 +483,7 @@ def get_shared_timeline_page(
     before_ts: int | None = None,
     before_path: str | None = None,
     include_months: bool = False,
+    tz_offset_minutes: int | None = None,
 ) -> dict[str, Any]:
     """Return a cached, newest-first keyset-paginated slice for a local shared folder."""
     if not os.path.isdir(root):
@@ -492,9 +505,9 @@ def get_shared_timeline_page(
     with _SHARED_TIMELINE_CACHE_LOCK:
         cached = _SHARED_TIMELINE_CACHE.get(source_id)
         if cached and (now - cached[2]) < _SHARED_TIMELINE_TTL and cached[3] == root_mtime:
-            ordered, months = cached[0], cached[1]
+            ordered = cached[0]
         else:
-            ordered, months = None, None  # type: ignore[assignment]
+            ordered = None  # type: ignore[assignment]
 
     if ordered is None:
         raw_files: list[dict[str, Any]] = []
@@ -514,9 +527,8 @@ def get_shared_timeline_page(
                 except OSError:
                     continue
         raw_files.sort(key=lambda x: (-x["sort_ts"], x["path"]))
-        months = _compute_month_counts_from_sorted(raw_files)
         with _SHARED_TIMELINE_CACHE_LOCK:
-            _SHARED_TIMELINE_CACHE[source_id] = (raw_files, months, time.monotonic(), root_mtime)
+            _SHARED_TIMELINE_CACHE[source_id] = (raw_files, [], time.monotonic(), root_mtime)
         ordered = raw_files
 
     return slice_timeline_rows(
@@ -525,6 +537,6 @@ def get_shared_timeline_page(
         before_ts=before_ts,
         before_path=before_path,
         include_months=include_months,
+        tz_offset_minutes=tz_offset_minutes,
         presorted_rows=ordered,
-        precomputed_months=months,
     )

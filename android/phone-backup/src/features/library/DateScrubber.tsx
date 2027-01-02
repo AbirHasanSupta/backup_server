@@ -24,6 +24,8 @@ export type DateScrubberProps = {
   scrollRatioSV: SharedValue<number>;
   visibleSV: SharedValue<number>;
   onScrubToOffset: (offsetY: number, anchor: TimelineMonthAnchor) => void;
+  /** Fired once when the user releases the scrubber thumb (ideal for server jumps). */
+  onScrubEnd?: (anchor: TimelineMonthAnchor) => void;
   onDragStateChange?: (dragging: boolean) => void;
   colors: AppColors;
 };
@@ -41,6 +43,7 @@ export function DateScrubber({
   scrollRatioSV,
   visibleSV,
   onScrubToOffset,
+  onScrubEnd,
   onDragStateChange,
   colors,
 }: DateScrubberProps) {
@@ -50,11 +53,13 @@ export function DateScrubber({
   const [activeLabel, setActiveLabel] = useState<string>('');
   const [isDragging, setIsDragging] = useState(false);
   const lastMonthKeyRef = useRef<string>('');
+  const lastAnchorRef = useRef<TimelineMonthAnchor | null>(null);
 
   const handleScrubRatio = useCallback(
     (ratio: number) => {
       const anchor = findAnchorAtRatio(anchors, ratio);
       if (!anchor) return;
+      lastAnchorRef.current = anchor;
       if (anchor.monthKey !== lastMonthKeyRef.current) {
         lastMonthKeyRef.current = anchor.monthKey;
         setActiveLabel(anchor.shortLabel);
@@ -71,10 +76,15 @@ export function DateScrubber({
   }, [onDragStateChange]);
 
   const handleDragEnd = useCallback(() => {
+    const finalAnchor = lastAnchorRef.current;
+    lastAnchorRef.current = null;
     setIsDragging(false);
     lastMonthKeyRef.current = '';
     onDragStateChange?.(false);
-  }, [onDragStateChange]);
+    if (finalAnchor && onScrubEnd) {
+      onScrubEnd(finalAnchor);
+    }
+  }, [onDragStateChange, onScrubEnd]);
 
   useEffect(() => {
     return () => {

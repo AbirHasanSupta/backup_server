@@ -802,6 +802,8 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
   const [timelineHasMore, setTimelineHasMore] = useState(false);
   const [timelinePresorted, setTimelinePresorted] = useState(false);
   const [timelineMonthCounts, setTimelineMonthCounts] = useState<TimelineMonthCount[] | undefined>(undefined);
+  const [timelineJumped, setTimelineJumped] = useState(false);
+  const [timelineResetSignal, setTimelineResetSignal] = useState(0);
   const [timelineLoadedKey, setTimelineLoadedKey] = useState<string>('');
   const timelineKeyRef = useRef<string>('');
   const timelineGenRef = useRef(0);
@@ -1220,6 +1222,10 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
     timelineCursorRef.current = null;
     timelineLoadingMoreRef.current = false;
     setTimelineLoadingMore(false);
+    setTimelineJumped(false);
+
+    // Prevent an async disk-cache read from overwriting a faster network response.
+    let networkFinished = false;
 
     // SWR: paint cached page 1 instantaneously (0ms) before refreshing from server.
     let paintedFromCache = false;
@@ -1244,7 +1250,7 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
         setTimelineLoading(true);
         hydrateTimelineCache(sourceKey)
           .then((disk) => {
-            if (gen !== timelineGenRef.current || !disk || !Array.isArray(disk.files) || !disk.files.length) return;
+            if (networkFinished || gen !== timelineGenRef.current || !disk || !Array.isArray(disk.files) || !disk.files.length) return;
             setTimelineLoadedKey(sourceKey);
             setTimelineFiles(disk.files);
             setTimelineHasMore(Boolean(disk.has_more));
@@ -1276,6 +1282,7 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
         missingOnly: sourceMode === 'phone' && missingOnly,
       });
       if (gen !== timelineGenRef.current) return;
+      networkFinished = true;
       const list: RemoteFile[] = Array.isArray(res?.files) ? res.files : [];
       const isPaginated = Boolean(res?.paginated);
       timelineKeyRef.current = sourceKey;
@@ -1285,10 +1292,12 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
       setTimelineHasMore(Boolean(res?.has_more && res?.next_cursor));
       setTimelinePresorted(isPaginated);
       setTimelineMonthCounts(Array.isArray(res?.month_counts) ? res.month_counts : undefined);
-      if (isPaginated && list.length > 0) {
-        saveTimelineCache(sourceKey, res);
+      if (isPaginated) {
+        if (list.length > 0) saveTimelineCache(sourceKey, res);
+        else invalidateTimelineCache(sourceKey);
       }
     } catch {
+      networkFinished = true;
       if (gen === timelineGenRef.current && !paintedFromCache && (switchingSource || timelineFilesRef.current.length === 0)) {
         setTimelineLoadedKey('');
         setTimelinePresorted(false);
@@ -1350,8 +1359,9 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
 
   const jumpToTimelineMonth = useCallback(async (anchor: TimelineMonthAnchor) => {
     if (isFeedMode || useLazyDriveTimeline || !anchor) return;
-    const targetTs = Number(anchor.maxTs ?? 0);
-    if (!Number.isFinite(targetTs) || targetTs <= 0) return;
+    const isUnknown = anchor.monthKey === 'unknown';
+    const targetTs = isUnknown ? 0 : Number(anchor.maxTs ?? 0);
+    if (!isUnknown && (!Number.isFinite(targetTs) || targetTs <= 0)) return;
 
     const gen = ++timelineGenRef.current;
     timelineCursorRef.current = null;
@@ -1373,6 +1383,8 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
       setTimelineHasMore(Boolean(res?.has_more && res?.next_cursor));
       setTimelinePresorted(true);
       setTimelineFiles(list);
+      setTimelineJumped(true);
+      setTimelineResetSignal((n) => n + 1);
     } catch {
       // Leave current slice intact if jump fails
     } finally {
@@ -1381,6 +1393,12 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
       }
     }
   }, [isFeedMode, useLazyDriveTimeline, sourceMode, effectiveSharedSourceId, missingOnly]);
+
+  const handleBackToLatestTimeline = useCallback(() => {
+    setTimelineJumped(false);
+    setTimelineResetSignal((n) => n + 1);
+    void loadTimelineFiles(true);
+  }, [loadTimelineFiles]);
 
   useEffect(() => {
     if (!isFeedMode && libraryViewMode === 'timeline') {
@@ -3721,12 +3739,20 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
       const fileSourceId = isShared ? (f.source_id ?? effectiveSharedSourceId) : effectiveSharedSourceId;
       const resolvedSourceMode = isShared ? 'shared' : sourceMode;
       const resolvedSourceId = isShared ? (canUseOfflineDrive ? localDriveSourceId : fileSourceId) : effectiveSharedSourceId;
+      const ext = getExt(f.path);
+      const isAnimatedOrVector = ext === 'gif' || ext === 'svg';
+      const isDriveSource =
+        resolvedSourceMode === 'shared'
+        && (Boolean(localDriveSourceId)
+          || String(resolvedSourceId || '').startsWith('drive_')
+          || String(resolvedSourceId || '').startsWith('local_drive_'));
       const useFastImagePreview =
         cat === 'image'
+        && !isAnimatedOrVector
         && !isShare
+        && !isDriveSource
         && !(f as any).uri
-        && Boolean(serverConfig)
-        && !(resolvedSourceMode === 'shared' && localDriveSourceId && isOffline);
+        && Boolean(serverConfig);
 
       const uri = (f as any).uri
         ? (f as any).uri
@@ -4170,6 +4196,9 @@ export default function RestoreScreen({ variant = 'library' }: { variant?: 'libr
           hasMore={!isFiltering && timelineHasMore}
           onLoadMore={loadMoreTimeline}
           onJumpToMonth={jumpToTimelineMonth}
+          isJumped={!isFiltering && timelineJumped}
+          resetScrollSignal={timelineResetSignal}
+          onBackToLatest={handleBackToLatestTimeline}
           refreshing={refreshing}
           onRefresh={handleTimelineRefresh}
           paddingTop={timelinePaddingTop}

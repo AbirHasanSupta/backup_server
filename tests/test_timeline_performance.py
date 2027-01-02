@@ -17,6 +17,27 @@ from services import library_service
 
 
 class TimelineAndMicroThumbTests(unittest.TestCase):
+    @staticmethod
+    def _reset_db_pools():
+        for local in (getattr(database, "_local", None), getattr(database, "_read_local", None)):
+            conn = getattr(local, "conn", None) if local is not None else None
+            if conn is not None:
+                try:
+                    raw = getattr(conn, "_conn", conn)
+                    raw.close()
+                except Exception:
+                    pass
+                try:
+                    local.conn = None
+                except Exception:
+                    pass
+
+    def setUp(self):
+        self._reset_db_pools()
+
+    def tearDown(self):
+        self._reset_db_pools()
+
     def test_keyset_pagination_and_month_counts_sqlite(self):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             db_path = os.path.join(tmp, "test.db")
@@ -140,6 +161,75 @@ class TimelineAndMicroThumbTests(unittest.TestCase):
             with Image.open(std_path) as s:
                 self.assertLessEqual(max(s.size), 512)
             self.assertLess(os.path.getsize(grid_path), os.path.getsize(std_path))
+
+    def test_timezone_month_counts_and_unknown_jump(self):
+        # 2026-12-31 20:00:00 UTC == 2027-01-01 02:00:00 UTC+6 (tz_offset_minutes = -360)
+        boundary_ts = 1798747200
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            db_path = os.path.join(tmp, "tz.db")
+            with patch.object(database, "DB_PATH", db_path), patch.object(file_repo, "is_postgres", return_value=False):
+                database.init_db()
+                conn = sqlite3.connect(db_path)
+                try:
+                    conn.executemany(
+                        "INSERT INTO files (device_id, path, size, modified_time, uploaded_time, device_ip) "
+                        "VALUES (?, ?, ?, ?, ?, ?)",
+                        [
+                            ("devtz", "boundary.jpg", 100, boundary_ts, boundary_ts, "1.1.1.1"),
+                            ("devtz", "mystery.jpg", 100, 0, 0, "1.1.1.1"),
+                        ],
+                    )
+                    conn.commit()
+                finally:
+                    conn.close()
+
+                utc_res = library_service.get_device_timeline_page("devtz", include_months=True, tz_offset_minutes=0)
+                local_res = library_service.get_device_timeline_page("devtz", include_months=True, tz_offset_minutes=-360)
+                self.assertEqual(utc_res["month_counts"][0]["month_key"], "2026-12")
+                self.assertEqual(local_res["month_counts"][0]["month_key"], "2027-01")
+
+                # Jumping directly to unknown date (before_ts=0) returns only unknown rows
+                unknown_res = library_service.get_device_timeline_page("devtz", before_ts=0)
+                self.assertEqual([r["path"] for r in unknown_res["files"]], ["mystery.jpg"])
+
+                # Same timezone logic in slice_timeline_rows (used for shared folders)
+                shared_utc = library_service.slice_timeline_rows(
+                    [{"path": "boundary.jpg", "size": 100, "modified_time": boundary_ts}],
+                    include_months=True,
+                    tz_offset_minutes=0,
+                )
+                shared_local = library_service.slice_timeline_rows(
+                    [{"path": "boundary.jpg", "size": 100, "modified_time": boundary_ts}],
+                    include_months=True,
+                    tz_offset_minutes=-360,
+                )
+                self.assertEqual(shared_utc["month_counts"][0]["month_key"], "2026-12")
+                self.assertEqual(shared_local["month_counts"][0]["month_key"], "2027-01")
+
+    def test_drive_shared_thumbnail_size_variants(self):
+        import asyncio
+        from api.v1 import files as files_api
+
+        seen_urls = []
+
+        def fake_fetch(url):
+            seen_urls.append(url)
+            return b"jpeg", "image/jpeg"
+
+        drive_entry = {"id": "drive_abc", "type": "google_drive", "drive_folder_id": "abc", "device_ids": ["all"]}
+        fake_meta = {"id": "f1", "mimeType": "image/jpeg", "thumbnailLink": "https://lh3.googleusercontent.com/test=s220"}
+
+        with (
+            patch.object(files_api, "verify_api_key_or_device_token", return_value=None),
+            patch.object(files_api, "_find_shared_dir", return_value=drive_entry),
+            patch.object(files_api, "drive_ensure_descendant", return_value=fake_meta),
+            patch.object(files_api, "_fetch_drive_thumbnail", side_effect=fake_fetch),
+        ):
+            asyncio.run(files_api.thumbnail_shared_file("drive_abc", "f1/pic.jpg", device_id="d1", size="grid"))
+            asyncio.run(files_api.thumbnail_shared_file("drive_abc", "f1/pic.jpg", device_id="d1", size="feed"))
+
+        self.assertTrue(seen_urls[0].endswith("=s320"))
+        self.assertTrue(seen_urls[1].endswith("=s2048"))
 
 
 if __name__ == "__main__":

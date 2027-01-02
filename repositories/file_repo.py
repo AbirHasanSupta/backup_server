@@ -251,14 +251,31 @@ def get_timeline_files_page(
     return page, has_more
 
 
-def get_timeline_month_counts(device_id: str) -> tuple[List[Dict[str, Any]], int]:
-    """Return compact per-month file counts ordered newest-first plus total count."""
+def get_timeline_month_counts(
+    device_id: str,
+    *,
+    tz_offset_minutes: int | None = None,
+) -> tuple[List[Dict[str, Any]], int]:
+    """Return compact per-month file counts ordered newest-first plus total count.
+
+    ``tz_offset_minutes`` follows JS ``Date.prototype.getTimezoneOffset()``
+    (e.g. ``-360`` for UTC+6), so subtracting ``tz_offset_minutes * 60`` aligns
+    month buckets with the phone's local calendar.
+    """
+    offset_sec = 0
+    if tz_offset_minutes is not None:
+        safe_offset = max(-840, min(840, int(tz_offset_minutes)))
+        offset_sec = -safe_offset * 60
+
+    norm_sec = (
+        f"(CASE WHEN ({_TIMELINE_TS_EXPR}) >= 1000000000000 "
+        f"THEN ({_TIMELINE_TS_EXPR}) / 1000.0 ELSE ({_TIMELINE_TS_EXPR}) END) + {offset_sec}"
+    )
     if is_postgres():
         sql = (
             f"SELECT "
             f"CASE WHEN ({_TIMELINE_TS_EXPR}) <= 0 THEN 'unknown' "
-            f"ELSE TO_CHAR(TO_TIMESTAMP(CASE WHEN ({_TIMELINE_TS_EXPR}) >= 1000000000000 "
-            f"THEN ({_TIMELINE_TS_EXPR}) / 1000.0 ELSE ({_TIMELINE_TS_EXPR}) END), 'YYYY-MM') END AS month_key, "
+            f"ELSE TO_CHAR(TO_TIMESTAMP({norm_sec}) AT TIME ZONE 'UTC', 'YYYY-MM') END AS month_key, "
             f"COUNT(*) AS count, "
             f"MAX({_TIMELINE_TS_EXPR}) AS max_ts "
             f"FROM files WHERE device_id = ? "
@@ -269,8 +286,7 @@ def get_timeline_month_counts(device_id: str) -> tuple[List[Dict[str, Any]], int
         sql = (
             f"SELECT "
             f"CASE WHEN ({_TIMELINE_TS_EXPR}) <= 0 THEN 'unknown' "
-            f"ELSE strftime('%Y-%m', CASE WHEN ({_TIMELINE_TS_EXPR}) >= 1000000000000 "
-            f"THEN ({_TIMELINE_TS_EXPR}) / 1000.0 ELSE ({_TIMELINE_TS_EXPR}) END, 'unixepoch') END AS month_key, "
+            f"ELSE strftime('%Y-%m', {norm_sec}, 'unixepoch') END AS month_key, "
             f"COUNT(*) AS count, "
             f"MAX({_TIMELINE_TS_EXPR}) AS max_ts "
             f"FROM files WHERE device_id = ? "

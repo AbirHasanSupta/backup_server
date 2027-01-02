@@ -403,7 +403,7 @@ function ReelCardBase<T extends ReelCardItem>({
 
   const videoUrl = item.uri
     ? item.uri
-    : item.is_custom_selection && serverConfig
+    : item.is_custom_selection && item.path && serverConfig
       ? buildVideoPreviewUrl(serverConfig, item.path, item.source_type || 'phone', item.source_key)
       : serverConfig
         ? buildSharePreviewUrl(serverConfig, item.share_id)
@@ -413,7 +413,7 @@ function ReelCardBase<T extends ReelCardItem>({
     ? item.thumb_uri
     : item.uri
       ? item.uri
-      : item.is_custom_selection && serverConfig
+      : item.is_custom_selection && item.path && serverConfig
         ? buildThumbnailUrl(serverConfig, item.path, item.source_type || 'phone', item.source_key)
         : serverConfig
           ? buildShareThumbnailUrl(serverConfig, item.share_id)

@@ -308,6 +308,11 @@ export type TimelineViewProps<T extends TimelineFileLike> = {
   hasMore?: boolean;
   onLoadMore?: () => void;
   onJumpToMonth?: (anchor: TimelineMonthAnchor) => void;
+  /** True when the user jumped via DateScrubber into an older slice away from latest. */
+  isJumped?: boolean;
+  /** Incremented whenever the view should reset scroll back to offset 0 (e.g. after a jump). */
+  resetScrollSignal?: number;
+  onBackToLatest?: () => void;
   refreshing: boolean;
   onRefresh: () => void;
   paddingTop: number;
@@ -338,6 +343,9 @@ export function TimelineView<T extends TimelineFileLike>({
   hasMore = false,
   onLoadMore,
   onJumpToMonth,
+  isJumped = false,
+  resetScrollSignal = 0,
+  onBackToLatest,
   refreshing,
   onRefresh,
   paddingTop,
@@ -396,6 +404,44 @@ export function TimelineView<T extends TimelineFileLike>({
   const handlePressTile = useCallback((file: T, flatIndex: number) => {
     onPressFileRef.current(file, flatFilesRef.current, flatIndex);
   }, []);
+
+  // Reset scroll position to top cleanly after jumping to a month slice or returning to latest
+  useEffect(() => {
+    if (resetScrollSignal > 0) {
+      lastOffsetRef.current = 0;
+      listRef.current?.scrollToOffset({ offset: 0, animated: false });
+      if (timeline.estimatedTotalHeight <= 0 || !isJumped) {
+        scrollRatioSV.value = 0;
+      }
+    }
+  }, [resetScrollSignal, isJumped, timeline.estimatedTotalHeight, scrollRatioSV]);
+
+  // Precompute loaded paths per month key so the floating sticky header can
+  // also act as an interactive select-all toggle during selectionMode.
+  const monthPathsByKey = useMemo(() => {
+    const map = new Map<string, string[]>();
+    for (const row of timeline.rows) {
+      if (row.type === 'header') {
+        const existing = map.get(row.monthKey);
+        if (existing) existing.push(...row.paths);
+        else map.set(row.monthKey, row.paths);
+      }
+    }
+    return map;
+  }, [timeline.rows]);
+
+  const floatingMonthPaths = useMemo(
+    () => (floatingMonth ? (monthPathsByKey.get(floatingMonth.key) ?? []) : []),
+    [floatingMonth, monthPathsByKey],
+  );
+  const floatingAllSelected =
+    selectionMode && floatingMonthPaths.length > 0 && floatingMonthPaths.every((p) => selectedPaths.has(p));
+
+  const handleFloatingHeaderPress = useCallback(() => {
+    if (!selectionMode || !floatingMonthPaths.length) return;
+    hapticSelection();
+    onToggleMonthPaths(floatingMonthPaths);
+  }, [selectionMode, floatingMonthPaths, onToggleMonthPaths]);
 
   // Reset prefetch dedupe cache when the source list is replaced cleanly
   useEffect(() => {
@@ -508,9 +554,10 @@ export function TimelineView<T extends TimelineFileLike>({
       updateFloatingHeader(offsetY);
 
       if (isDraggingScrubberRef.current) return;
-      const contentH = e?.nativeEvent?.contentSize?.height ?? timeline.totalHeight;
+      const loadedContentH = e?.nativeEvent?.contentSize?.height ?? timeline.totalHeight;
+      const effectiveContentH = Math.max(loadedContentH, timeline.estimatedTotalHeight);
       const layoutH = e?.nativeEvent?.layoutMeasurement?.height ?? containerHeight;
-      const maxScroll = Math.max(1, contentH - layoutH);
+      const maxScroll = Math.max(1, effectiveContentH - layoutH);
       scrollRatioSV.value = Math.min(1, Math.max(0, offsetY / maxScroll));
 
       // Only trigger Reanimated timing when transitioning hidden -> visible
@@ -520,7 +567,7 @@ export function TimelineView<T extends TimelineFileLike>({
       }
       scheduleHideScrubber();
     },
-    [onScroll, updateFloatingHeader, timeline.totalHeight, containerHeight, scrollRatioSV, scrubberVisibleSV, scheduleHideScrubber],
+    [onScroll, updateFloatingHeader, timeline.totalHeight, timeline.estimatedTotalHeight, containerHeight, scrollRatioSV, scrubberVisibleSV, scheduleHideScrubber],
   );
 
   const handleScrollEndDragInternal = useCallback(
@@ -543,17 +590,25 @@ export function TimelineView<T extends TimelineFileLike>({
 
   const handleScrubToOffset = useCallback(
     (offsetY: number, anchor: TimelineMonthAnchor) => {
-      if (anchor.loaded === false && onJumpToMonth) {
-        onJumpToMonth(anchor);
-        return;
-      }
+      // For unloaded older months, only update the scrubber pill while dragging;
+      // the single server jump runs cleanly on release via handleScrubEnd.
+      if (anchor.loaded === false) return;
       const maxOffset = Math.max(0, timeline.totalHeight + paddingTop + paddingBottom - containerHeight);
       listRef.current?.scrollToOffset({
         offset: Math.min(maxOffset, Math.max(0, offsetY)),
         animated: false,
       });
     },
-    [timeline.totalHeight, paddingTop, paddingBottom, containerHeight, onJumpToMonth],
+    [timeline.totalHeight, paddingTop, paddingBottom, containerHeight],
+  );
+
+  const handleScrubEnd = useCallback(
+    (anchor: TimelineMonthAnchor) => {
+      if (anchor.loaded === false && onJumpToMonth) {
+        onJumpToMonth(anchor);
+      }
+    },
+    [onJumpToMonth],
   );
 
   const handleDragStateChange = useCallback(
@@ -726,8 +781,10 @@ export function TimelineView<T extends TimelineFileLike>({
 
       {/* Single lightweight floating sticky month header (zero stickyHeaderIndices overhead) */}
       {floatingMonth && timeline.rows.length > 0 && (
-        <View
-          pointerEvents="none"
+        <TouchableOpacity
+          disabled={!selectionMode}
+          onPress={handleFloatingHeaderPress}
+          activeOpacity={0.75}
           style={[
             styles.floatingHeader,
             {
@@ -736,14 +793,57 @@ export function TimelineView<T extends TimelineFileLike>({
               backgroundColor: colors.bg,
             },
           ]}
+          accessibilityRole={selectionMode ? 'button' : 'header'}
+          accessibilityLabel={
+            selectionMode
+              ? `${floatingAllSelected ? 'Deselect' : 'Select'} all loaded items in ${floatingMonth.label}`
+              : `${floatingMonth.label}, ${floatingMonth.count} items`
+          }
         >
           <Text style={[styles.headerTitle, { color: colors.text }]} numberOfLines={1}>
             {floatingMonth.label}
           </Text>
-          <Text style={[styles.headerCount, { color: colors.textMuted }]}>
-            {floatingMonth.count.toLocaleString()}
-          </Text>
-        </View>
+          <View style={styles.headerMeta}>
+            <Text style={[styles.headerCount, { color: colors.textMuted }]}>
+              {floatingMonth.count.toLocaleString()}
+            </Text>
+            {selectionMode && (
+              <View
+                style={[
+                  styles.headerCheck,
+                  {
+                    backgroundColor: floatingAllSelected ? colors.primary : 'transparent',
+                    borderColor: floatingAllSelected ? colors.primary : colors.textMuted,
+                  },
+                ]}
+              >
+                {floatingAllSelected && (
+                  <AppIcon androidName="check" iosName="checkmark" color={Colors.white} size={11} />
+                )}
+              </View>
+            )}
+          </View>
+        </TouchableOpacity>
+      )}
+
+      {/* Quick return chip when the user jumped into an older month slice */}
+      {isJumped && onBackToLatest && (
+        <TouchableOpacity
+          onPress={onBackToLatest}
+          activeOpacity={0.85}
+          style={[
+            styles.backToLatestPill,
+            {
+              top: paddingTop + TIMELINE_HEADER_HEIGHT + Spacing.two,
+              backgroundColor: colors.primary,
+            },
+          ]}
+          accessibilityRole="button"
+          accessibilityLabel="Back to latest photos"
+        >
+          <AppIcon androidName="arrow_upward" iosName="arrow.up" color={Colors.white} size={14} />
+          <Text style={styles.backToLatestText}>Latest</Text>
+        </TouchableOpacity>
       )}
 
       <DateScrubber
@@ -754,6 +854,7 @@ export function TimelineView<T extends TimelineFileLike>({
         scrollRatioSV={scrollRatioSV}
         visibleSV={scrubberVisibleSV}
         onScrubToOffset={handleScrubToOffset}
+        onScrubEnd={handleScrubEnd}
         onDragStateChange={handleDragStateChange}
         colors={colors}
       />
@@ -793,6 +894,23 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingHorizontal: Spacing.four,
     zIndex: 10,
+  },
+  backToLatestPill: {
+    position: 'absolute',
+    alignSelf: 'center',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: Spacing.three,
+    paddingVertical: 6,
+    borderRadius: Radius.full,
+    zIndex: 15,
+    elevation: 4,
+  },
+  backToLatestText: {
+    color: Colors.white,
+    fontSize: TextScale.xs,
+    fontWeight: '700',
   },
   headerRow: {
     flexDirection: 'row',

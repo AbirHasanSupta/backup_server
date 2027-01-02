@@ -1101,7 +1101,10 @@ export async function listTimelinePage(options = {}) {
   qs.set('limit', String(limit));
   if (hasBeforeTs && Number.isFinite(beforeTs)) qs.set('before_ts', String(Math.floor(beforeTs)));
   if (beforePath) qs.set('before_path', beforePath);
-  if (includeMonths) qs.set('include_months', 'true');
+  if (includeMonths) {
+    qs.set('include_months', 'true');
+    qs.set('tz_offset_minutes', String(new Date().getTimezoneOffset()));
+  }
   if (sourceMode === 'phone' && missingOnly) qs.set('missing_only', 'true');
 
   try {
